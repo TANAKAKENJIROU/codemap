@@ -210,7 +210,10 @@ function treeDepth(n: CodeBlock): number {
 }
 
 function codeNodeLabel(node: CodeBlock): string {
-  return node.name || node.id;
+  return String(node.name || node.id)
+    .replace(/\s+/g, ' ')
+    .replace(/\s+\)/g, ')')
+    .trim();
 }
 
 function stubFileRoot(path: string, content: string, formatHint?: string): CodeBlock {
@@ -917,6 +920,8 @@ const DiagramViewer: React.FC = () => {
                         fontSize={11}
                         fontFamily={FONT}
                         fontWeight="600"
+                        textLength={Math.max(24, nw - 24)}
+                        lengthAdjust="spacingAndGlyphs"
                         style={{ pointerEvents: 'none', userSelect: 'none' }}
                       >
                         {label}
@@ -964,8 +969,8 @@ const DiagramViewer: React.FC = () => {
                   >
                     <title>{String(node.label)}</title>
                     <rect width={nw} height={NODE_H} rx={6} fill={selectedId === node.id ? node.color || '#3b82f6' : '#1f2937'} stroke={node.color || '#3b82f6'} strokeWidth={selectedId === node.id ? 2.5 : 1.5} />
-                    <text x={nw / 2} y={NODE_H / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill="#e5e7eb" fontSize={11} fontFamily={FONT} style={{ pointerEvents: 'none' }}>
-                      {String(node.label)}
+                    <text x={nw / 2} y={NODE_H / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill="#e5e7eb" fontSize={11} fontFamily={FONT} textLength={Math.max(24, nw - 24)} lengthAdjust="spacingAndGlyphs" style={{ pointerEvents: 'none' }}>
+                      {String(node.label).replace(/\s+/g, ' ').trim()}
                     </text>
                   </g>
                   );
