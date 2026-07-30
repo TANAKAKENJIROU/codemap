@@ -15,7 +15,7 @@ function isCodeBlock(node: unknown): node is CodeBlock {
 function summarizeValue(value: unknown): string {
   if (value === null) return 'null';
   if (value === undefined) return 'undefined';
-  if (typeof value === 'string') return value.length > 60 ? `"${value.slice(0, 57)}c"` : `"${value}"`;
+  if (typeof value === 'string') return value.length > 60 ? `"${value.slice(0, 57)}..."` : `"${value}"`;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (Array.isArray(value)) return `Array [${value.length} items]`;
   if (typeof value === 'object') return `Object {${Object.keys(value as object).length} keys}`;
@@ -61,7 +61,7 @@ export const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = ({ node, onSele
           <p className="text-[10px] font-bold text-blue-300 uppercase tracking-wide">{node.type}</p>
           <p className="text-sm font-mono text-white break-all">{node.name}</p>
           <p className="text-[10px] text-gray-400">
-            Lines {node.startLine}-{node.endLine} ? {lineCount} lines
+            Lines {node.startLine}-{node.endLine} | {lineCount} lines
           </p>
         </div>
 
@@ -86,7 +86,8 @@ export const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = ({ node, onSele
             onToggle={() => toggle('body')}
           >
             <pre className="px-3 py-2 bg-gray-950 text-[11px] text-gray-300 font-mono overflow-x-auto max-h-48 whitespace-pre-wrap">
-              {node.body.length > 800 ? `${node.body.slice(0, 800)}\nc` : node.body}
+              {node.body.length > 800 ? `${node.body.slice(0, 800)}
+...` : node.body}
             </pre>
           </Section>
         )}

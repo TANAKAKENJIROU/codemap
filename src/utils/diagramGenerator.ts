@@ -43,7 +43,7 @@ function valueType(val: unknown): DiagramNode['type'] {
 function shortLabel(val: unknown): string {
   if (val === null) return 'null';
   if (val === undefined) return 'undefined';
-  if (typeof val === 'string') return val.length > 24 ? `"${val.slice(0, 22)}Åc"` : `"${val}"`;
+  if (typeof val === 'string') return val.length > 24 ? `"${val.slice(0, 22)}..."` : `"${val}"`;
   if (typeof val === 'number' || typeof val === 'boolean') return String(val);
   if (Array.isArray(val)) return `Array(${val.length})`;
   return 'Object';
@@ -87,7 +87,7 @@ export function generateFishboneDiagram(data: unknown, maxDepth = 4): DiagramNod
       if (obj.length > limit) {
         node.children!.push({
           id: `${node.id}-more`,
-          label: `Åc +${obj.length - limit} more`,
+          label: `... +${obj.length - limit} more`,
           type: 'value',
           value: null,
           parent: node.id,
@@ -122,7 +122,7 @@ export function generateFishboneDiagram(data: unknown, maxDepth = 4): DiagramNod
   return root;
 }
 
-/** Assign x/y for horizontal fishbone: spine leftÅ®right, branches alternate up/down */
+/** Assign x/y for horizontal fishbone: spine leftright, branches alternate up/down */
 export function layoutFishbone(root: DiagramNode): void {
   const NODE_W = 140;
   const H_GAP = 80;

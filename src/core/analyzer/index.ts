@@ -1,4 +1,4 @@
-/** Core analyzer re-exports ? keep feature modules thin */
+/** Core analyzer re-exports - keep feature modules thin */
 export { extractCodeStructure } from '../../utils/codeExtractor';
 export {
   analyzeCrossFileDependencies,

@@ -157,7 +157,7 @@ function extractCommentAbove(lines: string[], startLine: number): string | undef
   return text || undefined;
 }
 
-/** Nest flat blocks by line-range containment (outer ¨ inner branches). */
+/** Nest flat blocks by line-range containment (outer  inner branches). */
 function nestBlocksByRange(blocks: CodeBlock[]): CodeBlock[] {
   const sorted = [...blocks].sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine);
   const roots: CodeBlock[] = [];
@@ -362,7 +362,7 @@ function extractJSStructure(
       const bracePos = content.indexOf('{', after);
       endLine = findBlockEnd(content, bracePos + 1);
     } else {
-      // single-expression arrow ? take until semicolon or newline
+      // single-expression arrow - take until semicolon or newline
       const semi = content.indexOf(';', after);
       const nl = content.indexOf('\n', after);
       const endPos = semi >= 0 ? semi : nl >= 0 ? nl : content.length;

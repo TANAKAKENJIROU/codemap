@@ -31,7 +31,7 @@ const EncodingSelector: React.FC<Props> = ({
           if (ENCODINGS.includes(next)) onChange(next);
         }}
         className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-xs text-white w-full disabled:opacity-50 focus:outline-none focus:border-blue-500"
-        title="Character encoding ? change to re-decode file"
+        title="Character encoding - change to re-decode file"
       >
         {ENCODINGS.map((enc) => (
           <option key={enc} value={enc}>
@@ -41,7 +41,7 @@ const EncodingSelector: React.FC<Props> = ({
         ))}
       </select>
       <p className="text-[10px] text-gray-500 truncate">
-        {disabled ? 'UpdatingÅc' : `Current: ${getEncodingLabel(current)}${detected === current ? ' (Detected)' : ''}`}
+        {disabled ? 'Updating......' : `Current: ${getEncodingLabel(current)}${detected === current ? ' (Detected)' : ''}`}
       </p>
     </div>
   );

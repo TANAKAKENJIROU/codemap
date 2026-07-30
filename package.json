@@ -1,8 +1,8 @@
 {
   "name": "codemap",
-  "version": "3.2.3",
+  "version": "3.2.4",
   "productName": "CodeMap",
-  "description": "Visualize code structure, cross-file links, and multi-format data ? 100% offline",
+  "description": "Visualize code structure, cross-file links, and multi-format data - 100% offline",
   "main": "dist/electron/main.js",
   "scripts": {
     "dev:renderer": "webpack serve --mode development",
@@ -69,6 +69,8 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@fontsource/noto-sans": "^5.3.0",
+    "@fontsource/noto-sans-jp": "^5.3.0",
     "d3": "^7.9.0",
     "iconv-lite": "^0.7.3",
     "js-yaml": "^5.2.2",

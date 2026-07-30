@@ -124,7 +124,7 @@ const FileManager: React.FC = () => {
           </div>
           <div>
             <h1 className="text-base font-bold text-white leading-tight">CodeMap</h1>
-            <p className="text-[10px] text-gray-400">v3.1 ? Code Structure + Cross-file</p>
+            <p className="text-[10px] text-gray-400">v3.2.4 | Code Structure + Cross-file</p>
           </div>
         </div>
 
@@ -173,7 +173,7 @@ const FileManager: React.FC = () => {
         {files.length === 0 ? (
           <div className="text-center py-10 text-gray-500">
             <p className="text-sm">No files added</p>
-            <p className="text-xs mt-1">JSON ? YAML ? XML ? CSV ? Code</p>
+            <p className="text-xs mt-1">JSON | YAML | XML | CSV | Code</p>
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -220,9 +220,9 @@ const FileManager: React.FC = () => {
                   </div>
                   <div className="text-[10px] text-gray-500 ml-6 mt-0.5 flex items-center gap-2 flex-wrap">
                     <span>
-                      {file.content.split('\n').length} lines ? {formatBytes(file.content.length)}
+                      {file.content.split('\n').length} lines | {formatBytes(file.content.length)}
                     </span>
-                    <span className="text-gray-600">?</span>
+                    <span className="text-gray-600">|</span>
                     <span className="text-blue-400/80">
                       {file.encoding}
                       {file.encoding === file.encodingDetected ? ' (Detected)' : ''}

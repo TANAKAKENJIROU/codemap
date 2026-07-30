@@ -6,8 +6,7 @@ import { useAnalysisStore, CodeFile } from '../../../store/analysisStore';
 import { CodeBlock } from '../../../utils/codeExtractor';
 import type { SearchMatch } from '../../../shared/types';
 
-const FONT =
-  '"Yu Gothic UI", "Meiryo UI", Meiryo, "MS Gothic", "Segoe UI", Consolas, monospace';
+const FONT = '"Noto Sans JP", "Noto Sans", "Yu Gothic UI", Meiryo, "MS Gothic", sans-serif';
 
 function collectBlocks(blocks: CodeBlock[]): CodeBlock[] {
   const out: CodeBlock[] = [];
@@ -52,7 +51,7 @@ function searchInFile(file: CodeFile, query: string): SearchMatch[] {
       matches.push({
         fileId: file.path,
         filePath: file.path,
-        nodeId: block.id,
+        nodeId: `${file.path}::${block.id}`,
         lineNumber: block.startLine,
         column: 0,
         text: block.signature || block.name,
@@ -67,7 +66,7 @@ function searchInFile(file: CodeFile, query: string): SearchMatch[] {
     const idx = line.toLowerCase().indexOf(q);
     if (idx < 0) return;
     const node = structure.length ? deepestBlockAtLine(structure, lineNo) : null;
-    const nodeId = node?.id;
+    const nodeId = node?.id ? `${file.path}::${node.id}` : '';
     if (!nodeId || seenNodes.has(nodeId)) return;
     seenNodes.add(nodeId);
     matches.push({
@@ -135,8 +134,12 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
       const go = () => {
         const file = useAnalysisStore.getState().files.find((f) => f.path === m.filePath);
         const blocks = file?.codeStructure ? collectBlocks(file.codeStructure) : [];
-        const node = blocks.find((b) => b.id === m.nodeId);
-        if (node) setSelectedNode(node);
+        const rawId = m.nodeId.includes('::') ? m.nodeId.split('::').slice(1).join('::') : m.nodeId;
+        const node = blocks.find((b) => b.id === rawId || b.id === m.nodeId);
+        if (node) {
+          // Keep prefixed id for diagram highlight consistency
+          setSelectedNode({ ...node, id: m.nodeId, file: m.filePath });
+        }
       };
       if (selectedFile?.path !== m.filePath) {
         const fileIdx = files.findIndex((f) => f.path === m.filePath);
@@ -154,7 +157,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
 
   return (
     <div
-      className="shrink-0 border-t border-gray-700 bg-gray-950/95 flex flex-col max-h-[42%] min-h-[140px]"
+      className="h-full flex flex-col bg-gray-950/95 border-t border-gray-700"
       style={{ fontFamily: FONT }}
     >
       <div className="px-3 py-2 border-b border-gray-800 flex items-center gap-1.5">

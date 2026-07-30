@@ -1,15 +1,18 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import FileManager from './components/FileManager';
 import DiagramViewer from './components/DiagramViewer';
 import CodePreviewPanel from './components/CodePreviewPanel';
 import { useAnalysisStore } from './store/analysisStore';
+import { ResizeHandle, usePanelWidth } from './shared/hooks/useResizable';
+import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 
 const App: React.FC = () => {
   const { files, selectedFile, selectedData, crossFileDependencies } = useAnalysisStore();
+  const left = usePanelWidth('codemap-left-w', 280, 180, 520);
+  const right = usePanelWidth('codemap-right-w', 340, 220, 640);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ctrl+F handled by useSearchHotkey in CodePreviewPanel
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') return;
       if (!(e.ctrlKey || e.metaKey)) return;
       switch (e.key.toLowerCase()) {
@@ -25,6 +28,10 @@ const App: React.FC = () => {
           e.preventDefault();
           (document.querySelector('[data-action="export"]') as HTMLElement)?.click();
           break;
+        case 'b':
+          e.preventDefault();
+          left.setCollapsed(!left.collapsed);
+          break;
         case 'q':
           e.preventDefault();
           window.close();
@@ -33,7 +40,7 @@ const App: React.FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [left]);
 
   const active = files.filter((f) => f.active).length;
   const totalBytes = files.reduce((s, f) => s + f.content.length, 0);
@@ -41,16 +48,66 @@ const App: React.FC = () => {
   return (
     <div className="flex flex-col h-screen bg-gray-950 text-gray-100 overflow-hidden">
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        <div className="w-72 shrink-0 border-r border-gray-800 overflow-hidden">
-          <FileManager />
-        </div>
+        {/* Left panel */}
+        {left.collapsed ? (
+          <button
+            type="button"
+            onClick={() => left.setCollapsed(false)}
+            className="w-8 shrink-0 border-r border-gray-800 bg-gray-900 hover:bg-gray-800 flex items-start justify-center pt-3"
+            title="Show files (Ctrl+B)"
+          >
+            <PanelLeftOpen size={16} className="text-gray-400" />
+          </button>
+        ) : (
+          <>
+            <div className="shrink-0 overflow-hidden flex flex-col border-r border-gray-800" style={{ width: left.width }}>
+              <div className="flex items-center justify-between px-2 py-1 border-b border-gray-800 bg-gray-900/80">
+                <span className="text-[10px] text-gray-500">Files</span>
+                <button type="button" onClick={() => left.setCollapsed(true)} className="p-1 hover:bg-gray-800 rounded" title="Hide panel">
+                  <PanelLeftClose size={14} className="text-gray-400" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-hidden">
+                <FileManager />
+              </div>
+            </div>
+            <ResizeHandle direction="horizontal" onDrag={(d) => left.setWidth(left.width + d)} />
+          </>
+        )}
+
+        {/* Center diagram */}
         <div className="flex-1 min-w-0 overflow-hidden flex flex-col">
           <DiagramViewer />
         </div>
-        <div className="w-80 shrink-0 border-l border-gray-800 overflow-hidden">
-          <CodePreviewPanel />
-        </div>
+
+        {/* Right panel */}
+        {right.collapsed ? (
+          <button
+            type="button"
+            onClick={() => right.setCollapsed(false)}
+            className="w-8 shrink-0 border-l border-gray-800 bg-gray-900 hover:bg-gray-800 flex items-start justify-center pt-3"
+            title="Show details"
+          >
+            <PanelRightOpen size={16} className="text-gray-400" />
+          </button>
+        ) : (
+          <>
+            <ResizeHandle direction="horizontal" onDrag={(d) => right.setWidth(right.width - d)} />
+            <div className="shrink-0 overflow-hidden flex flex-col border-l border-gray-800" style={{ width: right.width }}>
+              <div className="flex items-center justify-between px-2 py-1 border-b border-gray-800 bg-gray-900/80">
+                <span className="text-[10px] text-gray-500">Details / Search</span>
+                <button type="button" onClick={() => right.setCollapsed(true)} className="p-1 hover:bg-gray-800 rounded" title="Hide panel">
+                  <PanelRightClose size={14} className="text-gray-400" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-hidden">
+                <CodePreviewPanel />
+              </div>
+            </div>
+          </>
+        )}
       </div>
+
       <footer className="shrink-0 h-7 px-3 border-t border-gray-800 bg-gray-900 flex items-center gap-4 text-[10px] text-gray-500">
         <span>
           Files: <strong className="text-gray-300">{active}/{files.length}</strong>
@@ -65,12 +122,11 @@ const App: React.FC = () => {
         )}
         {selectedFile && (
           <span className="truncate">
-            {selectedFile.path.split(/[\\/]/).pop()} ? {selectedData?.format?.toUpperCase()} ?{' '}
-            {selectedFile.encoding}
+            {selectedFile.path.split(/[\\/]/).pop()} | {selectedData?.format?.toUpperCase()} | {selectedFile.encoding}
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.3 ? CP932 ? Regions ? Search</span>
+        <span className="ml-auto">v3.2.4 | Drag edges to resize | Ctrl+B hide left</span>
       </footer>
     </div>
   );

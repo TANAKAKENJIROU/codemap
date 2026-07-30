@@ -1,16 +1,16 @@
 import { useCallback, useMemo } from 'react';
 import { useLocalStorage } from '../../../shared/hooks/useLocalStorage';
 
-/** Expand/collapse state ? persisted as string[] (Set is not JSON-safe). */
+/** Expand (children) + hide (self) state - persisted as string[]. */
 export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
   const [expandedList, setExpandedList] = useLocalStorage<string[]>(storageKey, []);
+  const [hiddenList, setHiddenList] = useLocalStorage<string[]>(`${storageKey}-hidden`, []);
 
-  const expandedNodes = useMemo(() => new Set(expandedList), [expandedList]);
+  const expandedNodes = useMemo(() => new Set(Array.isArray(expandedList) ? expandedList : []), [expandedList]);
+  const hiddenNodes = useMemo(() => new Set(Array.isArray(hiddenList) ? hiddenList : []), [hiddenList]);
 
-  const isExpanded = useCallback(
-    (nodeId: string) => expandedNodes.has(nodeId),
-    [expandedNodes],
-  );
+  const isExpanded = useCallback((nodeId: string) => expandedNodes.has(nodeId), [expandedNodes]);
+  const isHidden = useCallback((nodeId: string) => hiddenNodes.has(nodeId), [hiddenNodes]);
 
   const toggleNode = useCallback(
     (nodeId: string) => {
@@ -20,6 +20,17 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
       });
     },
     [setExpandedList],
+  );
+
+  /** Front +/- : hide / show this node itself */
+  const toggleHidden = useCallback(
+    (nodeId: string) => {
+      setHiddenList((prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        return list.includes(nodeId) ? list.filter((id) => id !== nodeId) : [...list, nodeId];
+      });
+    },
+    [setHiddenList],
   );
 
   const expandNode = useCallback(
@@ -43,16 +54,18 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
     setExpandedList([]);
   }, [setExpandedList]);
 
+  const clearHidden = useCallback(() => {
+    setHiddenList([]);
+  }, [setHiddenList]);
+
   const expandAllRecursive = useCallback(
     (nodeId: string, allNodeIds: string[]) => {
       setExpandedList((prev) => {
         const list = Array.isArray(prev) ? prev : [];
         const related = allNodeIds.filter(
-          (id) => id === nodeId || id.startsWith(nodeId + '.') || id.startsWith(nodeId + '[') || id.startsWith(nodeId + '-'),
+          (id) => id === nodeId || id.startsWith(nodeId + '::') || id.startsWith(nodeId + '-') || id.includes(nodeId),
         );
-        // Also include direct path prefixes for code ids
-        const more = allNodeIds.filter((id) => id.includes(nodeId) || nodeId.includes(id));
-        return Array.from(new Set([...list, nodeId, ...related, ...more]));
+        return Array.from(new Set([...list, nodeId, ...related]));
       });
     },
     [setExpandedList],
@@ -62,18 +75,10 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
     (nodeId: string, allNodeIds: string[]) => {
       const related = new Set(
         allNodeIds.filter(
-          (id) =>
-            id === nodeId ||
-            id.startsWith(nodeId + '.') ||
-            id.startsWith(nodeId + '[') ||
-            id.startsWith(nodeId + '-') ||
-            id.includes(nodeId),
+          (id) => id === nodeId || id.startsWith(nodeId + '::') || id.startsWith(nodeId + '-') || id.includes(nodeId),
         ),
       );
-      setExpandedList((prev) => {
-        const list = Array.isArray(prev) ? prev : [];
-        return list.filter((id) => !related.has(id));
-      });
+      setExpandedList((prev) => (Array.isArray(prev) ? prev : []).filter((id) => !related.has(id)));
     },
     [setExpandedList],
   );
@@ -81,11 +86,16 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
   return {
     expandedNodes,
     expandedList,
+    hiddenNodes,
+    hiddenList,
     isExpanded,
+    isHidden,
     toggleNode,
+    toggleHidden,
     expandNode,
     expandAll,
     collapseAll,
+    clearHidden,
     expandAllRecursive,
     collapseAllRecursive,
   };

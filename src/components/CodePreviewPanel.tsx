@@ -8,9 +8,9 @@ import { useSearchHotkey } from '../features/search/hooks/useSearchHotkey';
 import { useSearchStore } from '../store/searchStore';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { ResizeHandle } from '../shared/hooks/useResizable';
 
-const FONT =
-  '"Yu Gothic UI", "Meiryo UI", Meiryo, "MS Gothic", "Segoe UI", "Cascadia Code", Consolas, monospace';
+const FONT = '"Noto Sans JP", "Noto Sans", "Yu Gothic UI", Meiryo, "MS Gothic", sans-serif';
 
 function isCodeBlock(node: unknown): node is CodeBlock {
   return !!node && typeof node === 'object' && 'startLine' in (node as object);
@@ -30,6 +30,13 @@ const CodePreviewPanel: React.FC = () => {
     useAnalysisStore();
   const { clear } = useSearchStore();
   const [searchOpen, setSearchOpen] = useState(true);
+  const [searchH, setSearchH] = useState(() => {
+    try {
+      return Math.min(480, Math.max(120, Number(localStorage.getItem('codemap-search-h')) || 200));
+    } catch {
+      return 200;
+    }
+  });
 
   const toggleSearch = useCallback(() => {
     setSearchOpen((prev) => {
@@ -60,12 +67,24 @@ const CodePreviewPanel: React.FC = () => {
       )
     : [];
 
+  const onSearchResize = (delta: number) => {
+    setSearchH((h) => {
+      const next = Math.min(520, Math.max(120, h - delta));
+      try {
+        localStorage.setItem('codemap-search-h', String(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
   return (
     <div className="flex flex-col h-full bg-gray-900 overflow-hidden" style={{ fontFamily: FONT }}>
-      <div className="px-4 py-2.5 border-b border-gray-700 shrink-0 flex items-center justify-between gap-2">
+      <div className="px-3 py-2 border-b border-gray-700 shrink-0 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-white">Function detail</h2>
-          <p className="text-[10px] text-gray-500 mt-0.5">Click a node ? comment + source</p>
+          <p className="text-[10px] text-gray-500 mt-0.5">Comment + source</p>
         </div>
         <button
           type="button"
@@ -77,25 +96,16 @@ const CodePreviewPanel: React.FC = () => {
         </button>
       </div>
 
-      {/* Main detail area */}
       <div className="flex-1 min-h-0 overflow-y-auto">
         {!selectedNode && (
           <div className="flex items-center justify-center text-gray-500 text-sm p-6 text-center h-full">
-            Click a function / branch on the fishbone to view its comment and code
+            Click a function on the fishbone
           </div>
         )}
 
         {diagramNode && !block && (
           <div className="p-3 space-y-2 text-xs">
-            <p className="text-gray-400">Name</p>
             <p className="font-mono text-white break-all">{diagramNode.label}</p>
-            {diagramNode.value !== undefined && (
-              <pre className="bg-gray-950 p-2 rounded text-[11px] overflow-auto max-h-60 whitespace-pre-wrap" style={{ fontFamily: FONT }}>
-                {typeof diagramNode.value === 'object'
-                  ? JSON.stringify(diagramNode.value, null, 2)
-                  : String(diagramNode.value)}
-              </pre>
-            )}
           </div>
         )}
 
@@ -103,37 +113,25 @@ const CodePreviewPanel: React.FC = () => {
           <div className="p-3 space-y-3">
             <div
               className="rounded-lg p-3 space-y-1 border"
-              style={{
-                background: `${getBlockColor(block.type)}22`,
-                borderColor: `${getBlockColor(block.type)}66`,
-              }}
+              style={{ background: `${getBlockColor(block.type)}22`, borderColor: `${getBlockColor(block.type)}66` }}
             >
-              <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: getBlockColor(block.type) }}>
+              <p className="text-[10px] font-bold uppercase" style={{ color: getBlockColor(block.type) }}>
                 {block.type}
               </p>
-              <p className="text-sm font-semibold text-white break-all" style={{ fontFamily: FONT }}>
-                {block.name}
-              </p>
+              <p className="text-sm font-semibold text-white break-all">{block.name}</p>
               <p className="text-[10px] text-gray-400">
-                Lines {block.startLine}-{block.endLine}
-                {block.file ? ` ? ${block.file.split(/[\\/]/).pop()}` : ''}
+                L{block.startLine}-{block.endLine}
+                {block.file ? ` | ${String(block.file).split(/[\\/]/).pop()}` : ''}
               </p>
               {block.signature && (
-                <p className="text-[11px] text-emerald-300 break-all mt-1" style={{ fontFamily: FONT }}>
-                  {block.signature}
-                </p>
+                <p className="text-[11px] text-emerald-300 break-all mt-1">{block.signature}</p>
               )}
             </div>
 
             {block.comment && (
               <div className="rounded-lg border border-violet-700/50 bg-violet-950/40 p-3">
-                <p className="text-[10px] font-bold text-violet-300 mb-1">COMMENT (above in source)</p>
-                <p
-                  className="text-[12px] text-violet-50 whitespace-pre-wrap leading-relaxed"
-                  style={{ fontFamily: FONT }}
-                >
-                  {block.comment}
-                </p>
+                <p className="text-[10px] font-bold text-violet-300 mb-1">COMMENT</p>
+                <p className="text-[12px] text-violet-50 whitespace-pre-wrap leading-relaxed">{block.comment}</p>
               </div>
             )}
 
@@ -141,8 +139,8 @@ const CodePreviewPanel: React.FC = () => {
               <div className="rounded-lg border border-amber-700/40 bg-amber-950/20 p-3 space-y-1">
                 <p className="text-[10px] font-bold text-amber-300">CROSS-FILE</p>
                 {relatedDeps.map((d, i) => (
-                  <p key={i} className="text-[10px] text-gray-300" style={{ fontFamily: FONT }}>
-                    {d.functionName}() ? {d.from.split(/[\\/]/).pop()} Å® {d.to.split(/[\\/]/).pop()}
+                  <p key={i} className="text-[10px] text-gray-300">
+                    {d.functionName}() | {d.from.split(/[\\/]/).pop()} {'->'} {d.to.split(/[\\/]/).pop()}
                   </p>
                 ))}
               </div>
@@ -150,14 +148,13 @@ const CodePreviewPanel: React.FC = () => {
 
             {block.children && block.children.length > 0 && (
               <div className="space-y-1">
-                <p className="text-[10px] text-gray-500 font-semibold">NESTED BRANCHES</p>
+                <p className="text-[10px] text-gray-500 font-semibold">NESTED</p>
                 {block.children.map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => setSelectedNode(c)}
                     className="block w-full text-left px-2 py-1 text-[11px] rounded hover:bg-gray-800 text-blue-300"
-                    style={{ fontFamily: FONT }}
                   >
                     {c.name} <span className="text-gray-500">L{c.startLine}-{c.endLine}</span>
                   </button>
@@ -168,34 +165,28 @@ const CodePreviewPanel: React.FC = () => {
             {block.body && (
               <div className="rounded-lg border border-gray-700 overflow-hidden">
                 <div className="px-3 py-1.5 bg-gray-800 flex items-center justify-between">
-                  <span className="text-[10px] text-gray-300 font-semibold">SOURCE CODE</span>
+                  <span className="text-[10px] text-gray-300 font-semibold">SOURCE</span>
                   <button
                     type="button"
                     onClick={async () => {
                       await navigator.clipboard.writeText(
-                        [block.comment ? `// ${block.comment.split('\n').join('\n// ')}` : '', block.body]
+                        [block.comment ? block.comment.split('\n').map((l) => `// ${l}`).join('\n') : '', block.body]
                           .filter(Boolean)
                           .join('\n'),
                       );
                     }}
-                    className="flex items-center gap-1 text-[10px] text-blue-400 hover:text-blue-300"
+                    className="flex items-center gap-1 text-[10px] text-blue-400"
                   >
                     <Copy size={12} /> Copy
                   </button>
                 </div>
                 {block.comment && (
-                  <pre
-                    className="px-3 py-2 bg-violet-950/30 text-[11px] text-violet-200 whitespace-pre-wrap border-b border-gray-800"
-                    style={{ fontFamily: FONT }}
-                  >
-                    {block.comment
-                      .split('\n')
-                      .map((l) => `// ${l}`)
-                      .join('\n')}
+                  <pre className="px-3 py-2 bg-violet-950/30 text-[11px] text-violet-200 whitespace-pre-wrap border-b border-gray-800">
+                    {block.comment.split('\n').map((l) => `// ${l}`).join('\n')}
                   </pre>
                 )}
                 <SyntaxHighlighter
-                  language={detectLanguage(selectedFile?.path || block.file || '')}
+                  language={detectLanguage(selectedFile?.path || String(block.file || ''))}
                   style={oneDark}
                   showLineNumbers
                   startingLineNumber={block.startLine}
@@ -218,13 +209,19 @@ const CodePreviewPanel: React.FC = () => {
 
         {!block && selectedData && (
           <div className="px-3 py-2 text-[10px] text-gray-500">
-            {selectedData.format.toUpperCase()} ? {selectedData.encoding || 'UTF-8'}
+            {selectedData.format.toUpperCase()} | {selectedData.encoding || 'UTF-8'}
           </div>
         )}
       </div>
 
-      {/* Search docked at bottom-right */}
-      <SearchBox isOpen={searchOpen} onClose={closeSearch} />
+      {searchOpen && (
+        <>
+          <ResizeHandle direction="vertical" onDrag={onSearchResize} />
+          <div style={{ height: searchH }} className="shrink-0 overflow-hidden flex flex-col">
+            <SearchBox isOpen={searchOpen} onClose={closeSearch} />
+          </div>
+        </>
+      )}
     </div>
   );
 };

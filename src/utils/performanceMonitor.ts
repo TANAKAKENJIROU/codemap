@@ -1,5 +1,5 @@
 /**
- * Quiet by default ? set localStorage CODMAP_PERF=1 to enable timing logs.
+ * Quiet by default - set localStorage CODMAP_PERF=1 to enable timing logs.
  */
 const enabled = () => {
   try {

@@ -12,7 +12,7 @@ function countReplacementChars(text: string): number {
 
 /** Declared charset in XML / HTML / ASPX meta */
 export function detectDeclaredEncoding(bytes: Uint8Array): Encoding | null {
-  // Read a latin1 preview of the header ? enough to see charset= declarations
+  // Read a latin1 preview of the header - enough to see charset= declarations
   const head = Buffer.from(bytes.slice(0, Math.min(bytes.length, 2048))).toString('latin1');
   const m =
     head.match(/encoding\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i) ||
@@ -57,6 +57,16 @@ export function detectEncoding(bytes: Uint8Array, filePathHint = ''): Encoding {
   const ext = filePathHint.split('.').pop()?.toLowerCase() || '';
   const jpLegacyExt = ['aspx', 'asp', 'cs', 'vb', 'js', 'htm', 'html', 'xml', 'txt', 'csv'].includes(ext);
 
+  // Hard rule: ASPX/ASP/CS without UTF-8 BOM  prefer CP932 when UTF-8 has replacements
+  if (jpLegacyExt && !declared) {
+    const utf8 = scoreDecode(bytes, 'UTF-8');
+    const cp = scoreDecode(bytes, 'CP932');
+    if (utf8.repl > 0 && cp.repl === 0) return 'CP932';
+    if (['aspx', 'asp', 'cs'].includes(ext) && cp.repl === 0 && /[\u3040-\u30ff\u4e00-\u9faf]/.test(cp.text.slice(0, 8000))) {
+      return 'CP932';
+    }
+  }
+
   const candidates: Encoding[] = jpLegacyExt
     ? ['CP932', 'Shift_JIS', 'UTF-8', 'UTF-16']
     : ['UTF-8', 'CP932', 'Shift_JIS', 'UTF-16'];
@@ -79,7 +89,7 @@ export function detectEncoding(bytes: Uint8Array, filePathHint = ''): Encoding {
     }
   }
 
-  // If UTF-8 wins but has replacements and CP932 has none ¨ use CP932
+  // If UTF-8 wins but has replacements and CP932 has none  use CP932
   const utf8 = scoreDecode(bytes, 'UTF-8');
   const cp = scoreDecode(bytes, 'CP932');
   if (utf8.repl > 0 && cp.repl === 0) return 'CP932';

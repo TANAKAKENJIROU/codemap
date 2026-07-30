@@ -1,14 +1,21 @@
+/* Offline fonts: Latin + Vietnamese + Japanese only (not full unicode dump) */
+@import '@fontsource/noto-sans/latin-400.css';
+@import '@fontsource/noto-sans/latin-600.css';
+@import '@fontsource/noto-sans/latin-ext-400.css';
+@import '@fontsource/noto-sans/vietnamese-400.css';
+@import '@fontsource/noto-sans/vietnamese-600.css';
+@import '@fontsource/noto-sans-jp/japanese-400.css';
+@import '@fontsource/noto-sans-jp/japanese-700.css';
+@import '@fontsource/noto-sans-jp/latin-400.css';
+@import '@fontsource/noto-sans-jp/latin-700.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/*
-  Font stack covering Japanese (Yu Gothic / Meiryo / MS Gothic)
-  and Vietnamese (Segoe UI has Latin Extended).
-*/
 :root {
-  --font-ui: "Yu Gothic UI", "Meiryo UI", Meiryo, "Segoe UI", "Malgun Gothic", "Noto Sans CJK JP", "Noto Sans", sans-serif;
-  --font-code: "Yu Gothic UI", "Meiryo UI", Meiryo, "MS Gothic", "Cascadia Code", Consolas, "Courier New", monospace;
+  --font-ui: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "Meiryo UI", Meiryo, "Segoe UI", sans-serif;
+  --font-code: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "MS Gothic", "Cascadia Code", Consolas, monospace;
 }
 
 html, body, #root {
@@ -21,7 +28,7 @@ html, body, #root {
   -webkit-font-smoothing: antialiased;
 }
 
-.font-code, code, pre, .codemap-diagram text, textarea, input, select {
+.font-code, code, pre, .codemap-diagram text, textarea, input, select, button {
   font-family: var(--font-code) !important;
 }
 
