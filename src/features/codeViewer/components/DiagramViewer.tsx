@@ -557,26 +557,25 @@ const DiagramViewer: React.FC = () => {
     if (prefixedRoots.size < 2) return [];
     const links: { x1: number; y1: number; x2: number; y2: number; label: string }[] = [];
     for (const dep of crossFileDependencies) {
-      const caller = laidOutCode.find(
-        (n) =>
-          n.filePath === dep.from &&
-          (n.name === dep.functionName ||
-            n.name.endsWith('.' + dep.functionName) ||
-            (n.calls || []).includes(dep.functionName)),
-      );
-      const callee = laidOutCode.find(
-        (n) =>
-          n.filePath === dep.to &&
-          (n.name === dep.functionName || n.name.endsWith('.' + dep.functionName)) &&
-          ['function', 'method', 'arrow', 'file'].includes(n.type),
-      );
+      // Only path-based refs (import / include / CodeBehind / Src c)
+      if (dep.type !== 'import' && dep.type !== 'reference') continue;
+      const fromNodes = laidOutCode.filter((n) => n.filePath === dep.from);
+      const toNodes = laidOutCode.filter((n) => n.filePath === dep.to);
+      if (!fromNodes.length || !toNodes.length) continue;
+      const caller =
+        fromNodes.find((n) => n.startLine === dep.lineNumber) ||
+        fromNodes.find((n) => n.startLine <= dep.lineNumber && n.endLine >= dep.lineNumber && !n.isFileRoot) ||
+        fromNodes.find((n) => n.isFileRoot) ||
+        fromNodes[0];
+      const callee = toNodes.find((n) => n.isFileRoot) || toNodes[0];
       if (!caller || !callee || caller.id === callee.id) continue;
+      const label = dep.functionName.split(/[\\/]/).pop() || dep.functionName;
       links.push({
         x1: caller.x + NODE_W,
         y1: caller.y + NODE_H / 2,
         x2: callee.x,
         y2: callee.y + NODE_H / 2,
-        label: dep.functionName,
+        label,
       });
     }
     return links;
@@ -652,8 +651,18 @@ const DiagramViewer: React.FC = () => {
               setPicker(null);
             }}
           >
-            <rect width={16} height={16} rx={3} fill="#7f1d1d" stroke="#fca5a5" strokeWidth={1} />
-            <text x={8} y={12} textAnchor="middle" fill="#fff" fontSize={11} fontWeight="700" fontFamily={FONT} style={{ pointerEvents: 'none' }}>
+            <circle cx={8} cy={8} r={7.5} fill="none" stroke="var(--cm-node-text)" strokeWidth={1.25} opacity={0.85} />
+            <text
+              x={8}
+              y={8}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="var(--cm-node-text)"
+              fontSize={13}
+              fontWeight="700"
+              fontFamily={FONT}
+              style={{ pointerEvents: 'none' }}
+            >
               {'\u2212'}
             </text>
           </g>
@@ -677,16 +686,19 @@ const DiagramViewer: React.FC = () => {
               openPicker(e);
             }}
           >
-            <rect
-              width={16}
-              height={16}
-              rx={3}
-              fill={folded > 0 ? '#14532d' : expanded ? '#1d4ed8' : '#374151'}
-              stroke={folded > 0 ? '#86efac' : '#93c5fd'}
-              strokeWidth={1}
-            />
-            <text x={8} y={12} textAnchor="middle" fill="#fff" fontSize={12} fontWeight="700" fontFamily={FONT} style={{ pointerEvents: 'none' }}>
-              {folded > 0 ? '+' : expanded ? '\u2212' : '+'}
+            <circle cx={8} cy={8} r={7.5} fill="none" stroke="var(--cm-node-text)" strokeWidth={1.25} opacity={0.85} />
+            <text
+              x={8}
+              y={8}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="var(--cm-node-text)"
+              fontSize={13}
+              fontWeight="700"
+              fontFamily={FONT}
+              style={{ pointerEvents: 'none' }}
+            >
+              {folded > 0 || !expanded ? '+' : '\u2212'}
             </text>
           </g>
         )}
@@ -798,7 +810,7 @@ const DiagramViewer: React.FC = () => {
                     <g key={`x-${i}-${l.label}`}>
                       <path d={`M${l.x1},${l.y1} Q${mx},${my} ${l.x2},${l.y2}`} fill="none" stroke="#f59e0b" strokeWidth={2} strokeDasharray="6 4" markerEnd="url(#arrow-cross)" />
                       <text x={mx} y={my - 4} textAnchor="middle" fill="#fbbf24" fontSize={10} fontFamily={FONT}>
-                        {l.label}()
+                        {l.label}
                       </text>
                     </g>
                   );

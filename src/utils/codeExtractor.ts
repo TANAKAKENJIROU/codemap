@@ -10,7 +10,9 @@ export type CodeBlockType =
   | 'try'
   | 'catch'
   | 'variable'
-  | 'file';
+  | 'file'
+  | 'comment'
+  | 'code';
 
 export interface CodeBlock {
   id: string;
@@ -45,7 +47,7 @@ export function detectExtractLanguage(filePath: string, formatHint?: string): Ex
 
 export function extractCodeStructure(content: string, filePath: string, formatHint?: string): CodeBlock[] {
   const lang = detectExtractLanguage(filePath, formatHint);
-  const lines = content.split('\n');
+  const lines = content.split(/\r?\n/);
   let blocks: CodeBlock[];
 
   if (lang === 'python') {
@@ -65,9 +67,9 @@ export function extractCodeStructure(content: string, filePath: string, formatHi
         type: 'file',
         name: fileName,
         startLine: 1,
-        endLine: lines.length,
+        endLine: Math.max(1, lines.length),
         body: content,
-        children: [],
+        children: fillSiblingGaps(lines, filePath, `file-${fileName}`, 1, Math.max(1, lines.length), [], lang, true),
         file: filePath,
         language: lang,
       },
@@ -75,10 +77,37 @@ export function extractCodeStructure(content: string, filePath: string, formatHi
   }
 
   if (blocks.length === 1 && blocks[0].type === 'file') {
-    return [{ ...blocks[0], body: blocks[0].body || content, file: blocks[0].file || filePath }];
+    const root = blocks[0];
+    const kids = fillSiblingGaps(
+      lines,
+      filePath,
+      root.id,
+      root.startLine,
+      root.endLine,
+      root.children || [],
+      lang,
+    );
+    return [{ ...root, body: content, file: root.file || filePath, children: kids }];
   }
 
-  return blocks;
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
+  const wrapped: CodeBlock = {
+    id: `file-${fileName}`,
+    type: 'file',
+    name: fileName,
+    startLine: 1,
+    endLine: lines.length,
+    body: content,
+    children: blocks,
+    file: filePath,
+    language: lang,
+  };
+  return [
+    {
+      ...wrapped,
+      children: fillSiblingGaps(lines, filePath, wrapped.id, 1, lines.length, blocks, lang),
+    },
+  ];
 }
 
 function lineAt(content: string, index: number): number {
@@ -89,18 +118,46 @@ function findBlockEnd(content: string, startPos: number): number {
   let depth = 1;
   let inStr: string | null = null;
   let escape = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
   for (let i = startPos; i < content.length; i++) {
     const ch = content[i];
+    const next = i + 1 < content.length ? content[i + 1] : '';
+
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
     if (inStr) {
       if (escape) {
         escape = false;
         continue;
       }
-      if (ch === '\\') {
+      if (ch === '\\' && inStr !== "'") {
+        // keep escape for ", `, but C# char literals are short
         escape = true;
         continue;
       }
       if (ch === inStr) inStr = null;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
       continue;
     }
     if (ch === '"' || ch === "'" || ch === '`') {
@@ -113,7 +170,175 @@ function findBlockEnd(content: string, startPos: number): number {
       if (depth === 0) return lineAt(content, i);
     }
   }
-  return content.split('\n').length;
+  return content.split(/\r?\n/).length;
+}
+
+/** Find `{` that opens a block after a declaration, skipping strings/comments. */
+function findOpeningBrace(content: string, from: number, limit = from + 800): number {
+  let inStr: string | null = null;
+  let escape = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  const end = Math.min(content.length, limit);
+  for (let i = from; i < end; i++) {
+    const ch = content[i];
+    const next = i + 1 < content.length ? content[i + 1] : '';
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inStr) {
+      if (escape) {
+        escape = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escape = true;
+        continue;
+      }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = ch;
+      continue;
+    }
+    if (ch === '{') return i;
+    // End of statement without a block body
+    if (ch === ';') return -1;
+  }
+  return -1;
+}
+
+function isCommentHeavy(body: string): boolean {
+  const rows = body.split(/\r?\n/);
+  let code = 0;
+  let comment = 0;
+  for (const raw of rows) {
+    const t = raw.trim();
+    if (!t) continue;
+    if (
+      t.startsWith('//') ||
+      t.startsWith('#') ||
+      t.startsWith('/*') ||
+      t.startsWith('*') ||
+      t.startsWith('*/') ||
+      t.startsWith('<%--') ||
+      t.includes('--%>') ||
+      t.startsWith('<!--')
+    ) {
+      comment++;
+    } else {
+      code++;
+    }
+  }
+  return comment > 0 && code === 0;
+}
+
+function makeGapBlock(
+  lines: string[],
+  startLine: number,
+  endLine: number,
+  parentId: string,
+  filePath: string,
+  lang: string,
+): CodeBlock | null {
+  if (endLine < startLine) return null;
+  const body = extractBlockCode(lines, startLine, endLine);
+  if (!body.trim()) return null;
+  const comment = isCommentHeavy(body);
+  const first = body.trim().split(/\r?\n/)[0].replace(/\s+/g, ' ').slice(0, 48);
+  return {
+    id: `${parentId}-gap-${startLine}-${endLine}`,
+    type: comment ? 'comment' : 'code',
+    name: comment ? `// ${first.replace(/^\/\/\s?/, '')}` : first || `L${startLine}-${endLine}`,
+    startLine,
+    endLine,
+    body,
+    signature: `L${startLine}-${endLine}`,
+    file: filePath,
+    language: lang,
+    children: [],
+  };
+}
+
+/**
+ * Insert nodes for every uncovered line range between sibling blocks
+ * (comments, statements, directives ? nothing skipped).
+ * Leaf blocks (no children) stay as-is ? their body already covers the range.
+ */
+function fillSiblingGaps(
+  lines: string[],
+  filePath: string,
+  parentId: string,
+  parentStart: number,
+  parentEnd: number,
+  children: CodeBlock[],
+  lang: string,
+  coverIfEmpty = false,
+): CodeBlock[] {
+  if (!children.length) {
+    if (!coverIfEmpty) return [];
+    const gap = makeGapBlock(lines, parentStart, parentEnd, parentId, filePath, lang);
+    return gap ? [gap] : [];
+  }
+
+  const sorted = [...children].sort(
+    (a, b) => a.startLine - b.startLine || b.endLine - a.endLine,
+  );
+  const tops: CodeBlock[] = [];
+  for (const b of sorted) {
+    const inside = tops.some((t) => b.startLine >= t.startLine && b.endLine <= t.endLine);
+    if (!inside) tops.push(b);
+  }
+
+  const filled: CodeBlock[] = [];
+  let cursor = parentStart;
+
+  for (const child of tops) {
+    if (child.startLine > cursor) {
+      const gap = makeGapBlock(lines, cursor, child.startLine - 1, parentId, filePath, lang);
+      if (gap) filled.push(gap);
+    }
+    const innerKids = fillSiblingGaps(
+      lines,
+      filePath,
+      child.id,
+      child.startLine,
+      child.endLine,
+      child.children || [],
+      lang,
+      false,
+    );
+    filled.push({
+      ...child,
+      children: innerKids.length ? innerKids : child.children,
+    });
+    cursor = Math.max(cursor, child.endLine + 1);
+  }
+
+  if (cursor <= parentEnd) {
+    const gap = makeGapBlock(lines, cursor, parentEnd, parentId, filePath, lang);
+    if (gap) filled.push(gap);
+  }
+  return filled;
 }
 
 function extractBlockCode(lines: string[], startLine: number, endLine: number): string {
@@ -238,7 +463,7 @@ function extractControlFlow(
       if (startLine === parentStart && (type === 'try' || type === 'else')) {
         /* still allow */
       }
-      const bracePos = content.indexOf('{', absIndex + match[0].length - 1);
+      const bracePos = findOpeningBrace(content, absIndex + match[0].length - 1);
       if (bracePos < 0) continue;
       const endLine = findBlockEnd(content, bracePos + 1);
       if (endLine > parentEnd) continue;
@@ -284,7 +509,7 @@ function extractJSStructure(
   while ((match = classRe.exec(content)) !== null) {
     const name = match[1];
     const startLine = lineAt(content, match.index);
-    const bracePos = content.indexOf('{', match.index + match[0].length);
+    const bracePos = findOpeningBrace(content, match.index + match[0].length);
     if (bracePos < 0) continue;
     const endLine = findBlockEnd(content, bracePos + 1);
     const body = extractBlockCode(lines, startLine, endLine);
@@ -309,7 +534,7 @@ function extractJSStructure(
       if (skip.includes(m[1])) continue;
       const abs = regionOffset + m.index;
       const mStart = lineAt(content, abs);
-      const mBrace = content.indexOf('{', abs + m[0].length - 1);
+      const mBrace = findOpeningBrace(content, abs + m[0].length - 1);
       if (mBrace < 0) continue;
       const mEnd = findBlockEnd(content, mBrace + 1);
       const mid = `method-${name}.${m[1]}-${mStart}`;
@@ -353,7 +578,7 @@ function extractJSStructure(
     const startLine = lineAt(content, match.index);
     // skip if inside a class we already captured (rough)
     if (blocks.some((b) => b.type === 'class' && startLine > b.startLine && startLine < b.endLine)) continue;
-    const bracePos = content.indexOf('{', match.index + match[0].length);
+    const bracePos = findOpeningBrace(content, match.index + match[0].length);
     if (bracePos < 0) continue;
     const endLine = findBlockEnd(content, bracePos + 1);
     const id = `func-${name}-${startLine}`;
@@ -385,7 +610,7 @@ function extractJSStructure(
     const after = match.index + match[0].length;
     const next = content.slice(after).trimStart();
     if (next.startsWith('{')) {
-      const bracePos = content.indexOf('{', after);
+      const bracePos = findOpeningBrace(content, after);
       endLine = findBlockEnd(content, bracePos + 1);
     } else {
       // single-expression arrow - take until semicolon or newline
@@ -612,7 +837,7 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
   while ((match = classRe.exec(content)) !== null) {
     const name = match[1];
     const startLine = lineAt(content, match.index);
-    const bracePos = content.indexOf('{', match.index + match[0].length);
+    const bracePos = findOpeningBrace(content, match.index + match[0].length);
     if (bracePos < 0) continue;
     const endLine = findBlockEnd(content, bracePos + 1);
     const id = `class-${name}-${startLine}`;
@@ -633,7 +858,7 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
       if (absIndex < 0) continue;
       const mStart = lineAt(content, absIndex);
       if (mStart <= startLine || mStart >= endLine) continue;
-      const mBrace = content.indexOf('{', absIndex + m[0].length);
+      const mBrace = findOpeningBrace(content, absIndex + m[0].length);
       if (mBrace < 0 || mBrace > lines.slice(0, endLine).join('\n').length) continue;
       const mEnd = findBlockEnd(content, mBrace + 1);
       const mid = `method-${name}.${m[1]}-${mStart}`;
@@ -686,7 +911,7 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
     if (blocks.some((b) => startLine > b.startLine && startLine < b.endLine)) continue;
     // already captured as class method
     if (blocks.some((b) => b.children?.some((c) => c.startLine === startLine))) continue;
-    const bracePos = content.indexOf('{', match.index + match[0].length - 1);
+    const bracePos = findOpeningBrace(content, match.index + match[0].length - 1);
     if (bracePos < 0) continue;
     const endLine = findBlockEnd(content, bracePos + 1);
     if (endLine - startLine > 5000) continue; // skip pathological only
@@ -780,6 +1005,10 @@ export function getBlockColor(type: string): string {
       return '#ef4444';
     case 'file':
       return '#ec4899';
+    case 'comment':
+      return '#22c55e';
+    case 'code':
+      return '#64748b';
     default:
       return '#6b7280';
   }

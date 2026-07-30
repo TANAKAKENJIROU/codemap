@@ -18,36 +18,38 @@ html.theme-dark,
 html[data-theme='dark'] {
   --font-ui: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "Meiryo UI", Meiryo, "Segoe UI", sans-serif;
   --font-code: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "MS Gothic", "Cascadia Code", Consolas, monospace;
-  --cm-bg: #0f172a;
-  --cm-panel: #1e293b;
-  --cm-panel-2: #334155;
-  --cm-border: #475569;
-  --cm-text: #f1f5f9;
-  --cm-muted: #94a3b8;
-  --cm-code-bg: #0b1220;
-  --cm-accent: #38bdf8;
-  --cm-diagram-bg0: #1e293b;
-  --cm-diagram-bg1: #0f172a;
-  --cm-node-fill: #1e293b;
-  --cm-node-text: #f8fafc;
-  --cm-node-sub: #cbd5e1;
+  /* Dark: soft charcoal panels, bright readable text */
+  --cm-bg: #12181f;
+  --cm-panel: #1a222d;
+  --cm-panel-2: #243040;
+  --cm-border: #3d4f63;
+  --cm-text: #eef3f9;
+  --cm-muted: #a8b8c9;
+  --cm-code-bg: #0e141b;
+  --cm-accent: #5ec8ff;
+  --cm-diagram-bg0: #1a222d;
+  --cm-diagram-bg1: #12181f;
+  --cm-node-fill: #243040;
+  --cm-node-text: #f5f8fc;
+  --cm-node-sub: #c2d0de;
 }
 
 html.theme-light,
 html[data-theme='light'] {
-  --cm-bg: #f1f5f9;
+  /* Light: clean paper panels, strong ink text */
+  --cm-bg: #e8eef4;
   --cm-panel: #ffffff;
-  --cm-panel-2: #e2e8f0;
-  --cm-border: #cbd5e1;
-  --cm-text: #0f172a;
-  --cm-muted: #64748b;
-  --cm-code-bg: #f8fafc;
-  --cm-accent: #0284c7;
-  --cm-diagram-bg0: #e2e8f0;
-  --cm-diagram-bg1: #f8fafc;
+  --cm-panel-2: #f0f4f8;
+  --cm-border: #c5d0dc;
+  --cm-text: #15202b;
+  --cm-muted: #5a6b7d;
+  --cm-code-bg: #f7fafc;
+  --cm-accent: #0077b6;
+  --cm-diagram-bg0: #dfe7ef;
+  --cm-diagram-bg1: #f0f4f8;
   --cm-node-fill: #ffffff;
-  --cm-node-text: #0f172a;
-  --cm-node-sub: #475569;
+  --cm-node-text: #15202b;
+  --cm-node-sub: #4a5d70;
 }
 
 html, body, #root {
@@ -133,7 +135,6 @@ html.theme-dark .border-gray-600 {
   border-color: var(--cm-border) !important;
 }
 
-/* Ensure inputs / code areas stay readable in both themes */
 html.theme-dark textarea,
 html.theme-dark pre,
 html.theme-dark .cm-code-surface {
