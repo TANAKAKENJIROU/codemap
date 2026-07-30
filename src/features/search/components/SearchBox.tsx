@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Search, X, ChevronUp, ChevronDown } from 'lucide-react';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { useSearchStore } from '../../../store/searchStore';
@@ -18,11 +18,7 @@ function collectBlocks(blocks: CodeBlock[]): CodeBlock[] {
   return out;
 }
 
-function searchInBlocks(
-  blocks: CodeBlock[],
-  filePath: string,
-  query: string,
-): SearchMatch[] {
+function searchInBlocks(blocks: CodeBlock[], filePath: string, query: string): SearchMatch[] {
   const matches: SearchMatch[] = [];
   const q = query.toLowerCase();
   if (!q) return matches;
@@ -60,11 +56,14 @@ function searchInBlocks(
 }
 
 interface SearchBoxProps {
+  isOpen: boolean;
+  onClose: () => void;
   onJumpToNode?: (nodeId: string, filePath: string) => void;
 }
 
-export const SearchBox: React.FC<SearchBoxProps> = ({ onJumpToNode }) => {
+export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose, onJumpToNode }) => {
   const [localQuery, setLocalQuery] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
   const debounced = useDebounce(localQuery, 250);
   const { scope, matches, currentMatchIndex, setQuery, setScope, setMatches, setCurrentMatchIndex, clear } =
     useSearchStore();
@@ -78,11 +77,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ onJumpToNode }) => {
         return;
       }
       const targets =
-        sc === 'all'
-          ? files.filter((f) => f.active)
-          : selectedFile
-            ? [selectedFile]
-            : [];
+        sc === 'all' ? files.filter((f) => f.active) : selectedFile ? [selectedFile] : [];
       const all: SearchMatch[] = [];
       for (const f of targets) {
         if (f.codeStructure?.length) {
@@ -95,18 +90,25 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ onJumpToNode }) => {
   );
 
   useEffect(() => {
+    if (!isOpen) return;
     runSearch(debounced, scope);
-  }, [debounced, scope, runSearch]);
+  }, [debounced, scope, runSearch, isOpen]);
+
+  useEffect(() => {
+    if (isOpen && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [isOpen]);
 
   const jump = (index: number) => {
     if (index < 0 || index >= matches.length) return;
     setCurrentMatchIndex(index);
     const m = matches[index];
-    const fileIdx = files.findIndex((f) => f.path === m.filePath);
-    if (fileIdx >= 0 && selectedFile?.path !== m.filePath) {
-      void setSelectedFile(fileIdx);
+    if (selectedFile?.path !== m.filePath) {
+      const fileIdx = files.findIndex((f) => f.path === m.filePath);
+      if (fileIdx >= 0) void setSelectedFile(fileIdx);
     }
-    // Find node after file select ? use timeout for store update
     setTimeout(() => {
       const file = useAnalysisStore.getState().files.find((f) => f.path === m.filePath);
       const blocks = file?.codeStructure ? collectBlocks(file.codeStructure) : [];
@@ -116,19 +118,23 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ onJumpToNode }) => {
     }, 50);
   };
 
+  if (!isOpen) return null;
+
   return (
-    <div className="px-3 py-2 border-b border-gray-700 space-y-2 shrink-0">
+    <div className="px-3 py-2 border-b border-gray-700 space-y-2 shrink-0 bg-gray-900/80">
       <div className="flex items-center gap-1.5">
         <Search size={14} className="text-gray-400 shrink-0" />
         <input
+          ref={inputRef}
           type="text"
           value={localQuery}
           onChange={(e) => setLocalQuery(e.target.value)}
-          placeholder="Search code..."
+          placeholder="Search code... (Esc to close)"
           className="flex-1 min-w-0 px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
         />
         {localQuery && (
           <button
+            type="button"
             onClick={() => {
               setLocalQuery('');
               clear();
@@ -138,17 +144,25 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ onJumpToNode }) => {
             <X size={14} className="text-gray-400" />
           </button>
         )}
+        <button type="button" onClick={onClose} className="p-1 hover:bg-gray-700 rounded text-gray-400 text-[10px]">
+          Esc
+        </button>
       </div>
 
       {localQuery && (
         <div className="flex items-center justify-between text-[10px] text-gray-400">
           <span>
-            {matches.length > 0
-              ? `${currentMatchIndex + 1}/${matches.length} matches`
-              : 'No matches'}
+            {matches.length > 0 ? (
+              <span className="text-emerald-400">
+                {currentMatchIndex + 1}/{matches.length} matches found
+              </span>
+            ) : (
+              <span className="text-amber-400">No matches</span>
+            )}
           </span>
           <div className="flex items-center gap-0.5">
             <button
+              type="button"
               onClick={() => jump(currentMatchIndex - 1)}
               disabled={currentMatchIndex <= 0}
               className="p-0.5 hover:bg-gray-700 disabled:opacity-40 rounded"
@@ -156,6 +170,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ onJumpToNode }) => {
               <ChevronUp size={14} />
             </button>
             <button
+              type="button"
               onClick={() => jump(currentMatchIndex + 1)}
               disabled={currentMatchIndex >= matches.length - 1}
               className="p-0.5 hover:bg-gray-700 disabled:opacity-40 rounded"

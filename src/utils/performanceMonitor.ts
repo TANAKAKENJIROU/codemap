@@ -1,30 +1,31 @@
-export function measureComponentRender(componentName: string, fn: () => void): number {
-  const start = performance.now();
-  fn();
-  const end = performance.now();
-  const ms = end - start;
-  if (typeof console !== 'undefined') {
-    console.log(`[${componentName}] Rendered in ${ms.toFixed(2)}ms`);
+/**
+ * Quiet by default ? set localStorage CODMAP_PERF=1 to enable timing logs.
+ */
+const enabled = () => {
+  try {
+    return window.localStorage?.getItem('CODMAP_PERF') === '1';
+  } catch {
+    return false;
   }
-  return ms;
+};
+
+export function logRenderTime(componentName: string, ms: number) {
+  if (enabled()) {
+    // eslint-disable-next-line no-console
+    console.info(`[${componentName}] Rendered in ${ms.toFixed(2)}ms`);
+  }
 }
 
-export function measureParse(format: string, size: number, fn: () => void): number {
-  const start = performance.now();
-  fn();
-  const end = performance.now();
-  const ms = end - start;
-  if (typeof console !== 'undefined') {
-    console.log(`[${format} Parse] ${size} bytes in ${ms.toFixed(2)}ms`);
+export function logParseTime(format: string, size: number, ms: number) {
+  if (enabled()) {
+    // eslint-disable-next-line no-console
+    console.info(`[${format} Parse] ${size} bytes in ${ms.toFixed(2)}ms`);
   }
-  return ms;
 }
 
-export function measureAsync<T>(label: string, fn: () => Promise<T>): Promise<{ result: T; ms: number }> {
-  const start = performance.now();
-  return fn().then((result) => {
-    const ms = performance.now() - start;
-    console.log(`[${label}] ${ms.toFixed(2)}ms`);
-    return { result, ms };
-  });
+export function logTiming(label: string, ms: number) {
+  if (enabled()) {
+    // eslint-disable-next-line no-console
+    console.info(`[${label}] ${ms.toFixed(2)}ms`);
+  }
 }

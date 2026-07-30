@@ -5,14 +5,16 @@ import {
   generateFishboneDiagram,
   flattenNodes,
   flattenEdges,
+  layoutFishbone,
+  DiagramNode,
 } from '../../../utils/diagramGenerator';
 import { CodeBlock, getBlockColor } from '../../../utils/codeExtractor';
 import { useDiagramState } from '../hooks/useDiagramState';
 import { useSearchStore } from '../../../store/searchStore';
 import { Download, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
-const NODE_W = 148;
-const NODE_H = 44;
+const NODE_W = 160;
+const NODE_H = 48;
 
 interface LaidOutBlock extends CodeBlock {
   x: number;
@@ -31,19 +33,47 @@ function collectIds(blocks: CodeBlock[]): string[] {
   return ids;
 }
 
-/** Filter tree by expanded set ? collapsed nodes keep stub without children rendered */
-function filterByExpanded(blocks: CodeBlock[], isExpanded: (id: string) => boolean): CodeBlock[] {
+function collectDataIds(root: DiagramNode): string[] {
+  const ids: string[] = [];
+  const walk = (n: DiagramNode) => {
+    ids.push(n.id);
+    n.children?.forEach(walk);
+  };
+  walk(root);
+  return ids;
+}
+
+function findCodeBlock(root: CodeBlock, id: string): CodeBlock | undefined {
+  if (root.id === id) return root;
+  for (const c of root.children || []) {
+    const f = findCodeBlock(c, id);
+    if (f) return f;
+  }
+  return undefined;
+}
+
+function filterCodeByExpanded(blocks: CodeBlock[], isExpanded: (id: string) => boolean): CodeBlock[] {
   return blocks.map((b) => {
     const hasKids = !!(b.children && b.children.length);
     if (!hasKids) return { ...b, children: undefined };
     if (!isExpanded(b.id)) return { ...b, children: undefined };
-    return { ...b, children: filterByExpanded(b.children!, isExpanded) };
+    return { ...b, children: filterCodeByExpanded(b.children!, isExpanded) };
   });
 }
 
+function filterDataByExpanded(node: DiagramNode, isExpanded: (id: string) => boolean): DiagramNode {
+  const hasKids = !!(node.children && node.children.length);
+  if (!hasKids) return { ...node, children: undefined };
+  if (!isExpanded(node.id)) return { ...node, children: undefined };
+  return {
+    ...node,
+    children: node.children!.map((c) => filterDataByExpanded(c, isExpanded)),
+  };
+}
+
 function layoutCodeBlocks(root: CodeBlock): LaidOutBlock[] {
-  const H_GAP = 64;
-  const V_GAP = 54;
+  const H_GAP = 56;
+  const V_GAP = 58;
   const out: LaidOutBlock[] = [];
 
   const leafCount = (n: CodeBlock): number => {
@@ -83,14 +113,8 @@ function flattenCodeEdges(root: CodeBlock): { sourceId: string; targetId: string
 function buildMultiFileRoot(fileBlocks: { path: string; structure: CodeBlock[] }[]): CodeBlock {
   const children: CodeBlock[] = fileBlocks.map(({ path, structure }) => {
     const name = path.split(/[\\/]/).pop() || path;
-    // If structure already has a file root, use its children
     if (structure.length === 1 && structure[0].type === 'file') {
-      return {
-        ...structure[0],
-        id: `multifile-${path}`,
-        name,
-        file: path,
-      };
+      return { ...structure[0], id: `multifile-${path}`, name, file: path };
     }
     return {
       id: `multifile-${path}`,
@@ -113,6 +137,24 @@ function buildMultiFileRoot(fileBlocks: { path: string; structure: CodeBlock[] }
   };
 }
 
+function dataSummaryLabel(node: DiagramNode): string {
+  const v = node.value;
+  if (Array.isArray(v)) return `${node.label.replace(/:.*/, '')} [${v.length}]`;
+  if (v && typeof v === 'object') {
+    const keys = Object.keys(v as object).length;
+    const base = node.label.includes(':') ? node.label.split(':')[0] : node.label;
+    return `${base} {${keys}}`;
+  }
+  return String(node.label);
+}
+
+/** Stop D3 zoom from swallowing expand clicks */
+function stopZoom(e: React.SyntheticEvent) {
+  e.stopPropagation();
+  const ne = e.nativeEvent as Event & { stopImmediatePropagation?: () => void };
+  ne.stopImmediatePropagation?.();
+}
+
 const DiagramViewer: React.FC = () => {
   const {
     selectedData,
@@ -123,39 +165,27 @@ const DiagramViewer: React.FC = () => {
     crossFileDependencies,
   } = useAnalysisStore();
   const { highlightedNodeIds, matches, currentMatchIndex } = useSearchStore();
-  const { isExpanded, toggleNode, expandAll, collapseAll, expandNode } = useDiagramState();
+  const {
+    isExpanded,
+    toggleNode,
+    expandAll,
+    collapseAll,
+    expandNode,
+    expandAllRecursive,
+    collapseAllRecursive,
+    expandedList,
+  } = useDiagramState();
 
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const [forceLarge, setForceLarge] = useState(false);
   const zoomBehavior = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
+  const seededKey = useRef('');
 
   useEffect(() => {
     setForceLarge(false);
   }, [selectedFile?.path]);
-
-  // Seed expand once when active code set changes and nothing expanded yet
-  useEffect(() => {
-    const activeCode = files.filter((f) => f.active && f.codeStructure?.length);
-    if (!activeCode.length) return;
-    const ids = ['project-root'];
-    for (const f of activeCode) {
-      ids.push(`multifile-${f.path}`);
-      if (f.codeStructure) {
-        for (const b of f.codeStructure) {
-          ids.push(b.id);
-          if (b.type === 'file' && b.children) {
-            b.children.forEach((c) => ids.push(c.id));
-          } else if (b.children) {
-            b.children.forEach((c) => ids.push(c.id));
-          }
-        }
-      }
-    }
-    expandAll(ids.slice(0, 60));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [files.map((f) => `${f.path}:${f.active}`).join('|')]);
 
   const MAX_SAFE_SIZE = 10 * 1024 * 1024;
   const isTooLarge = !!selectedFile && selectedFile.content.length > MAX_SAFE_SIZE && !forceLarge;
@@ -169,36 +199,61 @@ const DiagramViewer: React.FC = () => {
 
   const codeRootRaw = useMemo(() => {
     if (!isCodeMode) return null;
-    if (activeCodeFiles.length === 1) {
-      const s = activeCodeFiles[0].codeStructure!;
-      return s[0];
-    }
+    if (activeCodeFiles.length === 1) return activeCodeFiles[0].codeStructure![0];
     return buildMultiFileRoot(
       activeCodeFiles.map((f) => ({ path: f.path, structure: f.codeStructure! })),
     );
   }, [isCodeMode, activeCodeFiles]);
 
+  const fishboneRaw = useMemo(() => {
+    if (isTooLarge || isCodeMode) return null;
+    if (!selectedData?.data || (selectedData.data as { isMermaid?: boolean }).isMermaid) return null;
+    if ((selectedData.data as { error?: boolean }).error) return null;
+    return generateFishboneDiagram(selectedData.data, 6);
+  }, [selectedData, isTooLarge, isCodeMode]);
+
+  const fileKey = files.map((f) => `${f.path}:${f.active}`).join('|');
+
+  // Seed expand depth when file set changes
+  useEffect(() => {
+    if (seededKey.current === fileKey) return;
+    seededKey.current = fileKey;
+
+    if (codeRootRaw) {
+      const ids = collectIds([codeRootRaw]);
+      // Expand first two levels by default
+      const shallow = ids.filter((id) => {
+        const depth = (id.match(/[-.[]/g) || []).length;
+        return depth <= 2 || id === 'project-root' || id.startsWith('multifile-');
+      });
+      expandAll(shallow.length ? shallow.slice(0, 80) : ids.slice(0, 40));
+      return;
+    }
+    if (fishboneRaw) {
+      const ids = collectDataIds(fishboneRaw);
+      expandAll(ids.filter((id) => (id.match(/\./g) || []).length <= 1).slice(0, 40));
+    }
+  }, [fileKey, codeRootRaw, fishboneRaw, expandAll]);
+
   const codeRoot = useMemo(() => {
     if (!codeRootRaw) return null;
-    const filtered = filterByExpanded([codeRootRaw], isExpanded);
-    return filtered[0];
-  }, [codeRootRaw, isExpanded]);
+    return filterCodeByExpanded([codeRootRaw], isExpanded)[0];
+  }, [codeRootRaw, isExpanded, expandedList]);
+
+  const fishbone = useMemo(() => {
+    if (!fishboneRaw) return null;
+    const filtered = filterDataByExpanded(fishboneRaw, isExpanded);
+    layoutFishbone(filtered);
+    return filtered;
+  }, [fishboneRaw, isExpanded, expandedList]);
 
   const allNodeIds = useMemo(
-    () => (codeRootRaw ? collectIds([codeRootRaw]) : []),
-    [codeRootRaw],
+    () => (codeRootRaw ? collectIds([codeRootRaw]) : fishboneRaw ? collectDataIds(fishboneRaw) : []),
+    [codeRootRaw, fishboneRaw],
   );
 
   const laidOutCode = useMemo(() => (codeRoot ? layoutCodeBlocks(codeRoot) : []), [codeRoot]);
   const codeEdges = useMemo(() => (codeRoot ? flattenCodeEdges(codeRoot) : []), [codeRoot]);
-
-  const fishbone = useMemo(() => {
-    if (isTooLarge || isCodeMode) return null;
-    if (!selectedData?.data || (selectedData.data as { isMermaid?: boolean }).isMermaid) return null;
-    if ((selectedData.data as { error?: boolean }).error) return null;
-    return generateFishboneDiagram(selectedData.data, 4);
-  }, [selectedData, isTooLarge, isCodeMode]);
-
   const dataNodes = useMemo(() => (fishbone ? flattenNodes(fishbone) : []), [fishbone]);
   const dataEdges = useMemo(() => (fishbone ? flattenEdges(fishbone) : []), [fishbone]);
 
@@ -211,6 +266,7 @@ const DiagramViewer: React.FC = () => {
     return { w: Math.max(maxX, 800), h: Math.max(maxY - Math.min(minY, 0) + 80, 500), minY };
   }, [isCodeMode, laidOutCode, dataNodes]);
 
+  // Attach zoom once
   useEffect(() => {
     if (!svgRef.current) return;
     const svg = d3.select(svgRef.current);
@@ -218,20 +274,29 @@ const DiagramViewer: React.FC = () => {
     const zb = d3
       .zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.15, 3])
+      .filter((event) => {
+        // Ignore zoom/drag when interacting with expand controls
+        const t = event.target as Element | null;
+        if (t?.closest?.('[data-expand-btn]')) return false;
+        // Allow wheel always; drag only with primary button without ctrl
+        if (event.type === 'wheel') return true;
+        return !event.ctrlKey && event.button === 0;
+      })
       .on('zoom', (e) => {
         g.attr('transform', e.transform);
         setZoom(e.transform.k);
       });
     svg.call(zb);
     zoomBehavior.current = zb;
-  }, [codeRoot, fishbone]);
+    return () => {
+      svg.on('.zoom', null);
+    };
+  }, []);
 
-  // Expand + select when search jumps
   useEffect(() => {
     const m = matches[currentMatchIndex];
     if (!m) return;
     expandNode(m.nodeId);
-    // also expand ancestors by id prefix
     allNodeIds.filter((id) => m.nodeId.startsWith(id) || id === 'project-root').forEach(expandNode);
   }, [currentMatchIndex, matches, expandNode, allNodeIds]);
 
@@ -253,6 +318,17 @@ const DiagramViewer: React.FC = () => {
     await window.electronAPI?.exportSvg?.(clone.outerHTML);
   };
 
+  const handleExpandClick = (e: React.MouseEvent, nodeId: string, recursive: boolean) => {
+    stopZoom(e);
+    e.preventDefault();
+    if (recursive) {
+      if (isExpanded(nodeId)) collapseAllRecursive(nodeId, allNodeIds);
+      else expandAllRecursive(nodeId, allNodeIds);
+    } else {
+      toggleNode(nodeId);
+    }
+  };
+
   const yOffset = bounds.minY < 0 ? -bounds.minY + 40 : 40;
   const selectedId = selectedNode && 'id' in selectedNode ? selectedNode.id : null;
   const currentSearchId = matches[currentMatchIndex]?.nodeId;
@@ -271,7 +347,7 @@ const DiagramViewer: React.FC = () => {
   if (isTooLarge && selectedFile && !isCodeMode) {
     return (
       <div className="flex-1 flex items-center justify-center bg-gray-950">
-        <button onClick={() => setForceLarge(true)} className="px-4 py-2 bg-blue-600 rounded-lg text-sm">
+        <button type="button" onClick={() => setForceLarge(true)} className="px-4 py-2 bg-blue-600 rounded-lg text-sm">
           File too large ? analyze anyway
         </button>
       </div>
@@ -283,6 +359,36 @@ const DiagramViewer: React.FC = () => {
     activeCodeFiles.some((f) => f.path === d.from || f.path === d.to),
   );
 
+  const renderExpandBtn = (nodeId: string, expanded: boolean) => (
+    <g
+      data-expand-btn="1"
+      transform="translate(6, 16)"
+      style={{ cursor: 'pointer' }}
+      onMouseDown={(e) => stopZoom(e)}
+      onClick={(e) => handleExpandClick(e, nodeId, e.shiftKey)}
+    >
+      <rect
+        width={16}
+        height={16}
+        rx={3}
+        fill={expanded ? '#1d4ed8' : '#374151'}
+        stroke="#93c5fd"
+        strokeWidth={1.2}
+      />
+      <text
+        x={8}
+        y={12}
+        textAnchor="middle"
+        fill="#fff"
+        fontSize={13}
+        fontWeight="700"
+        style={{ userSelect: 'none', pointerEvents: 'none' }}
+      >
+        {expanded ? '\u2212' : '+'}
+      </text>
+    </g>
+  );
+
   return (
     <div className="flex-1 flex flex-col bg-gray-950 overflow-hidden min-w-0">
       <div className="px-3 py-2 border-b border-gray-800 bg-gray-900/50 flex items-center justify-between shrink-0 gap-2">
@@ -290,31 +396,32 @@ const DiagramViewer: React.FC = () => {
           <h2 className="text-sm font-semibold text-white truncate">
             {isCodeMode
               ? `Code Structure (${activeCodeFiles.length} file${activeCodeFiles.length > 1 ? 's' : ''})`
-              : 'Fishbone Diagram'}
+              : 'Data Fishbone'}
           </h2>
           <p className="text-[10px] text-gray-500">
-            {isCodeMode ? `${laidOutCode.length} visible nodes` : `${dataNodes.length} nodes`}
+            {isCodeMode ? `${laidOutCode.length} visible` : `${dataNodes.length} visible`}
+            {' ? '}
+            Click +/? to expand ? Shift+click for recursive
             {fileLinks.length > 0 && ` ? ${fileLinks.length} cross-file`}
           </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          {isCodeMode && (
-            <>
-              <button
-                onClick={() => expandAll(allNodeIds)}
-                className="px-2 py-1 text-[10px] bg-blue-700/80 hover:bg-blue-600 rounded text-white"
-              >
-                Expand All
-              </button>
-              <button
-                onClick={() => collapseAll()}
-                className="px-2 py-1 text-[10px] bg-gray-700 hover:bg-gray-600 rounded text-white"
-              >
-                Collapse
-              </button>
-            </>
-          )}
           <button
+            type="button"
+            onClick={() => expandAll(allNodeIds)}
+            className="px-2 py-1 text-[10px] bg-blue-700/80 hover:bg-blue-600 rounded text-white"
+          >
+            Expand All
+          </button>
+          <button
+            type="button"
+            onClick={() => collapseAll()}
+            className="px-2 py-1 text-[10px] bg-gray-700 hover:bg-gray-600 rounded text-white"
+          >
+            Collapse
+          </button>
+          <button
+            type="button"
             onClick={() =>
               zoomBehavior.current &&
               svgRef.current &&
@@ -326,6 +433,7 @@ const DiagramViewer: React.FC = () => {
           </button>
           <span className="text-[10px] text-gray-500 w-9 text-center">{Math.round(zoom * 100)}%</span>
           <button
+            type="button"
             onClick={() =>
               zoomBehavior.current &&
               svgRef.current &&
@@ -335,10 +443,15 @@ const DiagramViewer: React.FC = () => {
           >
             <ZoomOut size={14} />
           </button>
-          <button onClick={fitView} className="p-1.5 hover:bg-gray-800 rounded text-gray-300">
+          <button type="button" onClick={fitView} className="p-1.5 hover:bg-gray-800 rounded text-gray-300">
             <Maximize2 size={14} />
           </button>
-          <button onClick={handleExport} data-action="export" className="p-1.5 hover:bg-gray-800 rounded text-gray-300">
+          <button
+            type="button"
+            onClick={handleExport}
+            data-action="export"
+            className="p-1.5 hover:bg-gray-800 rounded text-gray-300"
+          >
             <Download size={14} />
           </button>
         </div>
@@ -378,39 +491,6 @@ const DiagramViewer: React.FC = () => {
                       stroke="#4b5563"
                       strokeWidth={1.5}
                       markerEnd="url(#arrowhead)"
-                      className="transition-opacity duration-200"
-                    />
-                  );
-                })}
-                {fileLinks.map((dep, i) => {
-                  const callers = laidOutCode.filter(
-                    (n) =>
-                      (n.file === dep.from || n.id.includes(dep.from)) &&
-                      (n.name === dep.functionName ||
-                        n.name.endsWith('.' + dep.functionName) ||
-                        (n.calls || []).includes(dep.functionName)),
-                  );
-                  const callees = laidOutCode.filter(
-                    (n) =>
-                      (n.file === dep.to || n.id === `multifile-${dep.to}`) &&
-                      (n.name === dep.functionName || n.name.endsWith('.' + dep.functionName)),
-                  );
-                  const s = callers[0];
-                  const t = callees[0] || laidOutCode.find((n) => n.id === `multifile-${dep.to}`);
-                  if (!s || !t || s.id === t.id) return null;
-                  const x1 = s.x + NODE_W / 2;
-                  const y1 = s.y + yOffset + NODE_H;
-                  const x2 = t.x + NODE_W / 2;
-                  const y2 = t.y + yOffset;
-                  return (
-                    <path
-                      key={`xfile-${i}-${dep.functionName}`}
-                      d={`M${x1},${y1} C${x1},${y1 + 40} ${x2},${y2 - 40} ${x2},${y2}`}
-                      fill="none"
-                      stroke="#ef4444"
-                      strokeWidth={1.25}
-                      strokeDasharray="5 3"
-                      opacity={0.7}
                     />
                   );
                 })}
@@ -419,20 +499,8 @@ const DiagramViewer: React.FC = () => {
                   const highlighted = highlightedNodeIds.includes(node.id);
                   const isSearchCurrent = currentSearchId === node.id;
                   const color = getBlockColor(node.type);
-                  const origHasKids = (() => {
-                    const find = (list: CodeBlock[]): CodeBlock | undefined => {
-                      for (const b of list) {
-                        if (b.id === node.id) return b;
-                        if (b.children) {
-                          const f = find(b.children);
-                          if (f) return f;
-                        }
-                      }
-                      return undefined;
-                    };
-                    const found = codeRootRaw ? find([codeRootRaw]) : undefined;
-                    return !!(found?.children && found.children.length > 0);
-                  })();
+                  const orig = codeRootRaw ? findCodeBlock(codeRootRaw, node.id) : undefined;
+                  const origHasKids = !!(orig?.children && orig.children.length > 0);
                   const expanded = isExpanded(node.id);
 
                   return (
@@ -440,8 +508,11 @@ const DiagramViewer: React.FC = () => {
                       key={node.id}
                       transform={`translate(${node.x}, ${node.y + yOffset})`}
                       style={{ cursor: 'pointer' }}
-                      onClick={() => setSelectedNode(node)}
-                      className="transition-transform duration-200"
+                      onClick={(e) => {
+                        if ((e.target as Element).closest?.('[data-expand-btn]')) return;
+                        setSelectedNode(node);
+                        if (origHasKids) toggleNode(node.id);
+                      }}
                     >
                       <rect
                         width={NODE_W}
@@ -460,53 +531,34 @@ const DiagramViewer: React.FC = () => {
                         strokeWidth={selected || isSearchCurrent || highlighted ? 2.5 : 1.5}
                         strokeDasharray={node.externalCall && !selected ? '4 2' : undefined}
                         filter="url(#nodeShadow)"
+                        className="transition-all duration-200"
                       />
-                      {/* +/- expand control */}
-                      {origHasKids && (
-                        <g
-                          transform="translate(6, 14)"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleNode(node.id);
-                          }}
-                        >
-                          <rect width={16} height={16} rx={3} fill="#374151" stroke="#9ca3af" strokeWidth={1} />
-                          <text
-                            x={8}
-                            y={12}
-                            textAnchor="middle"
-                            fill="#fff"
-                            fontSize={12}
-                            fontWeight="bold"
-                            style={{ userSelect: 'none' }}
-                          >
-                            {expanded ? '?' : '+'}
-                          </text>
-                        </g>
-                      )}
+                      {origHasKids && renderExpandBtn(node.id, expanded)}
                       <text
                         x={origHasKids ? 28 : NODE_W / 2}
-                        y={18}
+                        y={20}
                         textAnchor={origHasKids ? 'start' : 'middle'}
                         fill={selected || isSearchCurrent ? '#fff' : '#e5e7eb'}
                         fontSize={11}
                         fontFamily="Consolas, monospace"
                         fontWeight="600"
+                        style={{ pointerEvents: 'none' }}
                       >
-                        {(node.name.length > (origHasKids ? 12 : 15)
-                          ? node.name.slice(0, origHasKids ? 10 : 13) + '…'
-                          : node.name)}
+                        {node.name.length > (origHasKids ? 14 : 17)
+                          ? `${node.name.slice(0, origHasKids ? 12 : 15)}…`
+                          : node.name}
                       </text>
                       <text
                         x={NODE_W / 2}
-                        y={34}
+                        y={38}
                         textAnchor="middle"
                         fill="#9ca3af"
                         fontSize={9}
                         fontFamily="Consolas, monospace"
+                        style={{ pointerEvents: 'none' }}
                       >
                         {node.type}
-                        {node.startLine > 0 ? ` ? L${node.startLine}` : ''}
+                        {node.startLine > 0 ? ` ? L${node.startLine}-${node.endLine}` : ''}
                       </text>
                     </g>
                   );
@@ -527,17 +579,38 @@ const DiagramViewer: React.FC = () => {
                       fill="none"
                       stroke="#4b5563"
                       strokeWidth={1.5}
+                      markerEnd="url(#arrowhead)"
                     />
                   );
                 })}
                 {dataNodes.map((node) => {
                   const selected = selectedId === node.id;
+                  const rawHasKids = (() => {
+                    if (!fishboneRaw) return false;
+                    const find = (n: DiagramNode): DiagramNode | undefined => {
+                      if (n.id === node.id) return n;
+                      for (const c of n.children || []) {
+                        const f = find(c);
+                        if (f) return f;
+                      }
+                      return undefined;
+                    };
+                    const found = find(fishboneRaw);
+                    return !!(found?.children && found.children.length > 0);
+                  })();
+                  const expanded = isExpanded(node.id);
+                  const label = dataSummaryLabel(node);
+
                   return (
                     <g
                       key={node.id}
                       transform={`translate(${node.x || 0}, ${(node.y || 0) + yOffset})`}
                       style={{ cursor: 'pointer' }}
-                      onClick={() => setSelectedNode(node)}
+                      onClick={(e) => {
+                        if ((e.target as Element).closest?.('[data-expand-btn]')) return;
+                        setSelectedNode(node);
+                        if (rawHasKids) toggleNode(node.id);
+                      }}
                     >
                       <rect
                         width={NODE_W}
@@ -547,19 +620,22 @@ const DiagramViewer: React.FC = () => {
                         stroke={node.color || '#3b82f6'}
                         strokeWidth={selected ? 2.5 : 1.5}
                         filter="url(#nodeShadow)"
+                        className="transition-all duration-200"
                       />
+                      {rawHasKids && renderExpandBtn(node.id, expanded)}
                       <text
-                        x={NODE_W / 2}
+                        x={rawHasKids ? 28 : NODE_W / 2}
                         y={NODE_H / 2 + 1}
-                        textAnchor="middle"
+                        textAnchor={rawHasKids ? 'start' : 'middle'}
                         dominantBaseline="middle"
                         fill={selected ? '#fff' : '#e5e7eb'}
                         fontSize={11}
                         fontFamily="Consolas, monospace"
+                        style={{ pointerEvents: 'none' }}
                       >
-                        {String(node.label).length > 16
-                          ? String(node.label).slice(0, 14) + '…'
-                          : node.label}
+                        {label.length > (rawHasKids ? 14 : 17)
+                          ? `${label.slice(0, rawHasKids ? 12 : 15)}…`
+                          : label}
                       </text>
                     </g>
                   );

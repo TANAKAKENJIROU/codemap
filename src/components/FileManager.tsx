@@ -223,7 +223,10 @@ const FileManager: React.FC = () => {
                       {file.content.split('\n').length} lines ? {formatBytes(file.content.length)}
                     </span>
                     <span className="text-gray-600">?</span>
-                    <span className="text-blue-400/80">{file.encoding}</span>
+                    <span className="text-blue-400/80">
+                      {file.encoding}
+                      {file.encoding === file.encodingDetected ? ' (Detected)' : ''}
+                    </span>
                   </div>
                   {selected && (
                     <div

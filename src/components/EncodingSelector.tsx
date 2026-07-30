@@ -6,25 +6,44 @@ interface Props {
   detected?: Encoding;
   onChange: (encoding: Encoding) => void;
   className?: string;
+  disabled?: boolean;
 }
 
 const ENCODINGS: Encoding[] = ['UTF-8', 'Shift_JIS', 'UTF-16', 'CP932'];
 
-const EncodingSelector: React.FC<Props> = ({ value, detected, onChange, className = '' }) => {
+const EncodingSelector: React.FC<Props> = ({
+  value,
+  detected,
+  onChange,
+  className = '',
+  disabled = false,
+}) => {
+  const current: Encoding =
+    value && ENCODINGS.includes(value) ? value : detected && ENCODINGS.includes(detected) ? detected : 'UTF-8';
+
   return (
-    <select
-      value={value || detected || 'UTF-8'}
-      onChange={(e) => onChange(e.target.value as Encoding)}
-      className={`bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-xs text-white w-full ${className}`}
-      title="Character encoding ? change to re-decode file"
-    >
-      {ENCODINGS.map((enc) => (
-        <option key={enc} value={enc}>
-          {getEncodingLabel(enc)}
-          {detected === enc ? ' (Detected)' : ''}
-        </option>
-      ))}
-    </select>
+    <div className={`space-y-1 ${className}`}>
+      <select
+        value={current}
+        disabled={disabled}
+        onChange={(e) => {
+          const next = e.target.value as Encoding;
+          if (ENCODINGS.includes(next)) onChange(next);
+        }}
+        className="bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-xs text-white w-full disabled:opacity-50 focus:outline-none focus:border-blue-500"
+        title="Character encoding ? change to re-decode file"
+      >
+        {ENCODINGS.map((enc) => (
+          <option key={enc} value={enc}>
+            {getEncodingLabel(enc)}
+            {detected === enc ? ' (Detected)' : ''}
+          </option>
+        ))}
+      </select>
+      <p className="text-[10px] text-gray-500 truncate">
+        {disabled ? 'UpdatingÅc' : `Current: ${getEncodingLabel(current)}${detected === current ? ' (Detected)' : ''}`}
+      </p>
+    </div>
   );
 };
 

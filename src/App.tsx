@@ -9,6 +9,8 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+F handled by useSearchHotkey in CodePreviewPanel
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') return;
       if (!(e.ctrlKey || e.metaKey)) return;
       switch (e.key.toLowerCase()) {
         case 'o':
@@ -68,7 +70,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2 ? Ctrl+O Add ? Offline</span>
+        <span className="ml-auto">v3.2.1 ? Ctrl+F Search ? Offline</span>
       </footer>
     </div>
   );
