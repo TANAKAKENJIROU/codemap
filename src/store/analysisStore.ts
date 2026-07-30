@@ -46,7 +46,7 @@ interface AnalysisState {
   reparseSelected: (format?: DataFormat) => Promise<void>;
   setFileFormat: (index: number, format: DataFormat) => Promise<void>;
   setFileEncoding: (index: number, encoding: Encoding, content: string) => Promise<void>;
-  updateNodeBody: (filePath: string, nodeId: string, newBody: string) => Promise<void>;
+  updateNodeBody: (filePath: string, nodeId: string, newBody: string) => Promise<boolean>;
   analyzeActive: () => Promise<void>;
   rebuildCrossFileLinks: () => void;
   clearAll: () => void;
@@ -296,15 +296,33 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
 
   updateNodeBody: async (filePath, nodeId, newBody) => {
     const state = get();
-    const rawId = nodeId.includes('::') ? nodeId.split('::').slice(1).join('::') : nodeId;
     const pathOnly = filePath.includes('::') ? filePath.split('::')[0] : filePath;
     const index = state.files.findIndex((f) => f.path === pathOnly || f.path === filePath);
-    if (index < 0) return;
+    if (index < 0) {
+      console.error('updateNodeBody: file not found', filePath);
+      return false;
+    }
     const file = state.files[index];
+
+    const stripPrefix = (id: string) => {
+      if (!id.includes('::')) return id;
+      // Prefer match against known file path prefix
+      if (id.startsWith(file.path + '::')) return id.slice(file.path.length + 2);
+      const parts = id.split('::');
+      return parts.slice(1).join('::') || id;
+    };
+    const rawId = stripPrefix(nodeId);
 
     const findBlock = (blocks: CodeBlock[]): CodeBlock | null => {
       for (const b of blocks) {
-        if (b.id === rawId || b.id === nodeId || `${file.path}::${b.id}` === nodeId) return b;
+        if (
+          b.id === rawId ||
+          b.id === nodeId ||
+          `${file.path}::${b.id}` === nodeId ||
+          nodeId.endsWith('::' + b.id)
+        ) {
+          return b;
+        }
         if (b.children) {
           const hit = findBlock(b.children);
           if (hit) return hit;
@@ -319,22 +337,31 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         : extractCodeStructure(file.content, file.path, file.format);
     const block = findBlock(structure);
 
-    // Fallback: diagram-selected node may use ids from buildFileStructure (not extractCodeStructure)
     const selected = state.selectedNode as CodeBlock | null;
     const selectedMatches =
-      selected &&
-      'startLine' in selected &&
+      !!selected &&
+      typeof (selected as CodeBlock).startLine === 'number' &&
       (selected.id === nodeId ||
         selected.id === rawId ||
         selected.id === `${file.path}::${rawId}` ||
-        selected.id.endsWith(`::${rawId}`));
+        selected.id.endsWith(`::${rawId}`) ||
+        stripPrefix(selected.id) === rawId);
 
-    const startLine = block?.startLine ?? (selectedMatches ? selected!.startLine : 0);
-    const endLine = block?.endLine ?? (selectedMatches ? selected!.endLine : 0);
-    const blockName = block?.name ?? (selectedMatches ? selected!.name : '');
-    if (!startLine || !endLine) {
-      console.error('updateNodeBody: could not resolve block lines', { filePath, nodeId });
-      return;
+    const startLine =
+      (selectedMatches ? selected!.startLine : 0) || block?.startLine || 0;
+    const endLine = (selectedMatches ? selected!.endLine : 0) || block?.endLine || 0;
+    const blockName = (selectedMatches ? selected!.name : '') || block?.name || '';
+
+    if (!startLine || !endLine || endLine < startLine) {
+      console.error('updateNodeBody: could not resolve block lines', {
+        filePath,
+        nodeId,
+        rawId,
+        startLine,
+        endLine,
+        selectedId: selected?.id,
+      });
+      return false;
     }
 
     const lines = file.content.split(/\r?\n/);
@@ -343,28 +370,54 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const newLines = newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
     const nextContent = [...lines.slice(0, start), ...newLines, ...lines.slice(end)].join('\n');
 
-    // Persist to disk first (with file encoding)
+    // Prefer preserving original newline style when file used CRLF
+    const diskContent = file.content.includes('\r\n')
+      ? nextContent.replace(/\n/g, '\r\n')
+      : nextContent;
+
+    let writeOk = !window.electronAPI?.writeFile;
     try {
       if (window.electronAPI?.writeFile) {
-        const result = await window.electronAPI.writeFile(file.path, nextContent, file.encoding);
-        if (!result?.success) {
+        const result = await window.electronAPI.writeFile(file.path, diskContent, file.encoding || 'UTF-8');
+        writeOk = !!result?.success;
+        if (!writeOk) {
           console.error('writeFile failed:', result?.error);
-          return;
+          // Still update memory so UI reflects edit; user can retry
         }
       }
     } catch (err) {
       console.error('writeFile error:', err);
-      return;
+      writeOk = false;
     }
 
+    const contentForState = nextContent;
     const { data, analysis, codeStructure } = await buildSelectedData(
       file.path,
-      nextContent,
+      contentForState,
       file.encoding,
       file.format,
     );
+    // Avoid pretty-print rewriting undoing the splice for JSON mid-edit: use contentForState
+    const finalContent =
+      data?.raw && typeof data.raw === 'string' && isCodeDataFormat(file.format)
+        ? contentForState
+        : data?.raw && typeof data.raw === 'string'
+          ? data.raw
+          : contentForState;
+
+    // If pretty-print changed JSON, re-write disk
+    if (finalContent !== diskContent.replace(/\r\n/g, '\n') && window.electronAPI?.writeFile) {
+      try {
+        const again = file.content.includes('\r\n') ? finalContent.replace(/\n/g, '\r\n') : finalContent;
+        await window.electronAPI.writeFile(file.path, again, file.encoding || 'UTF-8');
+        writeOk = true;
+      } catch {
+        /* ignore */
+      }
+    }
+
     const deps = rebuildDeps(
-      state.files.map((f, i) => (i === index ? { ...f, content: nextContent } : f)),
+      state.files.map((f, i) => (i === index ? { ...f, content: finalContent } : f)),
     );
     const annotated = codeStructure
       ? annotateExternalCalls(codeStructure, deps, file.path)
@@ -385,7 +438,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const lineDelta = newLines.length - (end - start);
     const updated: CodeFile = {
       ...file,
-      content: nextContent,
+      content: finalContent,
       analysis,
       codeStructure: annotated,
     };
@@ -397,23 +450,30 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
             body: newBody,
             endLine: endLine + lineDelta,
             startLine,
+            file: file.path,
           }
         : null;
 
     set({
       files: state.files.map((f, i) => (i === index ? updated : f)),
       selectedFile: state.selectedFile?.path === file.path ? updated : state.selectedFile,
-      selectedData: state.selectedFile?.path === file.path ? data : state.selectedData,
+      selectedData: state.selectedFile?.path === file.path ? { ...data, raw: finalContent } : state.selectedData,
       codeStructure: state.selectedFile?.path === file.path ? annotated : state.codeStructure,
       selectedNode: updatedNode
         ? {
             ...updatedNode,
-            id: nodeId.includes('::') || selected?.id?.includes('::') ? `${file.path}::${updatedNode.id}` : updatedNode.id,
+            id: `${file.path}::${updatedNode.id}`,
             file: file.path,
           }
         : fallbackSelected,
       crossFileDependencies: deps,
     });
+
+    if (!writeOk) {
+      console.warn('updateNodeBody: in-memory update applied but disk write failed');
+      return false;
+    }
+    return true;
   },
 
   setFileEncoding: async (index, encoding, content) => {

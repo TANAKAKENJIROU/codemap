@@ -69,7 +69,7 @@ export function extractCodeStructure(content: string, filePath: string, formatHi
         startLine: 1,
         endLine: Math.max(1, lines.length),
         body: content,
-        children: fillSiblingGaps(lines, filePath, `file-${fileName}`, 1, Math.max(1, lines.length), [], lang, true),
+        children: [],
         file: filePath,
         language: lang,
       },
@@ -78,34 +78,21 @@ export function extractCodeStructure(content: string, filePath: string, formatHi
 
   if (blocks.length === 1 && blocks[0].type === 'file') {
     const root = blocks[0];
-    const kids = fillSiblingGaps(
-      lines,
-      filePath,
-      root.id,
-      root.startLine,
-      root.endLine,
-      root.children || [],
-      lang,
-    );
-    return [{ ...root, body: content, file: root.file || filePath, children: kids }];
+    return [{ ...root, body: content, file: root.file || filePath, children: root.children || [] }];
   }
 
   const fileName = filePath.split(/[\\/]/).pop() || filePath;
-  const wrapped: CodeBlock = {
-    id: `file-${fileName}`,
-    type: 'file',
-    name: fileName,
-    startLine: 1,
-    endLine: lines.length,
-    body: content,
-    children: blocks,
-    file: filePath,
-    language: lang,
-  };
   return [
     {
-      ...wrapped,
-      children: fillSiblingGaps(lines, filePath, wrapped.id, 1, lines.length, blocks, lang),
+      id: `file-${fileName}`,
+      type: 'file',
+      name: fileName,
+      startLine: 1,
+      endLine: lines.length,
+      body: content,
+      children: blocks,
+      file: filePath,
+      language: lang,
     },
   ];
 }
@@ -225,120 +212,6 @@ function findOpeningBrace(content: string, from: number, limit = from + 800): nu
     if (ch === ';') return -1;
   }
   return -1;
-}
-
-function isCommentHeavy(body: string): boolean {
-  const rows = body.split(/\r?\n/);
-  let code = 0;
-  let comment = 0;
-  for (const raw of rows) {
-    const t = raw.trim();
-    if (!t) continue;
-    if (
-      t.startsWith('//') ||
-      t.startsWith('#') ||
-      t.startsWith('/*') ||
-      t.startsWith('*') ||
-      t.startsWith('*/') ||
-      t.startsWith('<%--') ||
-      t.includes('--%>') ||
-      t.startsWith('<!--')
-    ) {
-      comment++;
-    } else {
-      code++;
-    }
-  }
-  return comment > 0 && code === 0;
-}
-
-function makeGapBlock(
-  lines: string[],
-  startLine: number,
-  endLine: number,
-  parentId: string,
-  filePath: string,
-  lang: string,
-): CodeBlock | null {
-  if (endLine < startLine) return null;
-  const body = extractBlockCode(lines, startLine, endLine);
-  if (!body.trim()) return null;
-  const comment = isCommentHeavy(body);
-  const first = body.trim().split(/\r?\n/)[0].replace(/\s+/g, ' ').slice(0, 48);
-  return {
-    id: `${parentId}-gap-${startLine}-${endLine}`,
-    type: comment ? 'comment' : 'code',
-    name: comment ? `// ${first.replace(/^\/\/\s?/, '')}` : first || `L${startLine}-${endLine}`,
-    startLine,
-    endLine,
-    body,
-    signature: `L${startLine}-${endLine}`,
-    file: filePath,
-    language: lang,
-    children: [],
-  };
-}
-
-/**
- * Insert nodes for every uncovered line range between sibling blocks
- * (comments, statements, directives ? nothing skipped).
- * Leaf blocks (no children) stay as-is ? their body already covers the range.
- */
-function fillSiblingGaps(
-  lines: string[],
-  filePath: string,
-  parentId: string,
-  parentStart: number,
-  parentEnd: number,
-  children: CodeBlock[],
-  lang: string,
-  coverIfEmpty = false,
-): CodeBlock[] {
-  if (!children.length) {
-    if (!coverIfEmpty) return [];
-    const gap = makeGapBlock(lines, parentStart, parentEnd, parentId, filePath, lang);
-    return gap ? [gap] : [];
-  }
-
-  const sorted = [...children].sort(
-    (a, b) => a.startLine - b.startLine || b.endLine - a.endLine,
-  );
-  const tops: CodeBlock[] = [];
-  for (const b of sorted) {
-    const inside = tops.some((t) => b.startLine >= t.startLine && b.endLine <= t.endLine);
-    if (!inside) tops.push(b);
-  }
-
-  const filled: CodeBlock[] = [];
-  let cursor = parentStart;
-
-  for (const child of tops) {
-    if (child.startLine > cursor) {
-      const gap = makeGapBlock(lines, cursor, child.startLine - 1, parentId, filePath, lang);
-      if (gap) filled.push(gap);
-    }
-    const innerKids = fillSiblingGaps(
-      lines,
-      filePath,
-      child.id,
-      child.startLine,
-      child.endLine,
-      child.children || [],
-      lang,
-      false,
-    );
-    filled.push({
-      ...child,
-      children: innerKids.length ? innerKids : child.children,
-    });
-    cursor = Math.max(cursor, child.endLine + 1);
-  }
-
-  if (cursor <= parentEnd) {
-    const gap = makeGapBlock(lines, cursor, parentEnd, parentId, filePath, lang);
-    if (gap) filled.push(gap);
-  }
-  return filled;
 }
 
 function extractBlockCode(lines: string[], startLine: number, endLine: number): string {

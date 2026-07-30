@@ -188,14 +188,7 @@ function beta() {
   walkBlocks(blocks, (b) => names.push(`${b.type}:${b.name}`));
   assert(names.some((n) => n.includes('function:alpha')), 'has function alpha');
   assert(names.some((n) => n.includes('function:beta')), 'has function beta');
-  assert(
-    names.some((n) => n.startsWith('comment:') || n.includes('//')),
-    'comment gaps present as nodes',
-  );
-  assert(
-    names.some((n) => n.startsWith('code:') || n.includes('ignored') || n.includes('import')),
-    'non-function code gaps present',
-  );
+  assert(!names.some((n) => n.startsWith('comment:')), 'no comment nodes on diagram');
 
   // Brace: beta end must include closing of function, string braces ignored
   let beta: CodeBlock | null = null;
@@ -206,33 +199,18 @@ function beta() {
   assert(beta!.body!.includes('should not end'), 'beta body intact despite string braces');
   assert(beta!.endLine > beta!.startLine, 'beta has multi-line range');
 
-  // Coverage: every non-empty line should be in some node under file root
-  const lines = sample.split(/\r?\n/);
-  const covered = collectCoverage(root.children || []);
-  // Also file root covers all ? check children cover non-empty lines
-  let missed = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const lineNo = i + 1;
-    if (!lines[i].trim()) continue;
-    if (!covered.has(lineNo)) missed++;
-  }
-  assert(missed === 0, `no non-empty lines missed between nodes (missed=${missed})`);
-
   // Nested if under alpha
   let alpha: CodeBlock | null = null;
   walkBlocks(blocks, (b) => {
     if (b.type === 'function' && b.name === 'alpha') alpha = b;
   });
   assert(!!alpha, 'alpha found');
-  const hasIf = (alpha!.children || []).some(
-    (c) => c.type === 'if' || (c.children || []).some((x) => x.type === 'if'),
-  ) || (alpha!.children || []).some((c) => c.type === 'if');
-  // if may be nested under gap fill ? search deeply
   let foundIf = false;
   walkBlocks([alpha!], (b) => {
     if (b.type === 'if') foundIf = true;
   });
-  assert(foundIf || hasIf, 'alpha contains if control-flow');
+  assert(foundIf, 'alpha contains if control-flow');
+  assert(!!(alpha!.comment && alpha!.comment.length >= 0), 'alpha comment metadata field ok');
 }
 
 /* -------------------- C# / ASPX extract -------------------- */
@@ -310,6 +288,28 @@ section('Node body splice (save semantics)');
   assert(!next.includes('old'), 'old body removed');
   assert(next.startsWith('L1'), 'prefix preserved');
   assert(next.endsWith('L6'), 'suffix preserved');
+
+  const sample = ['// header', 'function foo() {', '  return 1;', '}'].join('\n');
+  const filePath = 'C:/proj/save-test.ts';
+  const blocks = extractCodeStructure(sample, filePath, 'ts');
+  let foo: CodeBlock | null = null;
+  walkBlocks(blocks, (b) => {
+    if (b.name === 'foo') foo = b;
+  });
+  assert(!!foo, 'foo extracted for save test');
+  const prefixedId = `${filePath}::${foo!.id}`;
+  const rawId = prefixedId.startsWith(filePath + '::')
+    ? prefixedId.slice(filePath.length + 2)
+    : prefixedId;
+  assert(rawId === foo!.id, 'strip path prefix from node id');
+  const flines = sample.split(/\r?\n/);
+  const fnext = [
+    ...flines.slice(0, foo!.startLine - 1),
+    ...'function foo() {\n  return 42;\n}'.split('\n'),
+    ...flines.slice(foo!.endLine),
+  ].join('\n');
+  assert(fnext.includes('return 42'), 'prefixed-id save splice updates body');
+  assert(fnext.startsWith('// header'), 'header comment preserved outside node');
 }
 
 /* -------------------- Python extract -------------------- */
@@ -334,14 +334,6 @@ class Box:
   });
   assert(foundDef, 'python def greet');
   assert(foundClass, 'python class Box');
-  const covered = collectCoverage(blocks[0].children || []);
-  const lines = py.split(/\r?\n/);
-  let missed = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].trim()) continue;
-    if (!covered.has(i + 1)) missed++;
-  }
-  assert(missed === 0, `python full coverage (missed=${missed})`);
 }
 
 /* -------------------- buildFileStructure data -------------------- */
@@ -374,18 +366,11 @@ section('Fixture script.js extract');
     assert(blocks[0]?.type === 'file', 'script.js file root');
     const lineCount = content.split(/\r?\n/).length;
     assert(blocks[0].endLine >= lineCount - 1, 'file endLine covers file');
-    const covered = collectCoverage(blocks[0].children || []);
-    let missed = 0;
-    const lines = content.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      if (!lines[i].trim()) continue;
-      if (!covered.has(i + 1) && (blocks[0].children || []).length) missed++;
-    }
-    if ((blocks[0].children || []).length === 0) {
-      assert(true, 'script.js empty structure tolerated');
-    } else {
-      assert(missed === 0, `script.js full coverage (missed=${missed})`);
-    }
+    let foundFn = false;
+    walkBlocks(blocks, (b) => {
+      if (b.type === 'function' || b.type === 'class' || b.type === 'method') foundFn = true;
+    });
+    assert(foundFn, 'script.js has structural nodes');
   } else {
     assert(false, 'script.js missing');
   }

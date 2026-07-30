@@ -114,13 +114,27 @@ const CodePreviewPanel: React.FC = () => {
     return () => obs.disconnect();
   }, []);
 
+  const [saveError, setSaveError] = useState<string | null>(null);
+
   const saveEdit = async () => {
     if (!block || !selectedFile) return;
     setSaving(true);
+    setSaveError(null);
     try {
-      const path = resolveFilePath(String(block.file || ''), selectedFile.path);
-      await updateNodeBody(path, block.id, draft);
+      const path = resolveFilePath(String(block.file || ''), selectedFile.path) || selectedFile.path;
+      const id = block.id || '';
+      if (!block.startLine || !block.endLine) {
+        setSaveError('Cannot save: missing line range on node');
+        return;
+      }
+      const ok = await updateNodeBody(path, id, draft);
+      if (!ok) {
+        setSaveError('Save failed ? check DevTools console / file permissions');
+        return;
+      }
       setEditing(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Save failed');
     } finally {
       setSaving(false);
     }
@@ -247,12 +261,18 @@ const CodePreviewPanel: React.FC = () => {
                           onClick={() => {
                             setEditing(false);
                             setDraft(block.body || '');
+                            setSaveError(null);
                           }}
                           className="text-[10px] text-gray-400"
                         >
                           Cancel
                         </button>
                       </>
+                    )}
+                    {saveError && (
+                      <span className="text-[10px] text-red-400 max-w-[140px] truncate" title={saveError}>
+                        {saveError}
+                      </span>
                     )}
                     <button
                       type="button"

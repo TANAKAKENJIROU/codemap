@@ -43,11 +43,12 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({ direction, onDrag })
   );
 };
 
-export function usePanelWidth(key: string, initial: number, min = 160, max = 600) {
+/** Panel width with a soft minimum only ? no hard max (caller clamps vs sibling). */
+export function usePanelWidth(key: string, initial: number, min = 48) {
   const [width, setWidth] = useState(() => {
     try {
       const v = localStorage.getItem(key);
-      return v ? Math.min(max, Math.max(min, Number(v))) : initial;
+      return v ? Math.max(min, Number(v)) : initial;
     } catch {
       return initial;
     }
@@ -56,7 +57,7 @@ export function usePanelWidth(key: string, initial: number, min = 160, max = 600
 
   const setAndStore = useCallback(
     (w: number) => {
-      const next = Math.min(max, Math.max(min, w));
+      const next = Math.max(min, w);
       setWidth(next);
       try {
         localStorage.setItem(key, String(next));
@@ -64,8 +65,8 @@ export function usePanelWidth(key: string, initial: number, min = 160, max = 600
         /* ignore */
       }
     },
-    [key, min, max],
+    [key, min],
   );
 
-  return { width, setWidth: setAndStore, collapsed, setCollapsed, min, max };
+  return { width, setWidth: setAndStore, collapsed, setCollapsed, min };
 }

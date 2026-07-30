@@ -9,9 +9,22 @@ import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from '
 
 const App: React.FC = () => {
   const { files, selectedFile, selectedData, crossFileDependencies } = useAnalysisStore();
-  const left = usePanelWidth('codemap-left-w', 280, 180, 520);
-  const right = usePanelWidth('codemap-right-w', 340, 220, 640);
+  const left = usePanelWidth('codemap-left-w', 280, 48);
+  const right = usePanelWidth('codemap-right-w', 340, 48);
   useTheme();
+
+  const MIN_CENTER = 80;
+  const HANDLE = 6;
+
+  const resizeLeft = (delta: number) => {
+    const maxLeft = window.innerWidth - (right.collapsed ? 32 : right.width) - HANDLE * 2 - MIN_CENTER - (left.collapsed ? 0 : 0);
+    left.setWidth(Math.min(Math.max(left.min, left.width + delta), Math.max(left.min, maxLeft)));
+  };
+  const resizeRight = (delta: number) => {
+    // Handle sits on the left edge of the right panel: drag right ¨ shrink
+    const maxRight = window.innerWidth - (left.collapsed ? 32 : left.width) - HANDLE * 2 - MIN_CENTER;
+    right.setWidth(Math.min(Math.max(right.min, right.width - delta), Math.max(right.min, maxRight)));
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -74,7 +87,7 @@ const App: React.FC = () => {
                 <FileManager />
               </div>
             </div>
-            <ResizeHandle direction="horizontal" onDrag={(d) => left.setWidth(left.width + d)} />
+            <ResizeHandle direction="horizontal" onDrag={resizeLeft} />
           </>
         )}
 
@@ -95,7 +108,7 @@ const App: React.FC = () => {
           </button>
         ) : (
           <>
-            <ResizeHandle direction="horizontal" onDrag={(d) => right.setWidth(right.width - d)} />
+            <ResizeHandle direction="horizontal" onDrag={resizeRight} />
             <div className="shrink-0 overflow-hidden flex flex-col border-l border-gray-800" style={{ width: right.width }}>
               <div className="flex items-center justify-between px-2 py-1 border-b border-gray-800 bg-gray-900/80">
                 <span className="text-[10px] text-gray-500">Details / Search</span>
@@ -129,7 +142,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.10 | Drag edges to resize | Ctrl+B hide left</span>
+        <span className="ml-auto">v3.2.11 | Drag edges to resize | Ctrl+B hide left</span>
       </footer>
     </div>
   );

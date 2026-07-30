@@ -31,13 +31,7 @@ interface LaidOutBlock extends CodeBlock {
   foldedChildIds?: string[];
   origChildren?: { id: string; name: string }[];
   isFileRoot?: boolean;
-}
-
-interface ChildPickerState {
-  parentId: string;
-  x: number;
-  y: number;
-  children: { id: string; name: string; hidden: boolean }[];
+  childCountOrig?: number;
 }
 
 interface RegionBox {
@@ -146,6 +140,7 @@ function layoutTreeInColumn(
       filePath,
       regionColor,
       hasChildrenOrig: !!(orig?.children && orig.children.length > 0),
+      childCountOrig: orig?.children?.length || 0,
       foldedChildCount: foldedChildIds.length,
       foldedChildIds,
       origChildren: (orig?.children || []).map((c) => ({ id: c.id, name: c.name })),
@@ -239,8 +234,6 @@ const DiagramViewer: React.FC = () => {
     isExpanded,
     isHidden,
     toggleNode,
-    hideIntoParent,
-    unhideNodes,
     expandAll,
     collapseAll,
     clearHidden,
@@ -254,7 +247,6 @@ const DiagramViewer: React.FC = () => {
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [structureMap, setStructureMap] = useState<Map<string, CodeBlock>>(() => new Map());
-  const [picker, setPicker] = useState<ChildPickerState | null>(null);
   const [forceLarge, setForceLarge] = useState(false);
   const seededKey = useRef('');
   const [transform, setTransform] = useState({ x: 24, y: 24, k: 0.7 });
@@ -615,94 +607,44 @@ const DiagramViewer: React.FC = () => {
   const renderBtns = (node: LaidOutBlock) => {
     const expanded = isExpanded(node.id);
     const hasKids = !!node.hasChildrenOrig;
-    const folded = node.foldedChildCount || 0;
-    const canFoldSelf = !node.isFileRoot;
-    const showRear = hasKids || folded > 0;
-
-    const openPicker = (e: React.MouseEvent) => {
-      if (!node.origChildren?.length) return;
-      const rect = containerRef.current?.getBoundingClientRect();
-      const sx = e.clientX - (rect?.left || 0);
-      const sy = e.clientY - (rect?.top || 0);
-      setPicker({
-        parentId: node.id,
-        x: sx,
-        y: sy,
-        children: node.origChildren.map((c) => ({
-          id: c.id,
-          name: c.name,
-          hidden: isHidden(c.id),
-        })),
-      });
-    };
+    const childN = node.childCountOrig || 0;
+    if (!hasKids) return null;
 
     return (
-      <>
-        {/* FRONT -: fold this node into parent (appears under parent's rear +) */}
-        {canFoldSelf && (
-          <g
-            data-hide-btn="1"
-            transform="translate(4, 20)"
-            style={{ cursor: 'pointer' }}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              hideIntoParent(node.id);
-              setPicker(null);
-            }}
-          >
-            <circle cx={8} cy={8} r={7.5} fill="none" stroke="var(--cm-node-text)" strokeWidth={1.25} opacity={0.85} />
-            <text
-              x={8}
-              y={8}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fill="var(--cm-node-text)"
-              fontSize={13}
-              fontWeight="700"
-              fontFamily={FONT}
-              style={{ pointerEvents: 'none' }}
-            >
-              {'\u2212'}
-            </text>
-          </g>
+      <g
+        data-expand-btn="1"
+        transform={`translate(${NODE_W - 18}, ${NODE_H / 2})`}
+        style={{ cursor: 'pointer' }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (e.shiftKey) {
+            if (expanded) collapseAllRecursive(node.id, allNodeIds);
+            else expandAllRecursive(node.id, allNodeIds);
+          } else {
+            toggleNode(node.id);
+          }
+        }}
+      >
+        {/* Todiagram-style: transparent circle on the right edge ? instant expand/collapse, no popup */}
+        <circle cx={0} cy={0} r={8} fill="var(--cm-node-fill)" stroke="var(--cm-node-text)" strokeWidth={1.25} opacity={0.95} />
+        <text
+          x={0}
+          y={0}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="var(--cm-node-text)"
+          fontSize={12}
+          fontWeight="700"
+          fontFamily={FONT}
+          style={{ pointerEvents: 'none' }}
+        >
+          {expanded ? '\u2212' : '+'}
+        </text>
+        {!expanded && childN > 0 && (
+          <title>{`${childN} children ? click to expand`}</title>
         )}
-        {/* REAR +/- : expand/collapse + hover to pick children show/hide */}
-        {showRear && (
-          <g
-            data-expand-btn="1"
-            transform={`translate(${NODE_W - 22}, 20)`}
-            style={{ cursor: 'pointer' }}
-            onPointerDown={(e) => e.stopPropagation()}
-            onMouseEnter={openPicker}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (e.shiftKey) {
-                if (expanded) collapseAllRecursive(node.id, allNodeIds);
-                else expandAllRecursive(node.id, allNodeIds);
-              } else if (hasKids) {
-                toggleNode(node.id);
-              }
-              openPicker(e);
-            }}
-          >
-            <circle cx={8} cy={8} r={7.5} fill="none" stroke="var(--cm-node-text)" strokeWidth={1.25} opacity={0.85} />
-            <text
-              x={8}
-              y={8}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fill="var(--cm-node-text)"
-              fontSize={13}
-              fontWeight="700"
-              fontFamily={FONT}
-              style={{ pointerEvents: 'none' }}
-            >
-              {folded > 0 || !expanded ? '+' : '\u2212'}
-            </text>
-          </g>
-        )}
-      </>
+      </g>
     );
   };
 
@@ -717,7 +659,7 @@ const DiagramViewer: React.FC = () => {
             {laidOutCode.length} nodes
             {crossLinks.length > 0 && ` | ${crossLinks.length} cross-file`}
             {hiddenList.length > 0 && ` | ${hiddenList.length} hidden`}
-            {' | '}Front - fold into parent rear + | Hover rear +/- to pick children
+            {' | '}Click +/- to expand/collapse children (Shift+click = recursive)
           </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -873,8 +815,8 @@ const DiagramViewer: React.FC = () => {
                         fontFamily={FONT}
                         style={{ pointerEvents: 'none', userSelect: 'none' }}
                       >
-                        {(node.foldedChildCount || 0) > 0
-                          ? `${node.type} | +${node.foldedChildCount} folded`
+                        {(node.childCountOrig || 0) > 0 && !isExpanded(node.id)
+                          ? `${node.type} | ${node.childCountOrig} keys`
                           : `${node.type} | L${node.startLine}-${node.endLine}`}
                       </text>
                     </g>
@@ -917,60 +859,6 @@ const DiagramViewer: React.FC = () => {
           </g>
         </svg>
       </div>
-
-      {picker && (
-        <div
-          className="absolute z-30 min-w-[180px] max-w-[260px] max-h-[240px] overflow-auto rounded-lg border border-gray-600 bg-gray-900 shadow-xl text-[11px]"
-          style={{ left: Math.min(picker.x, (containerRef.current?.clientWidth || 400) - 200), top: Math.min(picker.y + 8, (containerRef.current?.clientHeight || 400) - 100) }}
-          onMouseLeave={() => setPicker(null)}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <div className="px-2 py-1.5 border-b border-gray-700 text-gray-400 font-semibold sticky top-0 bg-gray-900">
-            Children (show / hide)
-          </div>
-          {picker.children.map((c) => (
-            <label
-              key={c.id}
-              className="flex items-center gap-2 px-2 py-1.5 hover:bg-gray-800 cursor-pointer text-gray-200"
-            >
-              <input
-                type="checkbox"
-                checked={!c.hidden}
-                onChange={() => {
-                  if (c.hidden) unhideNodes([c.id]);
-                  else hideIntoParent(c.id);
-                  setPicker((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          children: prev.children.map((x) =>
-                            x.id === c.id ? { ...x, hidden: !x.hidden } : x,
-                          ),
-                        }
-                      : null,
-                  );
-                }}
-                className="accent-blue-500"
-              />
-              <span className="truncate" title={c.name}>
-                {c.name}
-              </span>
-            </label>
-          ))}
-          {picker.children.some((c) => c.hidden) && (
-            <button
-              type="button"
-              className="w-full px-2 py-1.5 border-t border-gray-700 text-emerald-300 hover:bg-gray-800"
-              onClick={() => {
-                unhideNodes(picker.children.filter((c) => c.hidden).map((c) => c.id));
-                setPicker(null);
-              }}
-            >
-              Show all children
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 };
