@@ -5,6 +5,7 @@ import { detectFormat, parseData, DataFormat, ParsedData, isCodeDataFormat } fro
 import { DiagramNode } from '../utils/diagramGenerator';
 import { Encoding } from '../utils/encodingDetector';
 import { CodeBlock, extractCodeStructure } from '../utils/codeExtractor';
+import { prettyPrintContent } from '../utils/prettyPrint';
 import {
   FileDependency,
   analyzeCrossFileDependencies,
@@ -65,16 +66,22 @@ async function buildSelectedData(
   analysis?: FileAnalysis;
   format: DataFormat;
   codeStructure?: CodeBlock[];
+  content: string;
 }> {
-  const fmt = format || detectFormat(content, path);
-  const parsed = await parseData(content, fmt, path);
-  const analysis = isCodeFormat(fmt, path) ? parseCode(content, path) : undefined;
-  const codeStructure = isCodeFormat(fmt, path) ? extractCodeStructure(content, path, fmt) : undefined;
+  let fmt = format || detectFormat(content, path);
+  let nextContent = content;
+  const pretty = prettyPrintContent(nextContent, fmt);
+  if (pretty) nextContent = pretty;
+
+  const parsed = await parseData(nextContent, fmt, path);
+  const analysis = isCodeFormat(fmt, path) ? parseCode(nextContent, path) : undefined;
+  const codeStructure = isCodeFormat(fmt, path) ? extractCodeStructure(nextContent, path, fmt) : undefined;
   return {
     format: fmt,
     analysis,
     codeStructure,
-    data: { format: fmt, data: parsed, raw: content, encoding },
+    content: nextContent,
+    data: { format: fmt, data: parsed, raw: nextContent, encoding },
   };
 }
 
@@ -99,10 +106,14 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       await get().setSelectedFile(idx);
       return;
     }
-    const { data, analysis, format, codeStructure } = await buildSelectedData(path, content, encoding);
-    const newFile: CodeFile = {
+    const { data, analysis, format, codeStructure, content: nextContent } = await buildSelectedData(
       path,
       content,
+      encoding,
+    );
+    const newFile: CodeFile = {
+      path,
+      content: nextContent,
       active: true,
       encoding,
       encodingDetected: encoding,
@@ -110,6 +121,14 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       analysis,
       codeStructure,
     };
+    // Persist pretty-printed content when it changed
+    if (nextContent !== content && window.electronAPI?.writeFile) {
+      try {
+        await window.electronAPI.writeFile(path, nextContent);
+      } catch {
+        /* ignore disk write on add */
+      }
+    }
     const files = [...state.files, newFile];
     const deps = rebuildDeps(files);
     const annotated = codeStructure
@@ -179,7 +198,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       set({ selectedFile: null, selectedNode: null, selectedData: null, codeStructure: [] });
       return;
     }
-    const { data, analysis, format, codeStructure } = await buildSelectedData(
+    const { data, analysis, format, codeStructure, content: nextContent } = await buildSelectedData(
       file.path,
       file.content,
       file.encoding,
@@ -191,11 +210,10 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const annotated = codeStructure
       ? annotateExternalCalls(codeStructure, deps, file.path)
       : [];
+    const updated = { ...file, content: nextContent, analysis, format, codeStructure: annotated };
     set((state) => ({
-      files: state.files.map((f, i) =>
-        i === index ? { ...f, analysis, format, codeStructure: annotated } : f,
-      ),
-      selectedFile: { ...file, analysis, format, codeStructure: annotated },
+      files: state.files.map((f, i) => (i === index ? updated : f)),
+      selectedFile: updated,
       selectedData: data,
       selectedNode: null,
       codeStructure: annotated,
@@ -211,7 +229,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const file = get().selectedFile;
     if (!file) return;
     const fmt = format || file.format;
-    const { data, analysis, codeStructure } = await buildSelectedData(
+    const { data, analysis, codeStructure, content: nextContent } = await buildSelectedData(
       file.path,
       file.content,
       file.encoding,
@@ -221,11 +239,17 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const annotated = codeStructure
       ? annotateExternalCalls(codeStructure, deps, file.path)
       : [];
+    const updated = { ...file, content: nextContent, format: fmt, analysis, codeStructure: annotated };
+    if (nextContent !== file.content && window.electronAPI?.writeFile) {
+      try {
+        await window.electronAPI.writeFile(file.path, nextContent);
+      } catch {
+        /* ignore */
+      }
+    }
     set((state) => ({
-      files: state.files.map((f) =>
-        f.path === file.path ? { ...f, format: fmt, analysis, codeStructure: annotated } : f,
-      ),
-      selectedFile: { ...file, format: fmt, analysis, codeStructure: annotated },
+      files: state.files.map((f) => (f.path === file.path ? updated : f)),
+      selectedFile: updated,
       selectedData: data,
       selectedNode: null,
       codeStructure: annotated,
@@ -236,7 +260,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   setFileFormat: async (index, format) => {
     const file = get().files[index];
     if (!file) return;
-    const { data, analysis, codeStructure } = await buildSelectedData(
+    const { data, analysis, codeStructure, content: nextContent } = await buildSelectedData(
       file.path,
       file.content,
       file.encoding,
@@ -248,10 +272,18 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       : undefined;
     const updated: CodeFile = {
       ...file,
+      content: nextContent,
       format,
       analysis,
       codeStructure: annotated,
     };
+    if (nextContent !== file.content && window.electronAPI?.writeFile) {
+      try {
+        await window.electronAPI.writeFile(file.path, nextContent);
+      } catch {
+        /* ignore */
+      }
+    }
     set((state) => ({
       files: state.files.map((f, i) => (i === index ? updated : f)),
       selectedFile: state.selectedFile?.path === file.path ? updated : state.selectedFile,

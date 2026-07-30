@@ -156,7 +156,7 @@ const FileManager: React.FC = () => {
           </div>
           <div>
             <h1 className="text-base font-bold text-white leading-tight">CodeMap</h1>
-            <p className="text-[10px] text-gray-400">v3.2.7 | Code Structure + Cross-file</p>
+            <p className="text-[10px] text-gray-400">v3.2.8 | Code Structure + Cross-file</p>
           </div>
         </div>
 

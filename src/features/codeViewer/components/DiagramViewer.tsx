@@ -300,9 +300,7 @@ const DiagramViewer: React.FC = () => {
   }, [activeFiles, structureMap]);
 
   const isCodeMode = activeFiles.length > 0;
-  const previewMode = !!selectedFile && !selectedFile.active;
-
-  const fileKey = files.map((f) => `${f.path}:${f.active}:${f.encoding}:${f.format}:${f.content.length}`).join('|');
+  const previewMode = !!selectedFile && !selectedFile.active && activeFiles.length > 0;
 
   // Build prefixed roots for EVERY active file
   const prefixedRoots = useMemo(() => {
@@ -315,19 +313,23 @@ const DiagramViewer: React.FC = () => {
     return map;
   }, [activeDiagramFiles]);
 
-  // Seed expand ALL nodes for ALL files (no arbitrary slice)
+  // Always expand ALL nodes to deepest leaves whenever checked set / structure changes
   useEffect(() => {
-    if (seededKey.current === fileKey) return;
-    seededKey.current = fileKey;
+    if (activeFiles.length === 0) {
+      seededKey.current = '';
+      return;
+    }
     const ids: string[] = [];
     for (const root of prefixedRoots.values()) {
       ids.push(...collectIds([root]));
     }
-    if (ids.length) {
-      expandAll(ids);
-      setTransform({ x: 20, y: 30, k: Math.min(0.85, 2.2 / Math.max(1, prefixedRoots.size)) });
-    }
-  }, [fileKey, prefixedRoots, expandAll]);
+    if (!ids.length) return;
+    const key = `${activeKey}::${ids.length}::${ids[0]}::${ids[ids.length - 1]}`;
+    if (seededKey.current === key) return;
+    seededKey.current = key;
+    expandAll(ids);
+    setTransform({ x: 20, y: 30, k: Math.min(0.85, 2.2 / Math.max(1, prefixedRoots.size)) });
+  }, [activeKey, activeFiles.length, prefixedRoots, expandAll]);
 
   const { laidOutCode, codeEdges, regions, allNodeIds } = useMemo(() => {
     const nodes: LaidOutBlock[] = [];
@@ -562,6 +564,11 @@ const DiagramViewer: React.FC = () => {
     return links;
   }, [crossFileDependencies, laidOutCode, prefixedRoots.size]);
 
+  // No checked files Å® blank canvas
+  if (activeFiles.length === 0) {
+    return <div className="flex-1 bg-gray-950 min-w-0" />;
+  }
+
   if (previewMode && selectedFile) {
     const name = selectedFile.path.split(/[\\/]/).pop() || selectedFile.path;
     const lines = selectedFile.content.split(/\r?\n/);
@@ -570,7 +577,7 @@ const DiagramViewer: React.FC = () => {
         <div className="px-3 py-2 border-b border-gray-800 bg-amber-950/40 shrink-0">
           <h2 className="text-sm font-semibold text-amber-100 truncate">Quick preview | {name}</h2>
           <p className="text-[10px] text-amber-200/70">
-            File is not checked ? check the box to add it to the diagram. Format: {selectedFile.format.toUpperCase()} |{' '}
+            File is not checked - check the box to add it to the diagram. Format: {selectedFile.format.toUpperCase()} |{' '}
             {lines.length} lines
           </p>
         </div>
@@ -584,15 +591,8 @@ const DiagramViewer: React.FC = () => {
     );
   }
 
-  if (!selectedData && !isCodeMode && activeFiles.length === 0) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-gray-950 text-gray-500">
-        <div className="text-center">
-          <p className="text-lg font-medium">No data to visualize</p>
-          <p className="text-sm mt-1">Add &amp; check files to build the fishbone</p>
-        </div>
-      </div>
-    );
+  if (!isCodeMode) {
+    return <div className="flex-1 bg-gray-950 min-w-0" />;
   }
 
   const renderBtns = (node: LaidOutBlock) => {

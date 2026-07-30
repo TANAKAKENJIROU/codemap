@@ -1,6 +1,7 @@
 import { CodeBlock, extractCodeStructure } from './codeExtractor';
 import { generateFishboneDiagram, DiagramNode } from './diagramGenerator';
 import { DataFormat, isCodeDataFormat, parseData } from '../parser/formatParser';
+import { prettyPrintContent } from './prettyPrint';
 
 function mapType(t: DiagramNode['type']): CodeBlock['type'] {
   if (t === 'function' || t === 'method' || t === 'class' || t === 'file') return t;
@@ -78,7 +79,12 @@ export async function buildFileStructure(
   }
 
   try {
-    const parsed = await parseData(content, format, filePath);
+    // Pretty-print JSON/YAML first so branches follow readable indent structure
+    let dataContent = content;
+    const pretty = prettyPrintContent(content, format);
+    if (pretty) dataContent = pretty;
+
+    const parsed = await parseData(dataContent, format, filePath);
     if (parsed && typeof parsed === 'object' && !(parsed as { error?: boolean }).error) {
       if ((parsed as { isMermaid?: boolean }).isMermaid) {
         return {
@@ -86,8 +92,8 @@ export async function buildFileStructure(
           type: 'file',
           name,
           startLine: 1,
-          endLine: content.split(/\r?\n/).length,
-          body: content,
+          endLine: dataContent.split(/\r?\n/).length,
+          body: dataContent,
           file: filePath,
           children: [
             {
@@ -95,15 +101,14 @@ export async function buildFileStructure(
               type: 'variable',
               name: 'Mermaid diagram',
               startLine: 1,
-              endLine: content.split(/\r?\n/).length,
-              body: content,
+              endLine: dataContent.split(/\r?\n/).length,
+              body: dataContent,
               file: filePath,
             },
           ],
         };
       }
       const fish = generateFishboneDiagram(parsed, 6);
-      // Avoid calling layoutFishbone twice ? generateFishbone already layouts; strip x/y for code layout
       const rootBlock = diagramToBlocks(
         { ...fish, id: `data-root-${name}`, label: name, type: 'file' },
         filePath,
@@ -112,9 +117,9 @@ export async function buildFileStructure(
         ...rootBlock,
         type: 'file',
         name,
-        body: content,
+        body: dataContent,
         startLine: 1,
-        endLine: content.split(/\r?\n/).length,
+        endLine: dataContent.split(/\r?\n/).length,
         file: filePath,
       };
     }

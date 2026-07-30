@@ -129,7 +129,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.7 | Drag edges to resize | Ctrl+B hide left</span>
+        <span className="ml-auto">v3.2.8 | Drag edges to resize | Ctrl+B hide left</span>
       </footer>
     </div>
   );
