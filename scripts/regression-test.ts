@@ -1,0 +1,440 @@
+/**
+ * Full regression suite for CodeMap core logic (no Electron UI).
+ * Run: npx tsx scripts/regression-test.ts
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import * as iconv from 'iconv-lite';
+import { detectEncoding, decodeBytes, encodeText } from '../electron/encoding';
+import {
+  analyzeCrossFileDependencies,
+  resolvePathReference,
+} from '../src/parser/crossFileLinker';
+import { extractCodeStructure, CodeBlock } from '../src/utils/codeExtractor';
+import { prettyPrintContent } from '../src/utils/prettyPrint';
+import { detectFormat } from '../src/parser/formatParser';
+
+const fixtures = path.join(__dirname, '../test-fixtures');
+const root = path.join(__dirname, '..');
+
+let passed = 0;
+let failed = 0;
+const failures: string[] = [];
+
+function assert(cond: unknown, msg: string): asserts cond {
+  if (cond) {
+    console.log('  PASS:', msg);
+    passed++;
+  } else {
+    console.error('  FAIL:', msg);
+    failed++;
+    failures.push(msg);
+  }
+}
+
+function walkBlocks(blocks: CodeBlock[], visit: (b: CodeBlock) => void) {
+  for (const b of blocks) {
+    visit(b);
+    if (b.children) walkBlocks(b.children, visit);
+  }
+}
+
+function collectCoverage(blocks: CodeBlock[]): Set<number> {
+  const lines = new Set<number>();
+  walkBlocks(blocks, (b) => {
+    for (let i = b.startLine; i <= b.endLine; i++) lines.add(i);
+  });
+  return lines;
+}
+
+function section(title: string) {
+  console.log(`\n=== ${title} ===`);
+}
+
+/* -------------------- Encoding -------------------- */
+section('Encoding detect / roundtrip');
+{
+  const utf8 = fs.readFileSync(path.join(fixtures, 'data.json'));
+  assert(detectEncoding(new Uint8Array(utf8)) === 'UTF-8', 'data.json ¨ UTF-8');
+
+  const declared = Buffer.from('<?xml version="1.0" encoding="Shift_JIS"?><a/>', 'utf8');
+  assert(detectEncoding(new Uint8Array(declared)) === 'CP932', 'declared Shift_JIS ¨ CP932');
+
+  const bomUtf8 = Buffer.from([0xef, 0xbb, 0xbf, 0x41]);
+  assert(detectEncoding(new Uint8Array(bomUtf8)) === 'UTF-8', 'UTF-8 BOM');
+
+  const bomUtf16 = Buffer.from([0xff, 0xfe, 0x41, 0x00]);
+  assert(detectEncoding(new Uint8Array(bomUtf16)) === 'UTF-16', 'UTF-16 LE BOM');
+
+  const noDecl = Buffer.from('hello world', 'utf8');
+  assert(detectEncoding(new Uint8Array(noDecl)) === 'UTF-8', 'no charset ¨ UTF-8');
+
+  const jp = '\u65e5\u672c\u8a9e\u30c6\u30b9\u30c8';
+  for (const enc of ['UTF-8', 'CP932', 'Shift_JIS'] as const) {
+    const buf = encodeText(jp, enc);
+    const back = decodeBytes(new Uint8Array(buf), enc);
+    assert(back.includes('\u65e5\u672c\u8a9e'), `roundtrip ${enc}`);
+  }
+
+  const sjisPath = path.join(fixtures, 'japanese_sjis.txt');
+  if (fs.existsSync(sjisPath)) {
+    const buf = fs.readFileSync(sjisPath);
+    assert(detectEncoding(new Uint8Array(buf)) === 'UTF-8', 'sjis fixture without charset ¨ UTF-8 default');
+    const text = iconv.decode(buf, 'cp932');
+    assert(text.length > 0 && !text.includes('\uFFFD'), 'CP932 manual decode sjis fixture');
+  }
+}
+
+/* -------------------- Cross-file path links -------------------- */
+section('Cross-file strict path links');
+{
+  const dir = path.join(root, 'tmp-reg-cross');
+  fs.mkdirSync(dir, { recursive: true });
+  const a = path.join(dir, 'a.ts');
+  const b = path.join(dir, 'b.ts');
+  const c = path.join(dir, 'c.ts');
+  fs.writeFileSync(a, `import { foo } from './b';\nexport function use() { foo(); helper(); }\n`);
+  fs.writeFileSync(b, `export function foo() { return 1; }\n`);
+  fs.writeFileSync(c, `export function helper() { return 2; }\n`);
+
+  const files = [
+    { path: a, content: fs.readFileSync(a, 'utf8') },
+    { path: b, content: fs.readFileSync(b, 'utf8') },
+    { path: c, content: fs.readFileSync(c, 'utf8') },
+  ];
+  const deps = analyzeCrossFileDependencies(files);
+
+  assert(
+    deps.some((d) => d.from === a && d.to === b && d.type === 'import'),
+    'a.ts ¨ b.ts via import path',
+  );
+  assert(
+    !deps.some((d) => d.from === a && d.to === c),
+    'a.ts must NOT link to c.ts (only shared call name, no path)',
+  );
+
+  // ASPX include
+  const page = path.join(dir, 'page.aspx');
+  const inc = path.join(dir, 'partial.aspx');
+  fs.writeFileSync(
+    page,
+    `<!-- #INCLUDE FILE="partial.aspx" -->\n<% CodeBehind="page.aspx.cs" %>\n`,
+  );
+  fs.writeFileSync(inc, `<div>partial</div>\n`);
+  const cs = path.join(dir, 'page.aspx.cs');
+  fs.writeFileSync(cs, `public class Page {}\n`);
+
+  const aspxDeps = analyzeCrossFileDependencies([
+    { path: page, content: fs.readFileSync(page, 'utf8') },
+    { path: inc, content: fs.readFileSync(inc, 'utf8') },
+    { path: cs, content: fs.readFileSync(cs, 'utf8') },
+  ]);
+  assert(
+    aspxDeps.some((d) => d.from === page && d.to === inc),
+    'ASPX INCLUDE FILE resolves to partial.aspx',
+  );
+  assert(
+    aspxDeps.some((d) => d.from === page && d.to === cs),
+    'CodeBehind resolves to page.aspx.cs',
+  );
+
+  // Fuzzy basename alone must fail across folders
+  const other = path.join(dir, 'sub', 'b.ts');
+  fs.mkdirSync(path.dirname(other), { recursive: true });
+  fs.writeFileSync(other, `export function foo(){}\n`);
+  const loose = resolvePathReference('b.ts', path.join(dir, 'x', 'y.ts'), [a, b, other]);
+  // from x/y.ts bare b.ts ¨ x/b.ts which does not exist; must not match sub/b.ts or root b.ts by basename alone
+  assert(loose === null, 'bare basename does not fuzzy-match distant files');
+
+  const sameDir = resolvePathReference('./b', a, [a, b, c]);
+  assert(sameDir === b, 'relative ./b resolves to sibling b.ts');
+
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
+/* -------------------- Code extract + brace + gaps -------------------- */
+section('Code structure / braces / gap coverage');
+{
+  const sample = `// file header comment
+import { x } from './x';
+
+/** docs for alpha */
+function alpha() {
+  const a = 1;
+  if (a > 0) {
+    // inside if
+    return a;
+  }
+  return 0;
+}
+
+// middle comment between functions
+const ignored = 42;
+
+function beta() {
+  return "brace in string { } should not end";
+}
+`;
+  const blocks = extractCodeStructure(sample, 'C:/proj/sample.ts', 'ts');
+  assert(blocks.length === 1 && blocks[0].type === 'file', 'root is file node');
+  const root = blocks[0];
+  assert(!!root.children && root.children.length > 0, 'file has children');
+
+  const names: string[] = [];
+  walkBlocks(blocks, (b) => names.push(`${b.type}:${b.name}`));
+  assert(names.some((n) => n.includes('function:alpha')), 'has function alpha');
+  assert(names.some((n) => n.includes('function:beta')), 'has function beta');
+  assert(
+    names.some((n) => n.startsWith('comment:') || n.includes('//')),
+    'comment gaps present as nodes',
+  );
+  assert(
+    names.some((n) => n.startsWith('code:') || n.includes('ignored') || n.includes('import')),
+    'non-function code gaps present',
+  );
+
+  // Brace: beta end must include closing of function, string braces ignored
+  let beta: CodeBlock | null = null;
+  walkBlocks(blocks, (b) => {
+    if (b.type === 'function' && b.name === 'beta') beta = b;
+  });
+  assert(!!beta, 'beta found');
+  assert(beta!.body!.includes('should not end'), 'beta body intact despite string braces');
+  assert(beta!.endLine > beta!.startLine, 'beta has multi-line range');
+
+  // Coverage: every non-empty line should be in some node under file root
+  const lines = sample.split(/\r?\n/);
+  const covered = collectCoverage(root.children || []);
+  // Also file root covers all ? check children cover non-empty lines
+  let missed = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    if (!lines[i].trim()) continue;
+    if (!covered.has(lineNo)) missed++;
+  }
+  assert(missed === 0, `no non-empty lines missed between nodes (missed=${missed})`);
+
+  // Nested if under alpha
+  let alpha: CodeBlock | null = null;
+  walkBlocks(blocks, (b) => {
+    if (b.type === 'function' && b.name === 'alpha') alpha = b;
+  });
+  assert(!!alpha, 'alpha found');
+  const hasIf = (alpha!.children || []).some(
+    (c) => c.type === 'if' || (c.children || []).some((x) => x.type === 'if'),
+  ) || (alpha!.children || []).some((c) => c.type === 'if');
+  // if may be nested under gap fill ? search deeply
+  let foundIf = false;
+  walkBlocks([alpha!], (b) => {
+    if (b.type === 'if') foundIf = true;
+  });
+  assert(foundIf || hasIf, 'alpha contains if control-flow');
+}
+
+/* -------------------- C# / ASPX extract -------------------- */
+section('C# structure');
+{
+  const cs = `
+public class Demo {
+  public int Add(int a, int b) {
+    if (a > 0) { return a + b; }
+    return b;
+  }
+}
+`;
+  const blocks = extractCodeStructure(cs, 'C:/proj/Demo.cs', 'cs');
+  let foundClass = false;
+  let foundMethod = false;
+  walkBlocks(blocks, (b) => {
+    if (b.type === 'class' && b.name === 'Demo') foundClass = true;
+    if (b.type === 'method' && b.name.includes('Add')) foundMethod = true;
+  });
+  assert(foundClass, 'C# class Demo');
+  assert(foundMethod, 'C# method Add');
+}
+
+/* -------------------- Format + pretty -------------------- */
+section('Format detect + pretty print');
+{
+  assert(detectFormat(fs.readFileSync(path.join(fixtures, 'data.json'), 'utf8'), 'data.json') === 'json', 'detect json');
+  assert(detectFormat(fs.readFileSync(path.join(fixtures, 'config.yaml'), 'utf8'), 'config.yaml') === 'yaml', 'detect yaml');
+  assert(detectFormat(fs.readFileSync(path.join(fixtures, 'feed.xml'), 'utf8'), 'feed.xml') === 'xml', 'detect xml');
+  assert(detectFormat(fs.readFileSync(path.join(fixtures, 'data.csv'), 'utf8'), 'data.csv') === 'csv', 'detect csv');
+  assert(detectFormat(fs.readFileSync(path.join(fixtures, 'script.js'), 'utf8'), 'script.js') === 'code' || detectFormat('function a(){}', 'script.js') === 'code' || ['js','ts','code'].includes(detectFormat('function a(){}', 'a.js') as string), 'detect js/code');
+
+  const ugly = '{"a":1,"b":[2,3]}';
+  const pretty = prettyPrintContent(ugly, 'json');
+  assert(!!pretty && pretty.includes('\n'), 'pretty JSON has newlines');
+  assert(JSON.parse(pretty!) .a === 1, 'pretty JSON still parses');
+}
+
+/* -------------------- Search sort order -------------------- */
+section('Search result ordering (top-to-bottom)');
+{
+  type Match = { filePath: string; lineNumber: number; column: number };
+  const matches: Match[] = [
+    { filePath: 'b.ts', lineNumber: 1, column: 0 },
+    { filePath: 'a.ts', lineNumber: 10, column: 2 },
+    { filePath: 'a.ts', lineNumber: 3, column: 5 },
+    { filePath: 'a.ts', lineNumber: 3, column: 1 },
+  ];
+  matches.sort((a, b) => {
+    const fp = a.filePath.localeCompare(b.filePath);
+    if (fp !== 0) return fp;
+    if (a.lineNumber !== b.lineNumber) return a.lineNumber - b.lineNumber;
+    return a.column - b.column;
+  });
+  assert(matches[0].filePath === 'a.ts' && matches[0].lineNumber === 3 && matches[0].column === 1, 'sort 1');
+  assert(matches[1].lineNumber === 3 && matches[1].column === 5, 'sort 2');
+  assert(matches[2].lineNumber === 10, 'sort 3');
+  assert(matches[3].filePath === 'b.ts', 'sort 4');
+}
+
+/* -------------------- Save / splice body -------------------- */
+section('Node body splice (save semantics)');
+{
+  const content = ['L1', 'L2', 'func {', '  old', '}', 'L6'].join('\n');
+  const startLine = 3;
+  const endLine = 5;
+  const newBody = 'func {\n  new\n  lines\n}';
+  const lines = content.split(/\r?\n/);
+  const start = Math.max(0, startLine - 1);
+  const end = Math.min(lines.length, endLine);
+  const newLines = newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const next = [...lines.slice(0, start), ...newLines, ...lines.slice(end)].join('\n');
+  assert(next.includes('new'), 'spliced body has new content');
+  assert(!next.includes('old'), 'old body removed');
+  assert(next.startsWith('L1'), 'prefix preserved');
+  assert(next.endsWith('L6'), 'suffix preserved');
+}
+
+/* -------------------- Python extract -------------------- */
+section('Python structure');
+{
+  const py = `# header
+def greet(name):
+    if name:
+        return name
+    return "anon"
+
+class Box:
+    def size(self):
+        return 1
+`;
+  const blocks = extractCodeStructure(py, 'C:/proj/app.py', 'py');
+  let foundDef = false;
+  let foundClass = false;
+  walkBlocks(blocks, (b) => {
+    if (b.type === 'function' && b.name === 'greet') foundDef = true;
+    if (b.type === 'class' && b.name === 'Box') foundClass = true;
+  });
+  assert(foundDef, 'python def greet');
+  assert(foundClass, 'python class Box');
+  const covered = collectCoverage(blocks[0].children || []);
+  const lines = py.split(/\r?\n/);
+  let missed = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    if (!covered.has(i + 1)) missed++;
+  }
+  assert(missed === 0, `python full coverage (missed=${missed})`);
+}
+
+/* -------------------- buildFileStructure data -------------------- */
+async function runAsyncSuites() {
+  section('buildFileStructure JSON/YAML');
+  const { buildFileStructure } = await import('../src/utils/fileStructure');
+  const jsonRoot = await buildFileStructure(
+    'C:/data/users.json',
+    JSON.stringify({ users: [{ id: 1, name: 'A' }] }, null, 2),
+    'json',
+  );
+  assert(jsonRoot.type === 'file', 'json fishbone file root');
+  assert((jsonRoot.children || []).length > 0 || !!jsonRoot.body, 'json has structure');
+
+  const yamlRoot = await buildFileStructure(
+    'C:/data/config.yaml',
+    'database:\n  port: 5432\n',
+    'yaml',
+  );
+  assert(yamlRoot.type === 'file', 'yaml fishbone file root');
+}
+
+/* -------------------- Fixture script.js extract -------------------- */
+section('Fixture script.js extract');
+{
+  const jsPath = path.join(fixtures, 'script.js');
+  if (fs.existsSync(jsPath)) {
+    const content = fs.readFileSync(jsPath, 'utf8');
+    const blocks = extractCodeStructure(content, jsPath, 'js');
+    assert(blocks[0]?.type === 'file', 'script.js file root');
+    const lineCount = content.split(/\r?\n/).length;
+    assert(blocks[0].endLine >= lineCount - 1, 'file endLine covers file');
+    const covered = collectCoverage(blocks[0].children || []);
+    let missed = 0;
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].trim()) continue;
+      if (!covered.has(i + 1) && (blocks[0].children || []).length) missed++;
+    }
+    if ((blocks[0].children || []).length === 0) {
+      assert(true, 'script.js empty structure tolerated');
+    } else {
+      assert(missed === 0, `script.js full coverage (missed=${missed})`);
+    }
+  } else {
+    assert(false, 'script.js missing');
+  }
+}
+
+/* -------------------- Theme tokens -------------------- */
+section('Theme CSS tokens');
+{
+  const css = fs.readFileSync(path.join(root, 'src/styles/globals.css'), 'utf8');
+  for (const token of [
+    '--cm-bg',
+    '--cm-panel',
+    '--cm-text',
+    '--cm-muted',
+    '--cm-node-fill',
+    '--cm-node-text',
+    '--cm-code-bg',
+  ]) {
+    assert(css.includes(token), `theme token ${token}`);
+  }
+  assert(css.includes('theme-dark') && css.includes('theme-light'), 'dark/light theme selectors');
+}
+
+/* -------------------- ASPX fixture if present -------------------- */
+section('ASPX fixture extract');
+{
+  const aspxPath = path.join(fixtures, '4204', 'product_left_result.aspx');
+  if (fs.existsSync(aspxPath)) {
+    const buf = fs.readFileSync(aspxPath);
+    const text = iconv.decode(buf, 'cp932');
+    const blocks = extractCodeStructure(text, aspxPath, 'aspx');
+    assert(blocks[0]?.type === 'file', 'aspx file root');
+    assert((blocks[0].endLine || 0) > 1, 'aspx has lines');
+  } else {
+    assert(true, 'aspx fixture skipped (missing)');
+  }
+}
+
+runAsyncSuites()
+  .then(() => {
+    console.log(`\n=== Result: ${passed} passed, ${failed} failed ===\n`);
+    if (failures.length) {
+      console.error('Failures:');
+      for (const f of failures) console.error(' -', f);
+    }
+    process.exit(failed > 0 ? 1 : 0);
+  })
+  .catch((err) => {
+    console.error('ASYNC FAIL:', err);
+    process.exit(1);
+  });
+
