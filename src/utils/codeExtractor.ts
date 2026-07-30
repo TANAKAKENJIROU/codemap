@@ -304,6 +304,59 @@ function nestBlocksByRange(blocks: CodeBlock[]): CodeBlock[] {
   return roots;
 }
 
+function isIgnorableLineBetween(lines: string[], fromLine: number, toLine: number): boolean {
+  for (let lineNo = fromLine; lineNo <= toLine; lineNo++) {
+    const line = (lines[lineNo - 1] || '').trim();
+    if (!line) continue;
+    if (
+      line.startsWith('//') ||
+      line.startsWith('/*') ||
+      line.startsWith('*') ||
+      line.startsWith('*/') ||
+      line.startsWith('#') ||
+      line.startsWith('<%--') ||
+      line.endsWith('--%>')
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function expandControlFlowChains(blocks: CodeBlock[], lines: string[]): CodeBlock[] {
+  const sorted = [...blocks].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
+  for (let i = 0; i < sorted.length; i++) {
+    const current = sorted[i];
+    if (current.type !== 'if' && current.type !== 'try') continue;
+    let end = current.endLine;
+
+    for (let j = i + 1; j < sorted.length; j++) {
+      const next = sorted[j];
+      const attachElse =
+        current.type === 'if' &&
+        next.type === 'else' &&
+        next.startLine >= end &&
+        (next.startLine === end || isIgnorableLineBetween(lines, end + 1, next.startLine - 1));
+      const attachCatch =
+        current.type === 'try' &&
+        next.type === 'catch' &&
+        next.startLine >= end &&
+        (next.startLine === end || isIgnorableLineBetween(lines, end + 1, next.startLine - 1));
+      if (!attachElse && !attachCatch) break;
+      end = Math.max(end, next.endLine);
+    }
+
+    if (end !== current.endLine) {
+      current.endLine = end;
+      current.body = extractBlockCode(lines, current.startLine, current.endLine);
+      current.calls = extractCalls(current.body);
+      current.signature = `L${current.startLine}-${current.endLine}`;
+    }
+  }
+  return sorted;
+}
+
 function extractControlFlow(
   content: string,
   lines: string[],
@@ -332,6 +385,11 @@ function extractControlFlow(
       const absIndex = absOffset + match.index;
       const startLine = lineAt(content, absIndex);
       if (startLine < parentStart || startLine >= parentEnd) continue;
+      if (type === 'if') {
+        const lineStart = content.lastIndexOf('\n', absIndex) + 1;
+        const before = content.slice(lineStart, absIndex).trimEnd();
+        if (/\belse\s*$/.test(before)) continue;
+      }
       // Skip the outer function/method brace match at the exact parent start
       if (startLine === parentStart && (type === 'try' || type === 'else')) {
         /* still allow */
@@ -364,7 +422,7 @@ function extractControlFlow(
     seen.add(key);
     return true;
   });
-  return nestBlocksByRange(unique);
+  return nestBlocksByRange(expandControlFlowChains(unique, lines));
 }
 
 function extractJSStructure(

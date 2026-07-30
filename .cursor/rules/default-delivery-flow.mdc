@@ -1,0 +1,21 @@
+---
+description: Always follow the project's default fix-test-clean-release flow
+alwaysApply: true
+---
+
+# Default Delivery Flow
+
+For every implementation or fix request in this repo, follow this sequence unless the user explicitly says otherwise:
+
+1. Make the requested change directly.
+2. Run the relevant tests/build verification.
+3. Only continue if verification passes, or clearly report the blocker if it fails.
+4. Clean up code and remove generated junk or obsolete local deploy artifacts when safe.
+5. Deploy/build release artifacts when the task implies shipping.
+6. Commit the finished work.
+7. Report back with what changed, what was verified, and any cleanup/deploy results.
+
+Notes:
+- Prefer acting without asking follow-up questions when the request is clear.
+- Keep comment handling in Details-only when working on diagram/code-structure behavior unless the user requests otherwise.
+- Never delete source files or important project assets unless clearly unused or explicitly requested.

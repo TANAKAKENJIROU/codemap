@@ -1,10 +1,12 @@
 {
   "name": "codemap",
-  "version": "3.2.13",
+  "version": "3.2.14",
   "productName": "CodeMap",
   "description": "Visualize code structure, cross-file links, and multi-format data - 100% offline",
   "main": "dist/electron/main.js",
   "scripts": {
+    "prebuild": "node scripts/generate-icons.cjs",
+    "prepare:icons": "node scripts/generate-icons.cjs",
     "dev:renderer": "webpack serve --mode development",
     "dev:electron": "tsc -p electron/tsconfig.json && set NODE_ENV=development&& electron dist/electron/main.js",
     "dev": "npm run dev:renderer",

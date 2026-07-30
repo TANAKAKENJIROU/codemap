@@ -181,6 +181,16 @@ const ignored = 42;
 function beta() {
   return "brace in string { } should not end";
 }
+
+function gamma(v) {
+  if (v > 10) {
+    return 10;
+  } else if (v > 5) {
+    return 5;
+  } else {
+    return 0;
+  }
+}
 `;
   const blocks = extractCodeStructure(sample, 'C:/proj/sample.ts', 'ts');
   assert(blocks.length === 1 && blocks[0].type === 'file', 'root is file node');
@@ -209,11 +219,18 @@ function beta() {
   });
   assert(!!alpha, 'alpha found');
   let foundIf = false;
+  let gammaIf: CodeBlock | null = null;
   walkBlocks([alpha!], (b) => {
     if (b.type === 'if') foundIf = true;
   });
+  walkBlocks(blocks, (b) => {
+    if (b.type === 'if' && b.name === 'if (v > 10)') gammaIf = b;
+  });
   assert(foundIf, 'alpha contains if control-flow');
   assert(!!(alpha!.comment && alpha!.comment.length >= 0), 'alpha comment metadata field ok');
+  assert(!!gammaIf, 'gamma top if found');
+  assert(gammaIf!.body!.includes('else if (v > 5)'), 'if node body keeps else-if branch');
+  assert(gammaIf!.body!.includes('else {'), 'if node body keeps final else branch');
 
   // Full names: control-flow / function labels must not be truncated with ...
   walkBlocks(blocks, (b) => {
