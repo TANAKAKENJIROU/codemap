@@ -43,7 +43,7 @@ function valueType(val: unknown): DiagramNode['type'] {
 function shortLabel(val: unknown): string {
   if (val === null) return 'null';
   if (val === undefined) return 'undefined';
-  if (typeof val === 'string') return val.length > 24 ? `"${val.slice(0, 22)}..."` : `"${val}"`;
+  if (typeof val === 'string') return `"${val}"`;
   if (typeof val === 'number' || typeof val === 'boolean') return String(val);
   if (Array.isArray(val)) return `Array(${val.length})`;
   return 'Object';
@@ -122,9 +122,13 @@ export function generateFishboneDiagram(data: unknown, maxDepth = 4): DiagramNod
   return root;
 }
 
+function estimateDataNodeWidth(label: string): number {
+  const len = (label || '').length;
+  return Math.min(720, Math.max(160, Math.ceil(len * 7.2 + 28)));
+}
+
 /** Assign x/y for horizontal fishbone: spine leftright, branches alternate up/down */
 export function layoutFishbone(root: DiagramNode): void {
-  const NODE_W = 140;
   const H_GAP = 80;
   const V_GAP = 52;
 
@@ -133,9 +137,25 @@ export function layoutFishbone(root: DiagramNode): void {
     return n.children.reduce((s, c) => s + leafCount(c), 0);
   };
 
+  const maxWidthAtDepth = new Map<number, number>();
+  const measure = (n: DiagramNode, depth: number) => {
+    const w = estimateDataNodeWidth(n.label || n.id);
+    maxWidthAtDepth.set(depth, Math.max(maxWidthAtDepth.get(depth) || 0, w));
+    n.children?.forEach((c) => measure(c, depth + 1));
+  };
+  measure(root, 0);
+
+  const xAtDepth = (depth: number) => {
+    let x = 40;
+    for (let d = 0; d < depth; d++) {
+      x += (maxWidthAtDepth.get(d) || 160) + H_GAP;
+    }
+    return x;
+  };
+
   const assign = (n: DiagramNode, depth: number, yCenter: number) => {
     n.depth = depth;
-    n.x = depth * (NODE_W + H_GAP) + 40;
+    n.x = xAtDepth(depth);
     n.y = yCenter;
 
     if (!n.children?.length) return;
@@ -155,6 +175,8 @@ export function layoutFishbone(root: DiagramNode): void {
   const totalLeaves = leafCount(root);
   assign(root, 0, Math.max(totalLeaves * V_GAP, 400) / 2);
 }
+
+export { estimateDataNodeWidth };
 
 export function flattenNodes(root: DiagramNode): DiagramNode[] {
   const out: DiagramNode[] = [];

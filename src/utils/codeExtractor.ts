@@ -314,10 +314,10 @@ function extractControlFlow(
   const children: CodeBlock[] = [];
   const slice = lines.slice(parentStart - 1, parentEnd).join('\n');
   const patterns: { type: CodeBlockType; re: RegExp; name: (m: RegExpExecArray) => string }[] = [
-    { type: 'if', re: /\bif\s*\(([^)]*)\)\s*\{/g, name: (m) => `if (${m[1].slice(0, 36)})` },
-    { type: 'else', re: /\belse(?:\s+if\s*\(([^)]*)\))?\s*\{/g, name: (m) => (m[1] ? `else if (${m[1].slice(0, 28)})` : 'else') },
-    { type: 'for', re: /\bfor\s*\(([^)]*)\)\s*\{/g, name: (m) => `for (${m[1].slice(0, 36)})` },
-    { type: 'while', re: /\bwhile\s*\(([^)]*)\)\s*\{/g, name: (m) => `while (${m[1].slice(0, 36)})` },
+    { type: 'if', re: /\bif\s*\(([^)]*)\)\s*\{/g, name: (m) => `if (${m[1]})` },
+    { type: 'else', re: /\belse(?:\s+if\s*\(([^)]*)\))?\s*\{/g, name: (m) => (m[1] ? `else if (${m[1]})` : 'else') },
+    { type: 'for', re: /\bfor\s*\(([^)]*)\)\s*\{/g, name: (m) => `for (${m[1]})` },
+    { type: 'while', re: /\bwhile\s*\(([^)]*)\)\s*\{/g, name: (m) => `while (${m[1]})` },
     { type: 'try', re: /\btry\s*\{/g, name: () => 'try' },
     { type: 'catch', re: /\bcatch\s*\(([^)]*)\)\s*\{/g, name: (m) => `catch (${m[1]})` },
   ];
@@ -549,25 +549,25 @@ function extractPythonStructure(content: string, lines: string[], filePath: stri
       let name = '';
       if (/^if\s+/.test(trimmed) && trimmed.endsWith(':')) {
         type = 'if';
-        name = trimmed.slice(0, 40);
+        name = trimmed;
       } else if (/^elif\s+/.test(trimmed) && trimmed.endsWith(':')) {
         type = 'else';
-        name = trimmed.slice(0, 40);
+        name = trimmed;
       } else if (trimmed === 'else:' || trimmed.startsWith('else:')) {
         type = 'else';
         name = 'else';
       } else if (/^for\s+/.test(trimmed) && trimmed.endsWith(':')) {
         type = 'for';
-        name = trimmed.slice(0, 40);
+        name = trimmed;
       } else if (/^while\s+/.test(trimmed) && trimmed.endsWith(':')) {
         type = 'while';
-        name = trimmed.slice(0, 40);
+        name = trimmed;
       } else if (trimmed.startsWith('try:')) {
         type = 'try';
         name = 'try';
       } else if (/^except\b/.test(trimmed)) {
         type = 'catch';
-        name = trimmed.slice(0, 40);
+        name = trimmed;
       }
       if (!type) continue;
       let end = i + 1;

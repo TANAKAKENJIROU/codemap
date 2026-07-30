@@ -84,11 +84,24 @@ const CodePreviewPanel: React.FC = () => {
   }, [block?.id, block?.body, block?.startLine, block?.endLine]);
 
   const relatedDeps = block
-    ? crossFileDependencies.filter(
-        (d) =>
-          (d.from === (block.file || selectedFile?.path) || d.to === (block.file || selectedFile?.path)) &&
-          ((block.calls || []).includes(d.functionName) || d.functionName === block.name),
-      )
+    ? crossFileDependencies.filter((d) => {
+        const filePath = block.file || selectedFile?.path;
+        const sameFile = d.from === filePath || d.to === filePath;
+        if (!sameFile) return false;
+        if (d.type === 'call') {
+          return (
+            d.fromFunction === block.name ||
+            d.functionName === block.name ||
+            (block.calls || []).includes(d.functionName) ||
+            (block.calls || []).some((c) => d.functionName.endsWith(c) || c === d.functionName.split('.').pop())
+          );
+        }
+        return (
+          (block.calls || []).includes(d.functionName) ||
+          d.functionName === block.name ||
+          (block.body || '').includes(d.functionName)
+        );
+      })
     : [];
 
   const onSearchResize = (delta: number) => {
@@ -123,13 +136,14 @@ const CodePreviewPanel: React.FC = () => {
     try {
       const path = resolveFilePath(String(block.file || ''), selectedFile.path) || selectedFile.path;
       const id = block.id || '';
-      if (!block.startLine || !block.endLine) {
+      const isDataFmt = selectedFile.format === 'json' || selectedFile.format === 'yaml';
+      if (!isDataFmt && (!block.startLine || !block.endLine)) {
         setSaveError('Cannot save: missing line range on node');
         return;
       }
       const ok = await updateNodeBody(path, id, draft);
       if (!ok) {
-        setSaveError('Save failed ? check DevTools console / file permissions');
+        setSaveError('Save failed ? check file permissions / console');
         return;
       }
       setEditing(false);
@@ -140,6 +154,22 @@ const CodePreviewPanel: React.FC = () => {
     }
   };
 
+  const prettyJsonText =
+    selectedFile?.format === 'json'
+      ? selectedFile.content || selectedData?.raw || ''
+      : selectedFile?.format === 'yaml'
+        ? selectedFile.content || selectedData?.raw || ''
+        : '';
+
+  const copyPrettyData = async () => {
+    if (!prettyJsonText) return;
+    try {
+      await navigator.clipboard.writeText(prettyJsonText);
+    } catch (err) {
+      console.error('clipboard copy failed', err);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full bg-gray-900 overflow-hidden" style={{ fontFamily: FONT }}>
       <div className="px-3 py-2 border-b border-gray-700 shrink-0 flex items-center justify-between gap-2">
@@ -147,14 +177,26 @@ const CodePreviewPanel: React.FC = () => {
           <h2 className="text-sm font-semibold text-white">Function detail</h2>
           <p className="text-[10px] text-gray-500 mt-0.5">Edit: Tab indent ? Ctrl+/ comment ? Ctrl+S save</p>
         </div>
-        <button
-          type="button"
-          onClick={toggleSearch}
-          className={`p-2 rounded transition ${searchOpen ? 'bg-blue-700 text-white' : 'hover:bg-gray-800 text-gray-400'}`}
-          title="Search (Ctrl+F)"
-        >
-          <Search size={16} />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {!!prettyJsonText && (
+            <button
+              type="button"
+              onClick={() => void copyPrettyData()}
+              className="flex items-center gap-1 px-2 py-1.5 rounded text-[10px] text-emerald-300 hover:bg-gray-800"
+              title="Copy entire pretty-printed file"
+            >
+              <Copy size={12} /> Copy {selectedFile?.format === 'yaml' ? 'YAML' : 'JSON'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={toggleSearch}
+            className={`p-2 rounded transition ${searchOpen ? 'bg-blue-700 text-white' : 'hover:bg-gray-800 text-gray-400'}`}
+            title="Search (Ctrl+F)"
+          >
+            <Search size={16} />
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
@@ -207,7 +249,11 @@ const CodePreviewPanel: React.FC = () => {
                 <p className="text-[10px] font-bold text-amber-300">CROSS-FILE</p>
                 {relatedDeps.map((d, i) => (
                   <p key={i} className="text-[10px] text-gray-300">
-                    {d.functionName}() | {d.from.split(/[\\/]/).pop()} {'->'} {d.to.split(/[\\/]/).pop()}
+                    {d.type === 'call' && d.fromFunction
+                      ? `${d.fromFunction} Å® ${d.functionName}`
+                      : `${d.functionName}()`}{' '}
+                    | {d.from.split(/[\\/]/).pop()} {'->'} {d.to.split(/[\\/]/).pop()}
+                    <span className="text-gray-500"> ({d.type})</span>
                   </p>
                 ))}
               </div>
@@ -384,8 +430,30 @@ const CodePreviewPanel: React.FC = () => {
         )}
 
         {!block && selectedData && (
-          <div className="px-3 py-2 text-[10px] text-gray-500">
-            {selectedData.format.toUpperCase()} | {selectedData.encoding || 'UTF-8'}
+          <div className="px-3 py-2 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-gray-500">
+                {selectedData.format.toUpperCase()} | {selectedData.encoding || 'UTF-8'}
+              </span>
+              {!!prettyJsonText && (
+                <button
+                  type="button"
+                  onClick={() => void copyPrettyData()}
+                  className="flex items-center gap-1 text-[10px] text-emerald-400"
+                >
+                  <Copy size={12} /> Copy pretty {selectedFile?.format === 'yaml' ? 'YAML' : 'JSON'}
+                </button>
+              )}
+            </div>
+            {!!prettyJsonText && (
+              <pre
+                className="text-[10px] text-gray-300 whitespace-pre-wrap break-all max-h-48 overflow-auto rounded border border-gray-700 p-2"
+                style={{ fontFamily: FONT, background: 'var(--cm-code-bg)' }}
+              >
+                {prettyJsonText.slice(0, 4000)}
+                {prettyJsonText.length > 4000 ? '\nÅc' : ''}
+              </pre>
+            )}
           </div>
         )}
       </div>

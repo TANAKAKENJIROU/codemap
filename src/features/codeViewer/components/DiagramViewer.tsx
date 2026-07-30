@@ -6,6 +6,7 @@ import {
   flattenEdges,
   layoutFishbone,
   DiagramNode,
+  estimateDataNodeWidth,
 } from '../../../utils/diagramGenerator';
 import { CodeBlock, getBlockColor, extractCodeStructure } from '../../../utils/codeExtractor';
 import { buildFileStructure } from '../../../utils/fileStructure';
@@ -13,16 +14,26 @@ import { useDiagramState } from '../hooks/useDiagramState';
 import { useSearchStore } from '../../../store/searchStore';
 import { Download, ZoomIn, ZoomOut, Maximize2, Eye } from 'lucide-react';
 
-const NODE_W = 200;
+const NODE_W_MIN = 200;
+const NODE_W_MAX = 900;
+/** Default width for data-mode / empty regions */
+const NODE_W = NODE_W_MIN;
 const NODE_H = 58;
 /** Wide gap between file groups so regions stay distinct */
 const COL_GAP = 160;
 const FONT = '"Noto Sans JP", "Noto Sans", "Yu Gothic UI", Meiryo, "MS Gothic", sans-serif';
 const FILE_COLORS = ['#3b82f6', '#a855f7', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
+function estimateNodeWidth(label: string): number {
+  const len = (label || '').length;
+  // ~7.2px per char for 11px JP/Latin UI font + padding for +/- button
+  return Math.min(NODE_W_MAX, Math.max(NODE_W_MIN, Math.ceil(len * 7.4 + 56)));
+}
+
 interface LaidOutBlock extends CodeBlock {
   x: number;
   y: number;
+  w: number;
   filePath?: string;
   regionColor?: string;
   hasChildrenOrig?: boolean;
@@ -133,10 +144,13 @@ function layoutTreeInColumn(
   const assign = (n: CodeBlock, depth: number, yCenter: number, fileRoot: boolean) => {
     const orig = findCodeBlock(rawRoot, n.id);
     const foldedChildIds = (orig?.children || []).filter((c) => isHidden(c.id)).map((c) => c.id);
+    const label = codeNodeLabel(n);
+    const w = estimateNodeWidth(label);
     out.push({
       ...n,
-      x: originX + depth * (NODE_W + H_GAP),
+      x: originX + depth * (NODE_W_MIN + H_GAP),
       y: originY + yCenter,
+      w,
       filePath,
       regionColor,
       hasChildrenOrig: !!(orig?.children && orig.children.length > 0),
@@ -179,9 +193,7 @@ function treeDepth(n: CodeBlock): number {
 }
 
 function codeNodeLabel(node: CodeBlock): string {
-  const name = node.name || node.id;
-  if (node.type === 'file') return name.length > 22 ? name.slice(0, 20) + '...' : name;
-  return name.length > 18 ? name.slice(0, 16) + '...' : name;
+  return node.name || node.id;
 }
 
 function stubFileRoot(path: string, content: string, formatHint?: string): CodeBlock {
@@ -389,10 +401,14 @@ const DiagramViewer: React.FC = () => {
       }
       nodes.push(...fileLaid);
 
-      const colW = Math.max(maxDepth * (NODE_W + 70) + 64, NODE_W + 120);
+      const colW = Math.max(
+        maxDepth * (NODE_W_MIN + 70) + 64,
+        NODE_W_MIN + 120,
+        ...(fileLaid.length ? [Math.max(...fileLaid.map((n) => n.x + n.w)) - cursorX + 36] : []),
+      );
       const minY = fileLaid.length ? Math.min(...fileLaid.map((n) => n.y)) : 52;
       const maxY = fileLaid.length ? Math.max(...fileLaid.map((n) => n.y + NODE_H)) : 120;
-      const maxX = fileLaid.length ? Math.max(...fileLaid.map((n) => n.x + NODE_W)) : cursorX + colW;
+      const maxX = fileLaid.length ? Math.max(...fileLaid.map((n) => n.x + n.w)) : cursorX + colW;
       const w = Math.max(colW, maxX - cursorX + 36);
       regs.push({
         x: cursorX,
@@ -439,13 +455,13 @@ const DiagramViewer: React.FC = () => {
   const bounds = useMemo(() => {
     if (isCodeMode) {
       if (!laidOutCode.length && !regions.length) return { w: 900, h: 600 };
-      const maxX = Math.max(900, ...laidOutCode.map((n) => n.x + NODE_W), ...regions.map((r) => r.x + r.w));
+      const maxX = Math.max(900, ...laidOutCode.map((n) => n.x + n.w), ...regions.map((r) => r.x + r.w));
       const maxY = Math.max(600, ...laidOutCode.map((n) => n.y + NODE_H), ...regions.map((r) => r.y + r.h));
       return { w: maxX + 80, h: maxY + 80 };
     }
     if (!dataNodes.length) return { w: 800, h: 600 };
     return {
-      w: Math.max(...dataNodes.map((n) => (n.x || 0) + NODE_W)) + 80,
+      w: Math.max(...dataNodes.map((n) => (n.x || 0) + estimateDataNodeWidth(n.label || n.id))) + 80,
       h: Math.max(...dataNodes.map((n) => (n.y || 0) + NODE_H)) + 80,
     };
   }, [isCodeMode, laidOutCode, regions, dataNodes]);
@@ -501,7 +517,7 @@ const DiagramViewer: React.FC = () => {
       const { width, height } = containerRef.current.getBoundingClientRect();
       setTransform((prev) => ({
         ...prev,
-        x: width / 2 - (node.x + NODE_W / 2) * prev.k,
+        x: width / 2 - (node.x + node.w / 2) * prev.k,
         y: height / 2 - (node.y + NODE_H / 2) * prev.k,
       }));
       setSelectedNode(node);
@@ -547,28 +563,77 @@ const DiagramViewer: React.FC = () => {
 
   const crossLinks = useMemo(() => {
     if (prefixedRoots.size < 2) return [];
-    const links: { x1: number; y1: number; x2: number; y2: number; label: string }[] = [];
+    const links: {
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      label: string;
+      kind: 'import' | 'call';
+    }[] = [];
+
     for (const dep of crossFileDependencies) {
-      // Only path-based refs (import / include / CodeBehind / Src c)
-      if (dep.type !== 'import' && dep.type !== 'reference') continue;
       const fromNodes = laidOutCode.filter((n) => n.filePath === dep.from);
       const toNodes = laidOutCode.filter((n) => n.filePath === dep.to);
       if (!fromNodes.length || !toNodes.length) continue;
-      const caller =
-        fromNodes.find((n) => n.startLine === dep.lineNumber) ||
-        fromNodes.find((n) => n.startLine <= dep.lineNumber && n.endLine >= dep.lineNumber && !n.isFileRoot) ||
-        fromNodes.find((n) => n.isFileRoot) ||
-        fromNodes[0];
-      const callee = toNodes.find((n) => n.isFileRoot) || toNodes[0];
-      if (!caller || !callee || caller.id === callee.id) continue;
-      const label = dep.functionName.split(/[\\/]/).pop() || dep.functionName;
-      links.push({
-        x1: caller.x + NODE_W,
-        y1: caller.y + NODE_H / 2,
-        x2: callee.x,
-        y2: callee.y + NODE_H / 2,
-        label,
-      });
+
+      if (dep.type === 'import' || dep.type === 'reference') {
+        const caller =
+          fromNodes.find((n) => n.startLine === dep.lineNumber) ||
+          fromNodes.find((n) => n.startLine <= dep.lineNumber && n.endLine >= dep.lineNumber && !n.isFileRoot) ||
+          fromNodes.find((n) => n.isFileRoot) ||
+          fromNodes[0];
+        const callee = toNodes.find((n) => n.isFileRoot) || toNodes[0];
+        if (!caller || !callee || caller.id === callee.id) continue;
+        const label = dep.functionName.split(/[\\/]/).pop() || dep.functionName;
+        links.push({
+          x1: caller.x + caller.w,
+          y1: caller.y + NODE_H / 2,
+          x2: callee.x,
+          y2: callee.y + NODE_H / 2,
+          label,
+          kind: 'import',
+        });
+        continue;
+      }
+
+      if (dep.type === 'call') {
+        const short = dep.functionName.includes('.')
+          ? dep.functionName.split('.').pop()!
+          : dep.functionName;
+        const caller =
+          fromNodes.find(
+            (n) =>
+              n.name === dep.fromFunction ||
+              n.name.endsWith('.' + (dep.fromFunction || '')) ||
+              n.startLine === dep.lineNumber,
+          ) ||
+          fromNodes.find((n) => (n.calls || []).includes(short) || (n.calls || []).includes(dep.functionName));
+        const callee =
+          toNodes.find(
+            (n) =>
+              (n.name === dep.functionName ||
+                n.name === short ||
+                n.name.endsWith('.' + short) ||
+                (dep.definedLine != null && n.startLine === dep.definedLine)) &&
+              ['function', 'method', 'arrow', 'class'].includes(n.type),
+          ) ||
+          toNodes.find(
+            (n) => n.name === dep.functionName || n.name === short || n.name.endsWith('.' + short),
+          );
+        if (!caller || !callee || caller.id === callee.id) continue;
+        const label = dep.fromFunction
+          ? `${dep.fromFunction.split('.').pop()} ¨ ${short}`
+          : `${short}()`;
+        links.push({
+          x1: caller.x + caller.w,
+          y1: caller.y + NODE_H / 2,
+          x2: callee.x,
+          y2: callee.y + NODE_H / 2,
+          label,
+          kind: 'call',
+        });
+      }
     }
     return links;
   }, [crossFileDependencies, laidOutCode, prefixedRoots.size]);
@@ -613,7 +678,7 @@ const DiagramViewer: React.FC = () => {
     return (
       <g
         data-expand-btn="1"
-        transform={`translate(${NODE_W - 18}, ${NODE_H / 2})`}
+        transform={`translate(${node.w - 18}, ${NODE_H / 2})`}
         style={{ cursor: 'pointer' }}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
@@ -715,6 +780,9 @@ const DiagramViewer: React.FC = () => {
             <marker id="arrow-cross" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
               <polygon points="0 0, 8 3, 0 6" fill="#f59e0b" />
             </marker>
+            <marker id="arrow-call" markerWidth="7" markerHeight="5" refX="7" refY="2.5" orient="auto">
+              <polygon points="0 0, 7 2.5, 0 5" fill="#fcd34d" fillOpacity="0.55" />
+            </marker>
             <filter id="nodeShadow">
               <feDropShadow dx="0" dy="1" stdDeviation="2" floodOpacity="0.35" />
             </filter>
@@ -735,7 +803,7 @@ const DiagramViewer: React.FC = () => {
                   const s = nodeById.get(sourceId);
                   const t = nodeById.get(targetId);
                   if (!s || !t) return null;
-                  const x1 = s.x + NODE_W;
+                  const x1 = s.x + (s.w || NODE_W);
                   const y1 = s.y + NODE_H / 2;
                   const x2 = t.x;
                   const y2 = t.y + NODE_H / 2;
@@ -747,11 +815,28 @@ const DiagramViewer: React.FC = () => {
 
                 {crossLinks.map((l, i) => {
                   const mx = (l.x1 + l.x2) / 2;
-                  const my = (l.y1 + l.y2) / 2 - 36;
+                  const my = (l.y1 + l.y2) / 2 - (l.kind === 'call' ? 22 : 36);
+                  const isCall = l.kind === 'call';
                   return (
-                    <g key={`x-${i}-${l.label}`}>
-                      <path d={`M${l.x1},${l.y1} Q${mx},${my} ${l.x2},${l.y2}`} fill="none" stroke="#f59e0b" strokeWidth={2} strokeDasharray="6 4" markerEnd="url(#arrow-cross)" />
-                      <text x={mx} y={my - 4} textAnchor="middle" fill="#fbbf24" fontSize={10} fontFamily={FONT}>
+                    <g key={`x-${i}-${l.kind}-${l.label}`}>
+                      <path
+                        d={`M${l.x1},${l.y1} Q${mx},${my} ${l.x2},${l.y2}`}
+                        fill="none"
+                        stroke={isCall ? '#fbbf24' : '#f59e0b'}
+                        strokeWidth={isCall ? 1.25 : 2.25}
+                        strokeOpacity={isCall ? 0.45 : 0.95}
+                        strokeDasharray={isCall ? '4 5' : '6 4'}
+                        markerEnd={isCall ? 'url(#arrow-call)' : 'url(#arrow-cross)'}
+                      />
+                      <text
+                        x={mx}
+                        y={my - 4}
+                        textAnchor="middle"
+                        fill={isCall ? '#fde68a' : '#fbbf24'}
+                        fillOpacity={isCall ? 0.7 : 1}
+                        fontSize={isCall ? 9 : 10}
+                        fontFamily={FONT}
+                      >
                         {l.label}
                       </text>
                     </g>
@@ -765,6 +850,7 @@ const DiagramViewer: React.FC = () => {
                     !!currentSearchId && (node.id === currentSearchId || node.id.endsWith(`::${currentSearchId}`));
                   const color = node.regionColor || getBlockColor(node.type);
                   const label = codeNodeLabel(node);
+                  const nw = node.w || NODE_W_MIN;
 
                   return (
                     <g
@@ -778,8 +864,9 @@ const DiagramViewer: React.FC = () => {
                         setSelectedNode(node);
                       }}
                     >
+                      <title>{label}</title>
                       <rect
-                        width={NODE_W}
+                        width={nw}
                         height={NODE_H}
                         rx={6}
                         fill={
@@ -795,7 +882,7 @@ const DiagramViewer: React.FC = () => {
                       />
                       {renderBtns(node)}
                       <text
-                        x={NODE_W / 2}
+                        x={nw / 2}
                         y={22}
                         textAnchor="middle"
                         fill="var(--cm-node-text)"
@@ -807,7 +894,7 @@ const DiagramViewer: React.FC = () => {
                         {label}
                       </text>
                       <text
-                        x={NODE_W / 2}
+                        x={nw / 2}
                         y={42}
                         textAnchor="middle"
                         fill="var(--cm-node-sub)"
@@ -826,7 +913,8 @@ const DiagramViewer: React.FC = () => {
             ) : fishbone ? (
               <>
                 {dataEdges.map(({ source, target }) => {
-                  const x1 = (source.x || 0) + NODE_W;
+                  const sw = estimateDataNodeWidth(source.label || source.id);
+                  const x1 = (source.x || 0) + sw;
                   const y1 = (source.y || 0) + NODE_H / 2;
                   const x2 = target.x || 0;
                   const y2 = (target.y || 0) + NODE_H / 2;
@@ -835,7 +923,9 @@ const DiagramViewer: React.FC = () => {
                     <path key={`${source.id}->${target.id}`} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} fill="none" stroke="#4b5563" strokeWidth={1.5} markerEnd="url(#arrowhead)" />
                   );
                 })}
-                {dataNodes.map((node) => (
+                {dataNodes.map((node) => {
+                  const nw = estimateDataNodeWidth(node.label || node.id);
+                  return (
                   <g
                     key={node.id}
                     data-node={node.id}
@@ -844,12 +934,14 @@ const DiagramViewer: React.FC = () => {
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={() => setSelectedNode(node)}
                   >
-                    <rect width={NODE_W} height={NODE_H} rx={6} fill={selectedId === node.id ? node.color || '#3b82f6' : '#1f2937'} stroke={node.color || '#3b82f6'} strokeWidth={selectedId === node.id ? 2.5 : 1.5} />
-                    <text x={NODE_W / 2} y={NODE_H / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill="#e5e7eb" fontSize={11} fontFamily={FONT} style={{ pointerEvents: 'none' }}>
-                      {String(node.label).length > 20 ? String(node.label).slice(0, 18) + '...' : node.label}
+                    <title>{String(node.label)}</title>
+                    <rect width={nw} height={NODE_H} rx={6} fill={selectedId === node.id ? node.color || '#3b82f6' : '#1f2937'} stroke={node.color || '#3b82f6'} strokeWidth={selectedId === node.id ? 2.5 : 1.5} />
+                    <text x={nw / 2} y={NODE_H / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill="#e5e7eb" fontSize={11} fontFamily={FONT} style={{ pointerEvents: 'none' }}>
+                      {String(node.label)}
                     </text>
                   </g>
-                ))}
+                  );
+                })}
               </>
             ) : (
               <text x={40} y={40} fill="#9ca3af" fontFamily={FONT}>

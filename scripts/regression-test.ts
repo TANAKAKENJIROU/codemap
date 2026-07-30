@@ -101,6 +101,17 @@ section('Cross-file strict path links');
     'a.ts ¨ b.ts via import path',
   );
   assert(
+    deps.some(
+      (d) =>
+        d.from === a &&
+        d.to === b &&
+        d.type === 'call' &&
+        d.functionName === 'foo' &&
+        d.fromFunction === 'use',
+    ),
+    'a.ts use() ¨ b.ts foo() call link when import exists',
+  );
+  assert(
     !deps.some((d) => d.from === a && d.to === c),
     'a.ts must NOT link to c.ts (only shared call name, no path)',
   );
@@ -203,6 +214,11 @@ function beta() {
   });
   assert(foundIf, 'alpha contains if control-flow');
   assert(!!(alpha!.comment && alpha!.comment.length >= 0), 'alpha comment metadata field ok');
+
+  // Full names: control-flow / function labels must not be truncated with ...
+  walkBlocks(blocks, (b) => {
+    assert(!/\.\.\.$/.test(b.name), `node name not ellipsis-truncated: ${b.name}`);
+  });
 }
 
 /* -------------------- C# / ASPX extract -------------------- */
@@ -240,6 +256,9 @@ section('Format detect + pretty print');
   const pretty = prettyPrintContent(ugly, 'json');
   assert(!!pretty && pretty.includes('\n'), 'pretty JSON has newlines');
   assert(JSON.parse(pretty!) .a === 1, 'pretty JSON still parses');
+  // Copy target = entire pretty text (UI copies this string)
+  assert(pretty!.trim().startsWith('{'), 'pretty JSON copy source starts with {');
+  assert(pretty!.includes('"a": 1') || pretty!.includes('"a":1'), 'pretty JSON retains keys');
 }
 
 /* -------------------- Search sort order -------------------- */

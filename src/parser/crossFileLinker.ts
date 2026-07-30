@@ -1,9 +1,11 @@
-import { CodeBlock } from '../utils/codeExtractor';
+import { CodeBlock, extractCodeStructure } from '../utils/codeExtractor';
 
 export interface FileDependency {
   from: string;
   to: string;
   functionName: string;
+  /** Caller function/method name when type === 'call' */
+  fromFunction?: string;
   lineNumber: number;
   definedLine?: number;
   type: 'import' | 'call' | 'reference';
@@ -124,8 +126,9 @@ function collectPathRefs(content: string): { ref: string; index: number }[] {
 }
 
 /**
- * Cross-file links ONLY when file A contains a path reference that strictly
- * resolves to the location of file B among loaded files.
+ * Cross-file links:
+ * 1) Path refs (import/require/INCLUDE/Åc) Å® type 'import'
+ * 2) If AÅ®B path link exists AND A calls a function exported by B Å® type 'call'
  */
 export function analyzeCrossFileDependencies(
   files: Array<{ path: string; content: string }>,
@@ -140,7 +143,7 @@ export function analyzeCrossFileDependencies(
       const target = resolvePathReference(ref, file.path, loadedPaths);
       if (!target) continue;
       const lineNumber = file.content.slice(0, index).split(/\r?\n/).length;
-      const key = `${file.path}|${target}|${norm(ref)}|${lineNumber}`;
+      const key = `${file.path}|${target}|import|${norm(ref)}|${lineNumber}`;
       if (seen.has(key)) continue;
       seen.add(key);
       dependencies.push({
@@ -152,6 +155,70 @@ export function analyzeCrossFileDependencies(
         status: 'resolved',
       });
     }
+  }
+
+  // Path-linked pairs only (A imported/includes B)
+  const linkedPairs = new Set(
+    dependencies.filter((d) => d.type === 'import').map((d) => `${d.from}|${d.to}`),
+  );
+  if (!linkedPairs.size) return dependencies;
+
+  type ExportHit = { filePath: string; lineNumber: number; fullName: string; shortName: string };
+  const exportIndex = new Map<string, ExportHit[]>();
+
+  for (const file of files) {
+    const structure = extractCodeStructure(file.content, file.path);
+    const walkExports = (blocks: CodeBlock[]) => {
+      for (const b of blocks) {
+        if (['function', 'method', 'class', 'arrow'].includes(b.type)) {
+          const short = b.name.includes('.') ? b.name.split('.').pop()! : b.name;
+          const hit: ExportHit = {
+            filePath: file.path,
+            lineNumber: b.startLine,
+            fullName: b.name,
+            shortName: short,
+          };
+          for (const key of [short, b.name]) {
+            const list = exportIndex.get(key) || [];
+            list.push(hit);
+            exportIndex.set(key, list);
+          }
+        }
+        if (b.children) walkExports(b.children);
+      }
+    };
+    walkExports(structure);
+  }
+
+  for (const file of files) {
+    const structure = extractCodeStructure(file.content, file.path);
+    const walkCalls = (blocks: CodeBlock[]) => {
+      for (const b of blocks) {
+        for (const call of b.calls || []) {
+          const targets = exportIndex.get(call);
+          if (!targets) continue;
+          for (const t of targets) {
+            if (t.filePath === file.path) continue;
+            if (!linkedPairs.has(`${file.path}|${t.filePath}`)) continue;
+            const key = `${file.path}|${t.filePath}|call|${call}|${b.id}|${b.startLine}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            dependencies.push({
+              from: file.path,
+              to: t.filePath,
+              functionName: t.fullName || call,
+              fromFunction: b.name,
+              lineNumber: b.startLine,
+              definedLine: t.lineNumber,
+              type: 'call',
+              status: 'resolved',
+            });
+          }
+        }
+        if (b.children) walkCalls(b.children);
+      }
+    };
+    walkCalls(structure);
   }
 
   return dependencies;

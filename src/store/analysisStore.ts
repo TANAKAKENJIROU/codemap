@@ -334,8 +334,10 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const structure =
       file.codeStructure && file.codeStructure.length
         ? file.codeStructure
-        : extractCodeStructure(file.content, file.path, file.format);
-    const block = findBlock(structure);
+        : isCodeDataFormat(file.format)
+          ? extractCodeStructure(file.content, file.path, file.format)
+          : [];
+    const block = structure.length ? findBlock(structure) : null;
 
     const selected = state.selectedNode as CodeBlock | null;
     const selectedMatches =
@@ -347,73 +349,145 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         selected.id.endsWith(`::${rawId}`) ||
         stripPrefix(selected.id) === rawId);
 
-    const startLine =
-      (selectedMatches ? selected!.startLine : 0) || block?.startLine || 0;
-    const endLine = (selectedMatches ? selected!.endLine : 0) || block?.endLine || 0;
-    const blockName = (selectedMatches ? selected!.name : '') || block?.name || '';
+    const isFileRoot =
+      (selectedMatches && selected?.type === 'file') ||
+      block?.type === 'file' ||
+      rawId.startsWith('file-');
 
-    if (!startLine || !endLine || endLine < startLine) {
-      console.error('updateNodeBody: could not resolve block lines', {
-        filePath,
-        nodeId,
-        rawId,
-        startLine,
-        endLine,
-        selectedId: selected?.id,
-      });
-      return false;
+    let nextContent = file.content;
+    let treatedAsFullFile = false;
+    const isDataFmt = file.format === 'json' || file.format === 'yaml';
+
+    if (isDataFmt) {
+      const trimmed = newBody.trim();
+      let looksFull = isFileRoot;
+      if (file.format === 'json') {
+        try {
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            JSON.parse(trimmed);
+            looksFull = true;
+          }
+        } catch {
+          /* leaf */
+        }
+      }
+      if (looksFull) {
+        nextContent = newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        treatedAsFullFile = true;
+      }
     }
 
-    const lines = file.content.split(/\r?\n/);
-    const start = Math.max(0, startLine - 1);
-    const end = Math.min(lines.length, endLine);
-    const newLines = newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-    const nextContent = [...lines.slice(0, start), ...newLines, ...lines.slice(end)].join('\n');
+    let startLine = 0;
+    let endLine = 0;
+    let blockName = '';
+    let newLines: string[] = [];
+    let start = 0;
+    let end = 0;
 
-    // Prefer preserving original newline style when file used CRLF
+    if (!treatedAsFullFile) {
+      startLine = (selectedMatches ? selected!.startLine : 0) || block?.startLine || 0;
+      endLine = (selectedMatches ? selected!.endLine : 0) || block?.endLine || 0;
+      blockName = (selectedMatches ? selected!.name : '') || block?.name || '';
+      const oldBody = (selectedMatches ? selected?.body : undefined) ?? block?.body;
+
+      if (isDataFmt) {
+        // JSON/YAML leaf nodes use fake line ranges ? never line-splice; only unique body replace or full doc
+        if (oldBody != null && String(oldBody).length > 0 && file.content.includes(String(oldBody))) {
+          const needle = String(oldBody);
+          const idx = file.content.indexOf(needle);
+          const last = file.content.lastIndexOf(needle);
+          if (idx >= 0 && idx === last) {
+            nextContent =
+              file.content.slice(0, idx) +
+              newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n') +
+              file.content.slice(idx + needle.length);
+          } else {
+            console.error('updateNodeBody: ambiguous JSON/YAML body match', { filePath, nodeId });
+            return false;
+          }
+        } else {
+          console.error('updateNodeBody: JSON/YAML leaf needs unique body or full document', {
+            filePath,
+            nodeId,
+          });
+          return false;
+        }
+      } else if (startLine && endLine && endLine >= startLine) {
+        const lines = file.content.split(/\r?\n/);
+        start = Math.max(0, startLine - 1);
+        end = Math.min(lines.length, endLine);
+        newLines = newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+        nextContent = [...lines.slice(0, start), ...newLines, ...lines.slice(end)].join('\n');
+      } else if (oldBody && file.content.includes(oldBody)) {
+        const idx = file.content.indexOf(oldBody);
+        const last = file.content.lastIndexOf(oldBody);
+        if (idx >= 0 && idx === last) {
+          nextContent =
+            file.content.slice(0, idx) +
+            newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n') +
+            file.content.slice(idx + oldBody.length);
+        } else {
+          console.error('updateNodeBody: ambiguous body / missing lines', { filePath, nodeId });
+          return false;
+        }
+      } else {
+        console.error('updateNodeBody: could not resolve block lines', {
+          filePath,
+          nodeId,
+          rawId,
+          startLine,
+          endLine,
+          selectedId: selected?.id,
+        });
+        return false;
+      }
+    }
+
     const diskContent = file.content.includes('\r\n')
       ? nextContent.replace(/\n/g, '\r\n')
       : nextContent;
 
-    let writeOk = !window.electronAPI?.writeFile;
-    try {
-      if (window.electronAPI?.writeFile) {
-        const result = await window.electronAPI.writeFile(file.path, diskContent, file.encoding || 'UTF-8');
+    let writeOk = true;
+    if (window.electronAPI?.writeFile) {
+      try {
+        const result = await window.electronAPI.writeFile(
+          file.path,
+          diskContent,
+          file.encoding || 'UTF-8',
+        );
         writeOk = !!result?.success;
-        if (!writeOk) {
-          console.error('writeFile failed:', result?.error);
-          // Still update memory so UI reflects edit; user can retry
-        }
+        if (!writeOk) console.error('writeFile failed:', result?.error);
+      } catch (err) {
+        console.error('writeFile error:', err);
+        writeOk = false;
       }
-    } catch (err) {
-      console.error('writeFile error:', err);
-      writeOk = false;
     }
 
-    const contentForState = nextContent;
     const { data, analysis, codeStructure } = await buildSelectedData(
       file.path,
-      contentForState,
+      nextContent,
       file.encoding,
       file.format,
     );
-    // Avoid pretty-print rewriting undoing the splice for JSON mid-edit: use contentForState
-    const finalContent =
-      data?.raw && typeof data.raw === 'string' && isCodeDataFormat(file.format)
-        ? contentForState
-        : data?.raw && typeof data.raw === 'string'
-          ? data.raw
-          : contentForState;
 
-    // If pretty-print changed JSON, re-write disk
-    if (finalContent !== diskContent.replace(/\r\n/g, '\n') && window.electronAPI?.writeFile) {
-      try {
-        const again = file.content.includes('\r\n') ? finalContent.replace(/\n/g, '\r\n') : finalContent;
-        await window.electronAPI.writeFile(file.path, again, file.encoding || 'UTF-8');
-        writeOk = true;
-      } catch {
-        /* ignore */
+    let finalContent = nextContent;
+    if (isDataFmt && data?.raw && typeof data.raw === 'string') {
+      finalContent = data.raw;
+      if (finalContent !== nextContent && window.electronAPI?.writeFile) {
+        try {
+          const again = file.content.includes('\r\n')
+            ? finalContent.replace(/\n/g, '\r\n')
+            : finalContent;
+          const r2 = await window.electronAPI.writeFile(file.path, again, file.encoding || 'UTF-8');
+          writeOk = writeOk && !!r2?.success;
+        } catch {
+          /* ignore */
+        }
       }
+    } else if (isCodeDataFormat(file.format)) {
+      finalContent = nextContent;
+    } else if (data?.raw && typeof data.raw === 'string') {
+      finalContent = data.raw;
     }
 
     const deps = rebuildDeps(
@@ -425,7 +499,9 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
 
     const findUpdated = (blocks: CodeBlock[]): CodeBlock | null => {
       for (const b of blocks) {
-        if (b.id === rawId || (blockName && b.name === blockName) || b.startLine === startLine) return b;
+        if (b.id === rawId || (blockName && b.name === blockName) || (startLine && b.startLine === startLine)) {
+          return b;
+        }
         if (b.children) {
           const hit = findUpdated(b.children);
           if (hit) return hit;
@@ -434,8 +510,8 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       return null;
     };
 
-    const updatedNode = findUpdated(annotated);
-    const lineDelta = newLines.length - (end - start);
+    const updatedNode = annotated.length ? findUpdated(annotated) : null;
+    const lineDelta = treatedAsFullFile ? 0 : newLines.length - (end - start);
     const updated: CodeFile = {
       ...file,
       content: finalContent,
@@ -448,8 +524,8 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         ? {
             ...selected,
             body: newBody,
-            endLine: endLine + lineDelta,
-            startLine,
+            endLine: (endLine || selected.endLine) + lineDelta,
+            startLine: startLine || selected.startLine,
             file: file.path,
           }
         : null;
@@ -457,7 +533,8 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     set({
       files: state.files.map((f, i) => (i === index ? updated : f)),
       selectedFile: state.selectedFile?.path === file.path ? updated : state.selectedFile,
-      selectedData: state.selectedFile?.path === file.path ? { ...data, raw: finalContent } : state.selectedData,
+      selectedData:
+        state.selectedFile?.path === file.path ? { ...data, raw: finalContent } : state.selectedData,
       codeStructure: state.selectedFile?.path === file.path ? annotated : state.codeStructure,
       selectedNode: updatedNode
         ? {
@@ -469,11 +546,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       crossFileDependencies: deps,
     });
 
-    if (!writeOk) {
-      console.warn('updateNodeBody: in-memory update applied but disk write failed');
-      return false;
-    }
-    return true;
+    return writeOk;
   },
 
   setFileEncoding: async (index, encoding, content) => {
