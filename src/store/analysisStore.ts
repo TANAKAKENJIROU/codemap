@@ -307,6 +307,18 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       ? annotateExternalCalls(codeStructure, deps, file.path)
       : [];
 
+    // Persist to disk when running under Electron
+    try {
+      if (window.electronAPI?.writeFile) {
+        const result = await window.electronAPI.writeFile(file.path, nextContent);
+        if (!result?.success) {
+          console.error('writeFile failed:', result?.error);
+        }
+      }
+    } catch (err) {
+      console.error('writeFile error:', err);
+    }
+
     const findUpdated = (blocks: CodeBlock[]): CodeBlock | null => {
       for (const b of blocks) {
         if (b.id === rawId || b.name === block.name || b.startLine === block.startLine) return b;

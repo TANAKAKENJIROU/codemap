@@ -9,7 +9,6 @@ import { useSearchStore } from '../store/searchStore';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { ResizeHandle } from '../shared/hooks/useResizable';
-import { isCodeDataFormat } from '../parser/formatParser';
 
 const FONT = '"Noto Sans JP", "Noto Sans", "Yu Gothic UI", Meiryo, "MS Gothic", sans-serif';
 
@@ -102,7 +101,7 @@ const CodePreviewPanel: React.FC = () => {
     });
   };
 
-  const canEdit = !!block && !!selectedFile && isCodeDataFormat(selectedFile.format);
+  const canEdit = !!block && !!selectedFile;
 
   const saveEdit = async () => {
     if (!block || !selectedFile) return;
@@ -121,7 +120,7 @@ const CodePreviewPanel: React.FC = () => {
       <div className="px-3 py-2 border-b border-gray-700 shrink-0 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-white">Function detail</h2>
-          <p className="text-[10px] text-gray-500 mt-0.5">View / edit source</p>
+          <p className="text-[10px] text-gray-500 mt-0.5">Edit: Tab indent ? Ctrl+/ comment ? Ctrl+S save</p>
         </div>
         <button
           type="button"
@@ -271,9 +270,63 @@ const CodePreviewPanel: React.FC = () => {
                   <textarea
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      const ta = e.currentTarget;
+                      const start = ta.selectionStart;
+                      const end = ta.selectionEnd;
+                      if (e.key === 'Tab') {
+                        e.preventDefault();
+                        if (e.shiftKey) {
+                          const lineStart = draft.lastIndexOf('\n', start - 1) + 1;
+                          const before = draft.slice(0, lineStart);
+                          const after = draft.slice(lineStart);
+                          if (after.startsWith('  ')) {
+                            setDraft(before + after.slice(2));
+                            requestAnimationFrame(() => {
+                              ta.selectionStart = ta.selectionEnd = Math.max(lineStart, start - 2);
+                            });
+                          } else if (after.startsWith('\t')) {
+                            setDraft(before + after.slice(1));
+                            requestAnimationFrame(() => {
+                              ta.selectionStart = ta.selectionEnd = Math.max(lineStart, start - 1);
+                            });
+                          }
+                        } else {
+                          const next = draft.slice(0, start) + '  ' + draft.slice(end);
+                          setDraft(next);
+                          requestAnimationFrame(() => {
+                            ta.selectionStart = ta.selectionEnd = start + 2;
+                          });
+                        }
+                        return;
+                      }
+                      if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+                        e.preventDefault();
+                        const lineStart = draft.lastIndexOf('\n', start - 1) + 1;
+                        const lineEnd = draft.indexOf('\n', end);
+                        const endIdx = lineEnd < 0 ? draft.length : lineEnd;
+                        const block = draft.slice(lineStart, endIdx);
+                        const lines = block.split('\n');
+                        const allCommented = lines.every((l) => !l.trim() || l.trimStart().startsWith('//'));
+                        const nextLines = lines.map((l) => {
+                          if (!l.trim()) return l;
+                          if (allCommented) {
+                            return l.replace(/^(\s*)\/\/\s?/, '$1');
+                          }
+                          return l.replace(/^(\s*)/, '$1// ');
+                        });
+                        const next = draft.slice(0, lineStart) + nextLines.join('\n') + draft.slice(endIdx);
+                        setDraft(next);
+                        return;
+                      }
+                      if (e.key === 's' && (e.ctrlKey || e.metaKey)) {
+                        e.preventDefault();
+                        void saveEdit();
+                      }
+                    }}
                     spellCheck={false}
                     className="w-full min-h-[220px] px-3 py-2 bg-[#0b1220] text-[11px] text-gray-100 font-mono leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-emerald-600"
-                    style={{ fontFamily: FONT }}
+                    style={{ fontFamily: FONT, tabSize: 2 }}
                   />
                 ) : (
                   <SyntaxHighlighter

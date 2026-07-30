@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useAnalysisStore } from '../store/analysisStore';
 import EncodingSelector from './EncodingSelector';
-import { Plus, Folder, X, Play, Download, ChevronDown, ChevronRight } from 'lucide-react';
+import { Plus, Folder, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 
@@ -56,7 +56,6 @@ const FileManager: React.FC = () => {
     setSelectedFile,
     setFileEncoding,
     setFileFormat,
-    analyzeActive,
     clearAll,
   } = useAnalysisStore();
 
@@ -137,15 +136,6 @@ const FileManager: React.FC = () => {
     }
   };
 
-  const handleExport = async () => {
-    const svgEl = document.querySelector('svg.codemap-diagram');
-    if (svgEl && window.electronAPI?.exportSvg) {
-      await window.electronAPI.exportSvg(svgEl.outerHTML);
-      return;
-    }
-    (document.querySelector('[data-action="export"]') as HTMLElement)?.click();
-  };
-
   const activeCount = files.filter((f) => f.active).length;
 
   const toggleFolderCollapse = (dir: string) => {
@@ -166,7 +156,7 @@ const FileManager: React.FC = () => {
           </div>
           <div>
             <h1 className="text-base font-bold text-white leading-tight">CodeMap</h1>
-            <p className="text-[10px] text-gray-400">v3.2.6 | Code Structure + Cross-file</p>
+            <p className="text-[10px] text-gray-400">v3.2.7 | Code Structure + Cross-file</p>
           </div>
         </div>
 
@@ -187,26 +177,6 @@ const FileManager: React.FC = () => {
           >
             <Folder size={14} />
             Add Folder
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            onClick={() => void analyzeActive()}
-            disabled={activeCount === 0}
-            data-action="analyze"
-            className="flex items-center justify-center gap-1 px-2 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition"
-          >
-            <Play size={14} />
-            Analyze
-          </button>
-          <button
-            onClick={handleExport}
-            disabled={files.length === 0}
-            className="flex items-center justify-center gap-1 px-2 py-2 bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition"
-          >
-            <Download size={14} />
-            Export
           </button>
         </div>
       </div>

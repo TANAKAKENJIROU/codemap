@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   readFileEncoded: (filePath: string, encoding?: string) =>
     ipcRenderer.invoke('read-file-encoded', filePath, encoding),
   readFileBuffer: (filePath: string) => ipcRenderer.invoke('read-file-buffer', filePath),
+  writeFile: (filePath: string, content: string) => ipcRenderer.invoke('write-file', filePath, content),
   readDirectory: (dirPath: string) => ipcRenderer.invoke('read-directory', dirPath),
   openFileDialog: () => ipcRenderer.invoke('open-file-dialog'),
   openFolderDialog: () => ipcRenderer.invoke('open-folder-dialog'),
@@ -14,4 +15,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onMenuPasteCode: (callback: () => void) => ipcRenderer.on('menu-paste-code', callback),
   onMenuExport: (callback: () => void) => ipcRenderer.on('menu-export', callback),
   onMenuOpenFolder: (callback: () => void) => ipcRenderer.on('menu-open-folder', callback),
+  onSetTheme: (callback: (mode: 'dark' | 'light') => void) =>
+    ipcRenderer.on('set-theme', (_e, mode: 'dark' | 'light') => callback(mode)),
 });

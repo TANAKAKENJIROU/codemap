@@ -13,19 +13,39 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+:root,
+html.theme-dark,
+html[data-theme='dark'] {
   --font-ui: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "Meiryo UI", Meiryo, "Segoe UI", sans-serif;
   --font-code: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "MS Gothic", "Cascadia Code", Consolas, monospace;
+  --cm-bg: #030712;
+  --cm-panel: #111827;
+  --cm-panel-2: #1f2937;
+  --cm-border: #1f2937;
+  --cm-text: #f3f4f6;
+  --cm-muted: #9ca3af;
+}
+
+html.theme-light,
+html[data-theme='light'] {
+  --cm-bg: #f3f4f6;
+  --cm-panel: #ffffff;
+  --cm-panel-2: #e5e7eb;
+  --cm-border: #d1d5db;
+  --cm-text: #111827;
+  --cm-muted: #6b7280;
 }
 
 html, body, #root {
-  @apply h-full bg-gray-900 text-gray-100;
+  @apply h-full;
   margin: 0;
   padding: 0;
   font-family: var(--font-ui);
   font-feature-settings: "palt" 0;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  background: var(--cm-bg);
+  color: var(--cm-text);
 }
 
 .font-code, code, pre, .codemap-diagram text, textarea, input, select, button {
@@ -45,9 +65,36 @@ html, body, #root {
 }
 
 ::-webkit-scrollbar-track {
-  @apply bg-gray-800;
+  background: var(--cm-panel);
 }
 
 ::-webkit-scrollbar-thumb {
-  @apply bg-gray-600 rounded;
+  background: var(--cm-muted);
+  border-radius: 4px;
+}
+
+/* Light theme soft overrides for common Tailwind dark panels */
+html.theme-light .bg-gray-950,
+html.theme-light .bg-gray-900,
+html.theme-light .bg-gray-900\/50,
+html.theme-light .bg-gray-900\/80 {
+  background-color: var(--cm-panel) !important;
+}
+html.theme-light .bg-gray-800,
+html.theme-light .bg-gray-800\/40,
+html.theme-light .bg-gray-800\/60 {
+  background-color: var(--cm-panel-2) !important;
+}
+html.theme-light .text-white,
+html.theme-light .text-gray-100,
+html.theme-light .text-gray-200 {
+  color: var(--cm-text) !important;
+}
+html.theme-light .text-gray-400,
+html.theme-light .text-gray-500 {
+  color: var(--cm-muted) !important;
+}
+html.theme-light .border-gray-700,
+html.theme-light .border-gray-800 {
+  border-color: var(--cm-border) !important;
 }

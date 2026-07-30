@@ -1,15 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import FileManager from './components/FileManager';
 import DiagramViewer from './components/DiagramViewer';
 import CodePreviewPanel from './components/CodePreviewPanel';
 import { useAnalysisStore } from './store/analysisStore';
 import { ResizeHandle, usePanelWidth } from './shared/hooks/useResizable';
+import { useTheme } from './shared/hooks/useTheme';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 
 const App: React.FC = () => {
   const { files, selectedFile, selectedData, crossFileDependencies } = useAnalysisStore();
   const left = usePanelWidth('codemap-left-w', 280, 180, 520);
   const right = usePanelWidth('codemap-right-w', 340, 220, 640);
+  useTheme();
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -18,16 +20,12 @@ const App: React.FC = () => {
       const t = e.target as HTMLElement | null;
       const tag = t?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || t?.isContentEditable) {
-        return; // allow Ctrl+A etc. inside search / editors
+        return;
       }
       switch (e.key.toLowerCase()) {
         case 'o':
           e.preventDefault();
           (document.querySelector('[data-action="open-file"]') as HTMLElement)?.click();
-          break;
-        case 'a':
-          e.preventDefault();
-          (document.querySelector('[data-action="analyze"]') as HTMLElement)?.click();
           break;
         case 'e':
           e.preventDefault();
@@ -131,7 +129,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.6 | Drag edges to resize | Ctrl+B hide left</span>
+        <span className="ml-auto">v3.2.7 | Drag edges to resize | Ctrl+B hide left</span>
       </footer>
     </div>
   );

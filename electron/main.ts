@@ -58,9 +58,18 @@ function createMenu() {
       label: 'View',
       submenu: [
         {
-          label: 'Toggle Dark Mode',
-          click: () => mainWindow?.webContents.send('toggle-dark-mode'),
+          label: 'Dark Theme',
+          type: 'radio',
+          checked: true,
+          click: () => mainWindow?.webContents.send('set-theme', 'dark'),
         },
+        {
+          label: 'Light Theme',
+          type: 'radio',
+          checked: false,
+          click: () => mainWindow?.webContents.send('set-theme', 'light'),
+        },
+        { type: 'separator' },
         { role: 'zoomIn' },
         { role: 'zoomOut' },
         { role: 'resetZoom' },
@@ -245,7 +254,7 @@ ipcMain.handle('open-file-dialog', async () => {
   const result = await dialog.showOpenDialog({
     properties: ['openFile'],
     filters: [
-      { name: 'All Supported', extensions: ['ts', 'tsx', 'js', 'jsx', 'py', 'cs', 'aspx', 'json', 'yml', 'yaml', 'xml', 'csv', 'mmd', 'html'] },
+      { name: 'All Supported', extensions: ['ts', 'tsx', 'js', 'jsx', 'py', 'cs', 'aspx', 'json', 'yml', 'yaml', 'xml', 'csv', 'mmd', 'html', 'htm', 'txt'] },
       { name: 'Code', extensions: ['ts', 'tsx', 'js', 'jsx', 'py', 'cs', 'aspx'] },
       { name: 'Data', extensions: ['json', 'yml', 'yaml', 'xml', 'csv'] },
       { name: 'All Files', extensions: ['*'] },
@@ -266,7 +275,7 @@ ipcMain.handle('open-folder-dialog', async () => {
 ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
   const codeExts = new Set([
     '.js', '.ts', '.tsx', '.jsx', '.py', '.cs', '.aspx', '.mjs', '.cjs',
-    '.json', '.yml', '.yaml', '.xml', '.csv', '.mmd',
+    '.json', '.yml', '.yaml', '.xml', '.csv', '.mmd', '.html', '.htm', '.txt', '.asp',
   ]);
   const results: { path: string; content: string; encoding: string }[] = [];
   const walk = (dir: string) => {
@@ -291,6 +300,15 @@ ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
   };
   walk(folderPath);
   return { success: true, files: results };
+});
+
+ipcMain.handle('write-file', async (_event, filePath: string, content: string) => {
+  try {
+    fs.writeFileSync(filePath, content, 'utf-8');
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
 });
 
 ipcMain.handle('export-svg', async (_event, svgContent: string) => {
