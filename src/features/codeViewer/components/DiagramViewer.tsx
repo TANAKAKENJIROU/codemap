@@ -26,8 +26,8 @@ const FILE_COLORS = ['#3b82f6', '#a855f7', '#10b981', '#f59e0b', '#ef4444', '#06
 
 function estimateNodeWidth(label: string): number {
   const len = (label || '').length;
-  // ~7.2px per char for 11px JP/Latin UI font + padding for +/- button
-  return Math.min(NODE_W_MAX, Math.max(NODE_W_MIN, Math.ceil(len * 7.4 + 56)));
+  // Tighter horizontal padding while still reserving space for controls.
+  return Math.min(NODE_W_MAX, Math.max(NODE_W_MIN, Math.ceil(len * 7.15 + 36)));
 }
 
 interface LaidOutBlock extends CodeBlock {
@@ -132,8 +132,8 @@ function layoutTreeInColumn(
   isHidden: (id: string) => boolean,
   isFileRoot: boolean,
 ): LaidOutBlock[] {
-  const H_GAP = 70;
-  const V_GAP = 68;
+  const H_GAP = 56;
+  const V_GAP = 78;
   const out: LaidOutBlock[] = [];
 
   const leafCount = (n: CodeBlock): number => {
@@ -141,14 +141,31 @@ function layoutTreeInColumn(
     return n.children.reduce((s, c) => s + leafCount(c), 0);
   };
 
+  const maxWidthAtDepth = new Map<number, number>();
+  const measure = (n: CodeBlock, depth: number) => {
+    maxWidthAtDepth.set(
+      depth,
+      Math.max(maxWidthAtDepth.get(depth) || NODE_W_MIN, estimateNodeWidth(codeNodeLabel(n))),
+    );
+    n.children?.forEach((c) => measure(c, depth + 1));
+  };
+  measure(root, 0);
+
+  const xAtDepth = (depth: number) => {
+    let x = originX;
+    for (let d = 0; d < depth; d++) {
+      x += (maxWidthAtDepth.get(d) || NODE_W_MIN) + H_GAP;
+    }
+    return x;
+  };
+
   const assign = (n: CodeBlock, depth: number, yCenter: number, fileRoot: boolean) => {
     const orig = findCodeBlock(rawRoot, n.id);
     const foldedChildIds = (orig?.children || []).filter((c) => isHidden(c.id)).map((c) => c.id);
-    const label = codeNodeLabel(n);
-    const w = estimateNodeWidth(label);
+    const w = maxWidthAtDepth.get(depth) || NODE_W_MIN;
     out.push({
       ...n,
-      x: originX + depth * (NODE_W_MIN + H_GAP),
+      x: xAtDepth(depth),
       y: originY + yCenter,
       w,
       filePath,
@@ -451,6 +468,17 @@ const DiagramViewer: React.FC = () => {
 
   const dataNodes = useMemo(() => (fishbone ? flattenNodes(fishbone) : []), [fishbone]);
   const dataEdges = useMemo(() => (fishbone ? flattenEdges(fishbone) : []), [fishbone]);
+  const dataWidthByDepth = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const node of dataNodes) {
+      const depth = node.depth || 0;
+      map.set(
+        depth,
+        Math.max(map.get(depth) || 160, estimateDataNodeWidth(node.label || node.id)),
+      );
+    }
+    return map;
+  }, [dataNodes]);
 
   const bounds = useMemo(() => {
     if (isCodeMode) {
@@ -461,10 +489,10 @@ const DiagramViewer: React.FC = () => {
     }
     if (!dataNodes.length) return { w: 800, h: 600 };
     return {
-      w: Math.max(...dataNodes.map((n) => (n.x || 0) + estimateDataNodeWidth(n.label || n.id))) + 80,
+      w: Math.max(...dataNodes.map((n) => (n.x || 0) + (dataWidthByDepth.get(n.depth || 0) || 160))) + 80,
       h: Math.max(...dataNodes.map((n) => (n.y || 0) + NODE_H)) + 80,
     };
-  }, [isCodeMode, laidOutCode, regions, dataNodes]);
+  }, [isCodeMode, laidOutCode, regions, dataNodes, dataWidthByDepth]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -913,7 +941,7 @@ const DiagramViewer: React.FC = () => {
             ) : fishbone ? (
               <>
                 {dataEdges.map(({ source, target }) => {
-                  const sw = estimateDataNodeWidth(source.label || source.id);
+                  const sw = dataWidthByDepth.get(source.depth || 0) || 160;
                   const x1 = (source.x || 0) + sw;
                   const y1 = (source.y || 0) + NODE_H / 2;
                   const x2 = target.x || 0;
@@ -924,7 +952,7 @@ const DiagramViewer: React.FC = () => {
                   );
                 })}
                 {dataNodes.map((node) => {
-                  const nw = estimateDataNodeWidth(node.label || node.id);
+                  const nw = dataWidthByDepth.get(node.depth || 0) || 160;
                   return (
                   <g
                     key={node.id}
