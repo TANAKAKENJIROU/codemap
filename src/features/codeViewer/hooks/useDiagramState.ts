@@ -22,7 +22,27 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
     [setExpandedList],
   );
 
-  /** Front +/- : hide / show this node itself */
+  /** Front - : fold node into its parent (hide subtree) */
+  const hideIntoParent = useCallback(
+    (nodeId: string) => {
+      setHiddenList((prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        return list.includes(nodeId) ? list : [...list, nodeId];
+      });
+    },
+    [setHiddenList],
+  );
+
+  /** Front + on parent: restore children previously folded into it */
+  const unhideNodes = useCallback(
+    (nodeIds: string[]) => {
+      if (!nodeIds.length) return;
+      const drop = new Set(nodeIds);
+      setHiddenList((prev) => (Array.isArray(prev) ? prev : []).filter((id) => !drop.has(id)));
+    },
+    [setHiddenList],
+  );
+
   const toggleHidden = useCallback(
     (nodeId: string) => {
       setHiddenList((prev) => {
@@ -92,6 +112,8 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
     isHidden,
     toggleNode,
     toggleHidden,
+    hideIntoParent,
+    unhideNodes,
     expandNode,
     expandAll,
     collapseAll,

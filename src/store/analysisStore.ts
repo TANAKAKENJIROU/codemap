@@ -37,6 +37,8 @@ interface AnalysisState {
   addFile: (path: string, content: string, encoding?: Encoding) => Promise<void>;
   removeFile: (index: number) => void;
   toggleFileActive: (index: number) => void;
+  setAllActive: (active: boolean) => void;
+  setFolderActive: (folderPath: string, active: boolean) => void;
   setSelectedFile: (index: number) => Promise<void>;
   setSelectedNode: (node: SelectedNode | null) => void;
   setSelectedData: (data: SelectedData | null) => void;
@@ -145,6 +147,26 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   toggleFileActive: (index) => {
     set((state) => {
       const files = state.files.map((f, i) => (i === index ? { ...f, active: !f.active } : f));
+      return { files, crossFileDependencies: rebuildDeps(files) };
+    });
+    get().rebuildCrossFileLinks();
+  },
+
+  setAllActive: (active) => {
+    set((state) => {
+      const files = state.files.map((f) => ({ ...f, active }));
+      return { files, crossFileDependencies: rebuildDeps(files) };
+    });
+    get().rebuildCrossFileLinks();
+  },
+
+  setFolderActive: (folderPath, active) => {
+    const norm = folderPath.replace(/\\/g, '/').replace(/\/+$/, '');
+    set((state) => {
+      const files = state.files.map((f) => {
+        const dir = f.path.replace(/\\/g, '/').replace(/\/[^/]+$/, '') || '/';
+        return dir === norm ? { ...f, active } : f;
+      });
       return { files, crossFileDependencies: rebuildDeps(files) };
     });
     get().rebuildCrossFileLinks();

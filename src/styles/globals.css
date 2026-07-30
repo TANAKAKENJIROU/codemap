@@ -32,6 +32,13 @@ html, body, #root {
   font-family: var(--font-code) !important;
 }
 
+.codemap-diagram,
+.codemap-diagram text,
+.codemap-diagram tspan {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
