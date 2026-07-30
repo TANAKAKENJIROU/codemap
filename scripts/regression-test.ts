@@ -39,14 +39,6 @@ function walkBlocks(blocks: CodeBlock[], visit: (b: CodeBlock) => void) {
   }
 }
 
-function collectCoverage(blocks: CodeBlock[]): Set<number> {
-  const lines = new Set<number>();
-  walkBlocks(blocks, (b) => {
-    for (let i = b.startLine; i <= b.endLine; i++) lines.add(i);
-  });
-  return lines;
-}
-
 function section(title: string) {
   console.log(`\n=== ${title} ===`);
 }
