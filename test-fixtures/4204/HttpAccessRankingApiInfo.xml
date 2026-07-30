@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="shift_jis"?>
+<Ucf>
+	<!-- ## 開発環境用 ## -->
+	<HttpAccessInfo>
+		<Protocol>HTTP</Protocol>
+		<HostName>UCSTGH</HostName>
+		<Port>80</Port>
+		<Url>/bic_ap/external_module/navi_plus/get_recommend.aspx</Url>
+		<Encode>UTF8</Encode>
+		<Method>GET</Method>
+		<RequestTimeout>60000</RequestTimeout>
+		<Proxy></Proxy>
+		<ProxyPort></ProxyPort>
+		<HttpAccessParameter>
+			<ApiProtocol>HTTPS</ApiProtocol>
+			<ApiHostName>biccamera.snva.jp</ApiHostName>
+			<ApiUrl>/api/recommend/rule/</ApiUrl>
+			<Identifier>b1p1WLqBvwkkl</Identifier>
+			<DesignIdentifier>11</DesignIdentifier>
+			<LangType>xml</LangType>
+			<OutputType>2</OutputType>
+			<FormatType>1</FormatType>
+		</HttpAccessParameter>
+	</HttpAccessInfo>
+	
+	
+	<!-- ## 検証環境用 ## -->
+<!--
+	<HttpAccessInfo>
+		<Protocol>HTTP</Protocol>
+		<HostName>SOSH-EXTLKCD5-T</HostName>
+		<Port>80</Port>
+		<Url>/bic_b2b/extlink/navi_plus/get_recommend.aspx</Url>
+		<Encode>UTF8</Encode>
+		<Method>GET</Method>
+		<RequestTimeout>60000</RequestTimeout>
+		<Proxy></Proxy>
+		<ProxyPort></ProxyPort>
+		<HttpAccessParameter>
+			<ApiProtocol>HTTPS</ApiProtocol>
+			<ApiHostName>biccamera.snva.jp</ApiHostName>
+			<ApiUrl>/api/recommend/rule/</ApiUrl>
+			<Identifier>o96RDp14R4wrl</Identifier>
+			<DesignIdentifier>7</DesignIdentifier>
+			<LangType>xml</LangType>
+			<OutputType>2</OutputType>
+			<FormatType>1</FormatType>
+		</HttpAccessParameter>
+	</HttpAccessInfo>
+-->
+	
+	<!-- ## 本番環境用 ## -->
+<!--
+	<HttpAccessInfo>
+		<Protocol>HTTP</Protocol>
+		<HostName>まだ決まっていない</HostName>
+		<Port>80</Port>
+		<Url>/bic_b2b/extlink/navi_plus/get_recommend.aspx</Url>
+		<Encode>UTF8</Encode>
+		<Method>GET</Method>
+		<RequestTimeout>60000</RequestTimeout>
+		<Proxy></Proxy>
+		<ProxyPort></ProxyPort>
+		<HttpAccessParameter>
+			<ApiProtocol>HTTPS</ApiProtocol>
+			<ApiHostName>biccamera.snva.jp</ApiHostName>
+			<ApiUrl>/api/recommend/rule/</ApiUrl>
+			<Identifier>o96RDp14R4wrl</Identifier>
+			<DesignIdentifier>7</DesignIdentifier>
+			<LangType>xml</LangType>
+			<OutputType>2</OutputType>
+			<FormatType>1</FormatType>
+		</HttpAccessParameter>
+	</HttpAccessInfo>
+-->
+</Ucf>

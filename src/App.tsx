@@ -70,7 +70,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.2 ? Drag pan ? Wheel zoom ? Ctrl+F</span>
+        <span className="ml-auto">v3.2.3 ? CP932 ? Regions ? Search</span>
       </footer>
     </div>
   );

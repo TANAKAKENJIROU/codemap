@@ -117,16 +117,44 @@ function extractCalls(code: string): string[] {
 function extractCommentAbove(lines: string[], startLine: number): string | undefined {
   const comments: string[] = [];
   let i = startLine - 2;
+  // Collect contiguous comment block immediately above the declaration
   while (i >= 0) {
-    const line = lines[i].trim();
-    if (line.startsWith('//') || line.startsWith('#') || line.startsWith('*') || line.startsWith('///')) {
-      comments.unshift(line.replace(/^\/\/\/?|^#|^\*\s?/, '').trim());
+    const raw = lines[i];
+    const line = raw.trim();
+    if (!line) {
+      // allow a single blank line inside comment blocks, but stop on two blanks
+      if (comments.length && i > 0 && !lines[i - 1].trim()) break;
       i--;
-    } else if (line === '' || line === '/**' || line === '*/') {
+      continue;
+    }
+    // ASPX server comment
+    if (line.startsWith('<%--') || line.endsWith('--%>') || line.includes('<%--')) {
+      comments.unshift(line.replace(/<%--+|--%>/g, '').trim());
       i--;
-    } else break;
+      continue;
+    }
+    // line comments // or /// or #
+    if (line.startsWith('//') || line.startsWith('///') || line.startsWith('#')) {
+      comments.unshift(line.replace(/^\/\/\/?|^#\s?/, '').trim());
+      i--;
+      continue;
+    }
+    // block comment lines
+    if (line.startsWith('*') || line.startsWith('/*') || line.startsWith('*/') || line.endsWith('*/')) {
+      comments.unshift(line.replace(/^\/\*+|\*+\/$|^\*\s?/, '').trim());
+      i--;
+      continue;
+    }
+    // decorative separator made of * or -
+    if (/^[*=\-_]{4,}$/.test(line.replace(/^\/\//, ''))) {
+      comments.unshift(line.replace(/^\/\//, '').trim());
+      i--;
+      continue;
+    }
+    break;
   }
-  return comments.length ? comments.join('\n') : undefined;
+  const text = comments.filter(Boolean).join('\n').trim();
+  return text || undefined;
 }
 
 /** Nest flat blocks by line-range containment (outer Å® inner branches). */
@@ -616,28 +644,42 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
     });
   }
 
-  // Standalone methods / aspx handlers outside class (aspx inline)
-  const handlerRe = /(?:public|private|protected)\s+(?:async\s+)?(?:void|[\w<>]+)\s+(\w+)\s*\(([^)]*)\)\s*\{/g;
+  // Standalone methods / aspx handlers outside class (aspx inline C#)
+  // Matches: string foo(...), void Bar(...), public int Baz(...) {
+  const skipNames = new Set([
+    'if', 'for', 'while', 'switch', 'catch', 'using', 'lock', 'fixed', 'foreach',
+    'get', 'set', 'add', 'remove', 'where', 'select', 'from', 'join',
+  ]);
+  const handlerRe =
+    /(?:^|[\r\n])\s*(?:public|private|protected|internal)?\s*(?:static\s+|virtual\s+|override\s+|async\s+|new\s+)*(?:void|string|int|bool|long|double|float|decimal|object|byte|char|[\w\.<>\[\]]+)\s+(\w+)\s*\(([^)]*)\)\s*\{/g;
   while ((match = handlerRe.exec(content)) !== null) {
+    const name = match[1];
+    if (skipNames.has(name)) continue;
+    if (!/^[A-Za-z_]/.test(name)) continue;
     const startLine = lineAt(content, match.index);
     if (blocks.some((b) => startLine > b.startLine && startLine < b.endLine)) continue;
+    // already captured as class method
+    if (blocks.some((b) => b.children?.some((c) => c.startLine === startLine))) continue;
     const bracePos = content.indexOf('{', match.index + match[0].length - 1);
     if (bracePos < 0) continue;
     const endLine = findBlockEnd(content, bracePos + 1);
-    const id = `func-${match[1]}-${startLine}`;
+    if (endLine - startLine > 800) continue; // skip pathological
+    const id = `func-${name}-${startLine}`;
+    if (blocks.some((b) => b.id === id)) continue;
     const body = extractBlockCode(lines, startLine, endLine);
     blocks.push({
       id,
       type: 'function',
-      name: match[1],
+      name,
       startLine,
       endLine,
-      signature: `${match[1]}(${match[2]})`,
+      signature: `${name}(${match[2]})`,
       body,
       children: extractControlFlow(content, lines, startLine, endLine, id),
       calls: extractCalls(body),
       file: filePath,
       language: 'csharp',
+      comment: extractCommentAbove(lines, startLine),
     });
   }
 

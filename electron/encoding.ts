@@ -4,26 +4,45 @@ export type Encoding = 'UTF-8' | 'Shift_JIS' | 'UTF-16' | 'CP932';
 
 function countReplacementChars(text: string): number {
   let n = 0;
-  for (const ch of text) {
-    if (ch === '\uFFFD') n++;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 0xfffd) n++;
   }
   return n;
 }
 
-function looksLikeValidUtf8(bytes: Uint8Array): boolean {
-  try {
-    const text = iconv.decode(Buffer.from(bytes), 'utf8');
-    // High ratio of replacement chars ¨ not UTF-8
-    if (bytes.length > 0 && countReplacementChars(text) / Math.max(1, text.length) > 0.02) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
+/** Declared charset in XML / HTML / ASPX meta */
+export function detectDeclaredEncoding(bytes: Uint8Array): Encoding | null {
+  // Read a latin1 preview of the header ? enough to see charset= declarations
+  const head = Buffer.from(bytes.slice(0, Math.min(bytes.length, 2048))).toString('latin1');
+  const m =
+    head.match(/encoding\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i) ||
+    head.match(/charset\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i);
+  if (!m) return null;
+  const v = m[1].toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (v === 'utf8' || v === 'utf-8') return 'UTF-8';
+  if (v === 'utf16' || v === 'utf-16' || v === 'utf16le' || v === 'unicode') return 'UTF-16';
+  if (v === 'shiftjis' || v === 'sjis' || v === 'csshiftjis' || v === 'windows31j') return 'CP932';
+  if (v === 'cp932' || v === 'ms932' || v === 'windows932') return 'CP932';
+  return null;
 }
 
-export function detectEncoding(bytes: Uint8Array): Encoding {
+function scoreDecode(bytes: Uint8Array, encoding: Encoding): { text: string; score: number; repl: number } {
+  const text = decodeBytes(bytes, encoding);
+  const repl = countReplacementChars(text);
+  // Prefer fewer replacement chars; slight bonus for Japanese kana/kanji presence
+  let jp = 0;
+  for (let i = 0; i < Math.min(text.length, 4000); i++) {
+    const c = text.charCodeAt(i);
+    if ((c >= 0x3040 && c <= 0x30ff) || (c >= 0x4e00 && c <= 0x9faf) || (c >= 0xff66 && c <= 0xff9d)) {
+      jp++;
+    }
+  }
+  // Lower score is better
+  const score = repl * 1000 - jp * 2;
+  return { text, score, repl };
+}
+
+export function detectEncoding(bytes: Uint8Array, filePathHint = ''): Encoding {
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     return 'UTF-8';
   }
@@ -32,29 +51,41 @@ export function detectEncoding(bytes: Uint8Array): Encoding {
     if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'UTF-16';
   }
 
-  let sjisHits = 0;
-  let utf8Multi = 0;
-  const limit = Math.min(bytes.length, 8000);
-  for (let i = 0; i < limit; i++) {
-    const b = bytes[i];
-    if (b >= 0xc2 && b <= 0xf4) utf8Multi++;
-    if ((b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xfc)) {
-      if (i + 1 < bytes.length) {
-        const n = bytes[i + 1];
-        if ((n >= 0x40 && n <= 0x7e) || (n >= 0x80 && n <= 0xfc)) {
-          sjisHits++;
-          i++;
-        }
+  const declared = detectDeclaredEncoding(bytes);
+  if (declared) return declared;
+
+  const ext = filePathHint.split('.').pop()?.toLowerCase() || '';
+  const jpLegacyExt = ['aspx', 'asp', 'cs', 'vb', 'js', 'htm', 'html', 'xml', 'txt', 'csv'].includes(ext);
+
+  const candidates: Encoding[] = jpLegacyExt
+    ? ['CP932', 'Shift_JIS', 'UTF-8', 'UTF-16']
+    : ['UTF-8', 'CP932', 'Shift_JIS', 'UTF-16'];
+
+  let best: Encoding = 'UTF-8';
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const enc of candidates) {
+    const { score, repl } = scoreDecode(bytes, enc);
+    // Hard reject encodings that produce many replacements when another has zero
+    if (score < bestScore) {
+      bestScore = score;
+      best = enc;
+    }
+    // Early win: perfect decode with Japanese on legacy JP extension
+    if (repl === 0 && jpLegacyExt && (enc === 'CP932' || enc === 'Shift_JIS')) {
+      const { text } = scoreDecode(bytes, enc);
+      if (/[\u3040-\u30ff\u4e00-\u9faf]/.test(text.slice(0, 8000))) {
+        return enc === 'Shift_JIS' ? 'CP932' : enc; // prefer CP932 for Windows JP
       }
     }
   }
 
-  // Prefer UTF-8 when it decodes cleanly (Vietnamese + Japanese mixed text)
-  if (looksLikeValidUtf8(bytes) && utf8Multi >= sjisHits) {
-    return 'UTF-8';
-  }
-  if (sjisHits > 2) return 'Shift_JIS';
-  return 'UTF-8';
+  // If UTF-8 wins but has replacements and CP932 has none ¨ use CP932
+  const utf8 = scoreDecode(bytes, 'UTF-8');
+  const cp = scoreDecode(bytes, 'CP932');
+  if (utf8.repl > 0 && cp.repl === 0) return 'CP932';
+  if (best === 'Shift_JIS') return 'CP932'; // unify display path to CP932 (superset)
+
+  return best;
 }
 
 export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
@@ -69,26 +100,25 @@ export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
       return iconv.decode(buf, 'shift_jis');
     }
     if (encoding === 'CP932') {
-      // Windows Japanese (best for .cs / legacy JP tools)
       return iconv.decode(buf, 'cp932');
     }
     return iconv.decode(buf, 'utf8');
   } catch (err) {
-    console.warn(`Decoding with ${encoding} failed, fallback UTF-8:`, err);
+    console.warn(`Decoding with ${encoding} failed, fallback CP932 then UTF-8:`, err);
     try {
-      return iconv.decode(buf, 'utf8');
+      return iconv.decode(buf, 'cp932');
     } catch {
-      return buf.toString('utf8');
+      return iconv.decode(buf, 'utf8');
     }
   }
 }
 
 export function getEncodingLabel(encoding: Encoding): string {
   const labels: Record<Encoding, string> = {
-    'UTF-8': 'UTF-8 (Unicode / VI+JP)',
+    'UTF-8': 'UTF-8 (Unicode)',
     Shift_JIS: 'Shift_JIS (Japanese)',
     'UTF-16': 'UTF-16',
-    CP932: 'CP932 (Windows JP)',
+    CP932: 'CP932 (Windows Japanese)',
   };
   return labels[encoding];
 }

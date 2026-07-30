@@ -7,6 +7,7 @@ const path = require('path');
 const yaml = require('js-yaml');
 const { parseStringPromise } = require('xml2js');
 const Papa = require('papaparse');
+const iconv = require('iconv-lite');
 
 const fixtures = path.join(__dirname, '../test-fixtures');
 
@@ -23,28 +24,47 @@ function assert(cond, msg) {
   }
 }
 
-function detectEncoding(bytes) {
+function countRepl(text) {
+  return (text.match(/\uFFFD/g) || []).length;
+}
+
+function detectEncoding(bytes, filePathHint = '') {
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return 'UTF-8';
   if (bytes.length >= 2) {
     if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return 'UTF-16';
   }
-  let sjisHits = 0;
-  let utf8Hits = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    const b = bytes[i];
-    if (b >= 0xc2 && b <= 0xf4) utf8Hits++;
-    if ((b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xef)) {
-      if (i + 1 < bytes.length) {
-        const n = bytes[i + 1];
-        if ((n >= 0x40 && n <= 0x7e) || (n >= 0x80 && n <= 0xfc)) {
-          sjisHits++;
-          i++;
-        }
-      }
+  const head = Buffer.from(bytes.slice(0, 2048)).toString('latin1');
+  const decl = head.match(/encoding\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i) || head.match(/charset\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i);
+  if (decl) {
+    const v = decl[1].toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (v.includes('utf8')) return 'UTF-8';
+    if (v.includes('utf16')) return 'UTF-16';
+    if (v.includes('shiftjis') || v.includes('sjis') || v.includes('932')) return 'CP932';
+  }
+  const ext = (filePathHint.split('.').pop() || '').toLowerCase();
+  const jpLegacy = ['aspx', 'asp', 'cs', 'xml', 'html', 'htm', 'txt'].includes(ext);
+  const candidates = jpLegacy ? ['CP932', 'Shift_JIS', 'UTF-8'] : ['UTF-8', 'CP932', 'Shift_JIS'];
+  let best = 'UTF-8';
+  let bestScore = Infinity;
+  for (const enc of candidates) {
+    const label = enc === 'CP932' ? 'cp932' : enc === 'Shift_JIS' ? 'shift_jis' : 'utf8';
+    const text = iconv.decode(Buffer.from(bytes), label);
+    const repl = countRepl(text);
+    let jp = 0;
+    for (let i = 0; i < Math.min(text.length, 4000); i++) {
+      const c = text.charCodeAt(i);
+      if ((c >= 0x3040 && c <= 0x30ff) || (c >= 0x4e00 && c <= 0x9faf)) jp++;
+    }
+    const score = repl * 1000 - jp * 2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = enc === 'Shift_JIS' ? 'CP932' : enc;
     }
   }
-  if (sjisHits > 2 && sjisHits > utf8Hits) return 'Shift_JIS';
-  return 'UTF-8';
+  const utf8 = iconv.decode(Buffer.from(bytes), 'utf8');
+  const cp = iconv.decode(Buffer.from(bytes), 'cp932');
+  if (countRepl(utf8) > 0 && countRepl(cp) === 0) return 'CP932';
+  return best;
 }
 
 function detectFormat(content, filePath = '') {
@@ -114,21 +134,20 @@ async function main() {
   console.log('\n=== Encoding Detection ===');
   {
     const utf8 = fs.readFileSync(path.join(fixtures, 'data.json'));
-    assert(detectEncoding(new Uint8Array(utf8)) === 'UTF-8', 'data.json → UTF-8');
+    assert(detectEncoding(new Uint8Array(utf8), 'data.json') === 'UTF-8', 'data.json → UTF-8');
   }
   {
     const sjisPath = path.join(fixtures, 'japanese_sjis.txt');
     if (fs.existsSync(sjisPath)) {
       const buf = fs.readFileSync(sjisPath);
-      const enc = detectEncoding(new Uint8Array(buf));
-      assert(enc === 'Shift_JIS', `japanese_sjis.txt → Shift_JIS (got ${enc})`);
-      const text = new TextDecoder('shift_jis').decode(buf);
-      // Avoid source-file encoding issues: check via code points / known substrings in UTF-8 escapes
+      const enc = detectEncoding(new Uint8Array(buf), 'japanese_sjis.txt');
+      assert(enc === 'CP932' || enc === 'Shift_JIS', `japanese_sjis.txt → CP932/SJIS (got ${enc})`);
+      const text = iconv.decode(buf, enc === 'CP932' ? 'cp932' : 'shift_jis');
       const hasJP =
-        text.includes('\u30c6\u30b9\u30c8') || // テスト
-        text.includes('\u65e5\u672c\u8a9e') || // 日本語
-        text.includes('\u7530\u4e2d'); // 田中
-      assert(hasJP, `Shift_JIS decodes Japanese (len=${text.length})`);
+        text.includes('\u30c6\u30b9\u30c8') ||
+        text.includes('\u65e5\u672c\u8a9e') ||
+        text.includes('\u7530\u4e2d');
+      assert(hasJP, `Shift_JIS/CP932 decodes Japanese (len=${text.length})`);
     } else {
       assert(false, 'japanese_sjis.txt missing');
     }
@@ -137,10 +156,22 @@ async function main() {
     const utf16Path = path.join(fixtures, 'utf16_test.txt');
     if (fs.existsSync(utf16Path)) {
       const buf = fs.readFileSync(utf16Path);
-      const enc = detectEncoding(new Uint8Array(buf));
+      const enc = detectEncoding(new Uint8Array(buf), 'utf16_test.txt');
       assert(enc === 'UTF-16', `utf16_test.txt → UTF-16 (got ${enc})`);
     } else {
       assert(false, 'utf16_test.txt missing');
+    }
+  }
+  {
+    const aspxPath = path.join(fixtures, '4204', 'product_left_result.aspx');
+    if (fs.existsSync(aspxPath)) {
+      const buf = fs.readFileSync(aspxPath);
+      const enc = detectEncoding(new Uint8Array(buf), aspxPath);
+      assert(enc === 'CP932', `4204 aspx → CP932 (got ${enc})`);
+      const text = iconv.decode(buf, 'cp932');
+      assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx contains フリー');
+    } else {
+      assert(false, '4204/product_left_result.aspx missing');
     }
   }
 

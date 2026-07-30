@@ -201,7 +201,7 @@ ipcMain.handle('read-file-encoded', async (_event, filePath: string, forceEncodi
   try {
     const buffer = fs.readFileSync(filePath);
     const bytes = new Uint8Array(buffer);
-    const encoding = forceEncoding || detectEncoding(bytes);
+    const encoding = forceEncoding || detectEncoding(bytes, filePath);
     const content = decodeBytes(bytes, encoding);
     return { success: true, content, encoding };
   } catch (err: any) {
@@ -282,7 +282,7 @@ ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
           try {
             const buffer = fs.readFileSync(full);
             const bytes = new Uint8Array(buffer);
-            const encoding = detectEncoding(bytes);
+            const encoding = detectEncoding(bytes, full);
             results.push({ path: full, content: decodeBytes(bytes, encoding), encoding });
           } catch { /* skip unreadable */ }
         }

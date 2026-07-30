@@ -2,10 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Fonts that cover Vietnamese + Japanese well on Windows */
+/*
+  Font stack covering Japanese (Yu Gothic / Meiryo / MS Gothic)
+  and Vietnamese (Segoe UI has Latin Extended).
+*/
 :root {
-  --font-ui: "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Malgun Gothic", "Noto Sans", "Helvetica Neue", sans-serif;
-  --font-code: "Cascadia Code", "Consolas", "Courier New", "Yu Gothic UI", "MS Gothic", "Meiryo", monospace;
+  --font-ui: "Yu Gothic UI", "Meiryo UI", Meiryo, "Segoe UI", "Malgun Gothic", "Noto Sans CJK JP", "Noto Sans", sans-serif;
+  --font-code: "Yu Gothic UI", "Meiryo UI", Meiryo, "MS Gothic", "Cascadia Code", Consolas, "Courier New", monospace;
 }
 
 html, body, #root {
@@ -18,7 +21,7 @@ html, body, #root {
   -webkit-font-smoothing: antialiased;
 }
 
-.font-code, code, pre, .codemap-diagram text {
+.font-code, code, pre, .codemap-diagram text, textarea, input, select {
   font-family: var(--font-code) !important;
 }
 
