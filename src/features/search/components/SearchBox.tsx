@@ -168,6 +168,11 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
           value={localQuery}
           onChange={(e) => setLocalQuery(e.target.value)}
           onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+              // let browser select all in the search input
+              e.stopPropagation();
+              return;
+            }
             if (e.key === 'Enter') {
               e.preventDefault();
               jump(e.shiftKey ? currentMatchIndex - 1 : currentMatchIndex + 1);

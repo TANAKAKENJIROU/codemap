@@ -15,6 +15,11 @@ const App: React.FC = () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') return;
       if (!(e.ctrlKey || e.metaKey)) return;
+      const t = e.target as HTMLElement | null;
+      const tag = t?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || t?.isContentEditable) {
+        return; // allow Ctrl+A etc. inside search / editors
+      }
       switch (e.key.toLowerCase()) {
         case 'o':
           e.preventDefault();
@@ -126,7 +131,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.5 | Drag edges to resize | Ctrl+B hide left</span>
+        <span className="ml-auto">v3.2.6 | Drag edges to resize | Ctrl+B hide left</span>
       </footer>
     </div>
   );

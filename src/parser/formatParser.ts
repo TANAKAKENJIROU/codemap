@@ -2,7 +2,38 @@ import { load as yamlLoad } from 'js-yaml';
 import Papa from 'papaparse';
 import { parseCode } from '../parser';
 
-export type DataFormat = 'json' | 'yaml' | 'xml' | 'csv' | 'code' | 'mermaid' | 'custom';
+export type DataFormat =
+  | 'json'
+  | 'yaml'
+  | 'xml'
+  | 'csv'
+  | 'code'
+  | 'js'
+  | 'ts'
+  | 'py'
+  | 'cs'
+  | 'aspx'
+  | 'mermaid'
+  | 'custom';
+
+export const FORMAT_OPTIONS: { value: DataFormat; label: string }[] = [
+  { value: 'json', label: 'JSON' },
+  { value: 'yaml', label: 'YAML' },
+  { value: 'xml', label: 'XML' },
+  { value: 'csv', label: 'CSV' },
+  { value: 'js', label: 'JS' },
+  { value: 'ts', label: 'TS' },
+  { value: 'py', label: 'PY' },
+  { value: 'cs', label: 'C#' },
+  { value: 'aspx', label: 'ASPX' },
+  { value: 'code', label: 'Code' },
+  { value: 'mermaid', label: 'MMD' },
+  { value: 'custom', label: 'Text' },
+];
+
+export function isCodeDataFormat(fmt: DataFormat): boolean {
+  return fmt === 'code' || fmt === 'js' || fmt === 'ts' || fmt === 'py' || fmt === 'cs' || fmt === 'aspx';
+}
 
 export interface ParsedData {
   format: DataFormat;
@@ -13,7 +44,11 @@ export interface ParsedData {
 
 export function detectFormat(content: string, filePath = ''): DataFormat {
   const ext = filePath.split('.').pop()?.toLowerCase() || '';
-  if (['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'py', 'cs', 'aspx'].includes(ext)) return 'code';
+  if (ext === 'aspx') return 'aspx';
+  if (ext === 'cs') return 'cs';
+  if (['js', 'jsx', 'mjs', 'cjs'].includes(ext)) return 'js';
+  if (['ts', 'tsx'].includes(ext)) return 'ts';
+  if (ext === 'py') return 'py';
   if (['json'].includes(ext)) return 'json';
   if (['yml', 'yaml'].includes(ext)) return 'yaml';
   if (['xml', 'html', 'htm'].includes(ext)) return 'xml';
@@ -29,6 +64,7 @@ export function detectFormat(content: string, filePath = ''): DataFormat {
       /* fallthrough */
     }
   }
+  if (trimmed.startsWith('<%') || /runat\s*=\s*["']server["']/i.test(trimmed)) return 'aspx';
   if (trimmed.startsWith('<?xml') || (trimmed.startsWith('<') && trimmed.includes('>'))) return 'xml';
   if (trimmed.startsWith('---') || /^\w+:\s/m.test(trimmed)) return 'yaml';
   if (/^(graph|flowchart|sequenceDiagram|classDiagram|erDiagram)/m.test(trimmed)) return 'mermaid';
@@ -131,6 +167,11 @@ export async function parseData(
         return result.data;
       }
       case 'code':
+      case 'js':
+      case 'ts':
+      case 'py':
+      case 'cs':
+      case 'aspx':
         return codeToDiagramData(content, filePath);
       case 'mermaid':
         return { type: 'MermaidDiagram', content, isMermaid: true };

@@ -31,7 +31,11 @@ export interface CodeBlock {
 
 export type ExtractLanguage = 'typescript' | 'javascript' | 'python' | 'csharp' | 'aspx';
 
-export function detectExtractLanguage(filePath: string): ExtractLanguage {
+export function detectExtractLanguage(filePath: string, formatHint?: string): ExtractLanguage {
+  if (formatHint === 'py' || formatHint === 'python') return 'python';
+  if (formatHint === 'cs' || formatHint === 'csharp' || formatHint === 'aspx') return 'csharp';
+  if (formatHint === 'ts' || formatHint === 'tsx' || formatHint === 'typescript') return 'typescript';
+  if (formatHint === 'js' || formatHint === 'jsx' || formatHint === 'javascript') return 'javascript';
   const p = filePath.toLowerCase();
   if (p.endsWith('.py')) return 'python';
   if (p.endsWith('.cs') || p.endsWith('.aspx')) return 'csharp';
@@ -39,8 +43,8 @@ export function detectExtractLanguage(filePath: string): ExtractLanguage {
   return 'javascript';
 }
 
-export function extractCodeStructure(content: string, filePath: string): CodeBlock[] {
-  const lang = detectExtractLanguage(filePath);
+export function extractCodeStructure(content: string, filePath: string, formatHint?: string): CodeBlock[] {
+  const lang = detectExtractLanguage(filePath, formatHint);
   const lines = content.split('\n');
   let blocks: CodeBlock[];
 
@@ -50,6 +54,28 @@ export function extractCodeStructure(content: string, filePath: string): CodeBlo
     blocks = extractCSharpStructure(content, lines, filePath);
   } else {
     blocks = extractJSStructure(content, lines, filePath, lang);
+  }
+
+  // Always expose a file root with FULL body so detail panel never truncates
+  if (!blocks.length) {
+    const fileName = filePath.split(/[\\/]/).pop() || filePath;
+    return [
+      {
+        id: `file-${fileName}`,
+        type: 'file',
+        name: fileName,
+        startLine: 1,
+        endLine: lines.length,
+        body: content,
+        children: [],
+        file: filePath,
+        language: lang,
+      },
+    ];
+  }
+
+  if (blocks.length === 1 && blocks[0].type === 'file') {
+    return [{ ...blocks[0], body: blocks[0].body || content, file: blocks[0].file || filePath }];
   }
 
   return blocks;
@@ -593,7 +619,7 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
     const body = extractBlockCode(lines, startLine, endLine);
 
     const methodRe =
-      /(?:public|private|protected|internal)\s+(?:static\s+|async\s+|virtual\s+|override\s+|new\s+)*[\w<>\[\]]+\s+(\w+)\s*\(([^)]*)\)/g;
+      /(?:(?:public|private|protected|internal)\s+)?(?:static\s+|async\s+|virtual\s+|override\s+|new\s+)*[\w<>\[\]]+\s+(\w+)\s*\(([^)]*)\)\s*(?:where\s+[^{]+)?\{/g;
     const methods: CodeBlock[] = [];
     const region = content.slice(
       lines.slice(0, startLine).join('\n').length,
@@ -663,7 +689,7 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
     const bracePos = content.indexOf('{', match.index + match[0].length - 1);
     if (bracePos < 0) continue;
     const endLine = findBlockEnd(content, bracePos + 1);
-    if (endLine - startLine > 800) continue; // skip pathological
+    if (endLine - startLine > 5000) continue; // skip pathological only
     const id = `func-${name}-${startLine}`;
     if (blocks.some((b) => b.id === id)) continue;
     const body = extractBlockCode(lines, startLine, endLine);
@@ -694,6 +720,7 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
       children: blocks,
       file: filePath,
       language: 'csharp',
+      body: content,
     },
   ];
 }

@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { useAnalysisStore } from '../store/analysisStore';
 import EncodingSelector from './EncodingSelector';
-import { Plus, Folder, X, Play, Download, ChevronDown, ChevronRight, CheckSquare, Square } from 'lucide-react';
+import { Plus, Folder, X, Play, Download, ChevronDown, ChevronRight } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
+import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -15,7 +16,7 @@ function formatBytes(bytes: number): string {
 function parentDir(filePath: string): string {
   const norm = filePath.replace(/\\/g, '/');
   const idx = norm.lastIndexOf('/');
-  if (idx <= 0) return norm.length ? '/' : '/';
+  if (idx <= 0) return '/';
   return norm.slice(0, idx);
 }
 
@@ -24,17 +25,22 @@ function displayDir(dir: string): string {
   return dir.replace(/\//g, '\\');
 }
 
-function getBadge(fileName: string, format?: string): { label: string; color: string } {
-  if (format === 'json') return { label: 'JSON', color: 'bg-amber-600' };
-  if (format === 'yaml') return { label: 'YML', color: 'bg-rose-600' };
-  if (format === 'xml') return { label: 'XML', color: 'bg-cyan-600' };
-  if (format === 'csv') return { label: 'CSV', color: 'bg-lime-600' };
-  if (format === 'mermaid') return { label: 'MMD', color: 'bg-teal-600' };
-  if (/\.(cs|aspx)$/i.test(fileName)) return { label: 'C#', color: 'bg-violet-600' };
-  if (/\.(js|jsx|mjs|cjs)$/i.test(fileName)) return { label: 'JS', color: 'bg-yellow-600' };
-  if (/\.(ts|tsx)$/i.test(fileName)) return { label: 'TS', color: 'bg-blue-600' };
-  if (/\.py$/i.test(fileName)) return { label: 'PY', color: 'bg-green-600' };
-  return { label: (format || '?').slice(0, 4).toUpperCase(), color: 'bg-gray-600' };
+function getBadge(format?: DataFormat): { label: string; color: string } {
+  const map: Record<string, { label: string; color: string }> = {
+    json: { label: 'JSON', color: 'bg-amber-600' },
+    yaml: { label: 'YML', color: 'bg-rose-600' },
+    xml: { label: 'XML', color: 'bg-cyan-600' },
+    csv: { label: 'CSV', color: 'bg-lime-600' },
+    mermaid: { label: 'MMD', color: 'bg-teal-600' },
+    aspx: { label: 'ASPX', color: 'bg-violet-600' },
+    cs: { label: 'C#', color: 'bg-violet-700' },
+    js: { label: 'JS', color: 'bg-yellow-600' },
+    ts: { label: 'TS', color: 'bg-blue-600' },
+    py: { label: 'PY', color: 'bg-green-600' },
+    code: { label: 'CODE', color: 'bg-indigo-600' },
+    custom: { label: 'TXT', color: 'bg-gray-600' },
+  };
+  return map[format || ''] || { label: (format || '?').slice(0, 4).toUpperCase(), color: 'bg-gray-600' };
 }
 
 const FileManager: React.FC = () => {
@@ -46,10 +52,10 @@ const FileManager: React.FC = () => {
     addFile,
     removeFile,
     toggleFileActive,
-    setAllActive,
     setFolderActive,
     setSelectedFile,
     setFileEncoding,
+    setFileFormat,
     analyzeActive,
     clearAll,
   } = useAnalysisStore();
@@ -141,7 +147,6 @@ const FileManager: React.FC = () => {
   };
 
   const activeCount = files.filter((f) => f.active).length;
-  const allActive = files.length > 0 && activeCount === files.length;
 
   const toggleFolderCollapse = (dir: string) => {
     setCollapsedFolders((prev) => {
@@ -161,7 +166,7 @@ const FileManager: React.FC = () => {
           </div>
           <div>
             <h1 className="text-base font-bold text-white leading-tight">CodeMap</h1>
-            <p className="text-[10px] text-gray-400">v3.2.5 | Code Structure + Cross-file</p>
+            <p className="text-[10px] text-gray-400">v3.2.6 | Code Structure + Cross-file</p>
           </div>
         </div>
 
@@ -204,25 +209,6 @@ const FileManager: React.FC = () => {
             Export
           </button>
         </div>
-
-        {files.length > 0 && (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setAllActive(true)}
-              className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded text-[10px]"
-            >
-              <CheckSquare size={12} /> Check all
-            </button>
-            <button
-              type="button"
-              onClick={() => setAllActive(false)}
-              className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded text-[10px]"
-            >
-              <Square size={12} /> Uncheck all
-            </button>
-          </div>
-        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 py-3">
@@ -239,7 +225,7 @@ const FileManager: React.FC = () => {
               const folderAll = folderActive === indices.length;
               return (
                 <div key={dir} className="rounded-lg border border-gray-800 overflow-hidden">
-                  <div className="flex items-start gap-1.5 px-2 py-1.5 bg-gray-850/80 bg-gray-800/60">
+                  <div className="flex items-start gap-1.5 px-2 py-1.5 bg-gray-800/60">
                     <button
                       type="button"
                       onClick={() => toggleFolderCollapse(dir)}
@@ -273,7 +259,7 @@ const FileManager: React.FC = () => {
                       {indices.map((idx) => {
                         const file = files[idx];
                         const fileName = file.path.split(/[\\/]/).pop() || file.path;
-                        const badge = getBadge(fileName, file.format);
+                        const badge = getBadge(file.format);
                         const selected = selectedFile?.path === file.path;
                         return (
                           <div
@@ -284,7 +270,7 @@ const FileManager: React.FC = () => {
                                 : 'bg-gray-900/50 hover:bg-gray-800 border border-transparent'
                             }`}
                           >
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <input
                                 type="checkbox"
                                 checked={file.active}
@@ -292,13 +278,23 @@ const FileManager: React.FC = () => {
                                 className="w-3.5 h-3.5 accent-blue-500 cursor-pointer shrink-0"
                                 onClick={(e) => e.stopPropagation()}
                               />
-                              <span className={`px-1 py-0.5 rounded text-[9px] font-bold text-white ${badge.color}`}>
-                                {badge.label}
-                              </span>
+                              <select
+                                value={file.format}
+                                onChange={(e) => void setFileFormat(idx, e.target.value as DataFormat)}
+                                onClick={(e) => e.stopPropagation()}
+                                className={`px-1 py-0.5 rounded text-[9px] font-bold text-white border-0 cursor-pointer shrink-0 max-w-[64px] ${badge.color}`}
+                                title="File format"
+                              >
+                                {FORMAT_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value} className="bg-gray-900 text-white">
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
                               <button
                                 className="flex-1 truncate text-left text-xs font-mono text-gray-200"
                                 onClick={() => void setSelectedFile(idx)}
-                                title={file.path}
+                                title={`${file.path}${file.active ? '' : ' (preview)'}`}
                               >
                                 {fileName}
                               </button>
@@ -321,6 +317,9 @@ const FileManager: React.FC = () => {
                                 {file.encoding}
                                 {file.encoding === file.encodingDetected ? ' (Detected)' : ''}
                               </span>
+                              {!file.active && selected && (
+                                <span className="text-amber-400">preview</span>
+                              )}
                             </div>
                             {selected && (
                               <div
@@ -356,7 +355,7 @@ const FileManager: React.FC = () => {
             Clear All Files
           </button>
           <p className="text-[10px] text-gray-500 mt-2 text-center">
-            {activeCount} / {files.length} active {allActive ? '(all)' : ''}
+            {activeCount} / {files.length} active
           </p>
         </div>
       )}

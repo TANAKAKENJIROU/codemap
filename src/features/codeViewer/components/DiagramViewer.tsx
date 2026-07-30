@@ -179,11 +179,11 @@ function codeNodeLabel(node: CodeBlock): string {
   return name.length > 18 ? name.slice(0, 16) + '...' : name;
 }
 
-function stubFileRoot(path: string, content: string): CodeBlock {
+function stubFileRoot(path: string, content: string, formatHint?: string): CodeBlock {
   const name = path.split(/[\\/]/).pop() || path;
   try {
-    const extracted = extractCodeStructure(content, path);
-    if (extracted.length) return wrapFileRoot(path, extracted);
+    const extracted = extractCodeStructure(content, path, formatHint);
+    if (extracted.length) return wrapFileRoot(path, extracted, content);
   } catch {
     /* ignore */
   }
@@ -194,16 +194,20 @@ function stubFileRoot(path: string, content: string): CodeBlock {
     startLine: 1,
     endLine: content.split(/\r?\n/).length,
     file: path,
-    body: content.slice(0, 200),
+    body: content,
     children: [],
   };
 }
 
 /** One root per file so ALL top-level blocks stay visible */
-function wrapFileRoot(path: string, blocks: CodeBlock[]): CodeBlock {
+function wrapFileRoot(path: string, blocks: CodeBlock[], fullContent?: string): CodeBlock {
   const name = path.split(/[\\/]/).pop() || path;
   if (blocks.length === 1 && (blocks[0].type === 'file' || blocks[0].name === name)) {
-    return { ...blocks[0], file: blocks[0].file || path };
+    return {
+      ...blocks[0],
+      file: blocks[0].file || path,
+      body: blocks[0].body || fullContent,
+    };
   }
   return {
     id: `file-root-${name}`,
@@ -212,6 +216,7 @@ function wrapFileRoot(path: string, blocks: CodeBlock[]): CodeBlock {
     startLine: Math.min(...blocks.map((b) => b.startLine), 1),
     endLine: Math.max(...blocks.map((b) => b.endLine), 1),
     file: path,
+    body: fullContent,
     children: blocks,
   };
 }
@@ -250,24 +255,20 @@ const DiagramViewer: React.FC = () => {
   const MAX_SAFE_SIZE = 10 * 1024 * 1024;
   const isTooLarge = !!selectedFile && selectedFile.content.length > MAX_SAFE_SIZE && !forceLarge;
 
-  /** EVERY checked file becomes a diagram region ? never drop silently. */
+  /** EVERY checked file: always re-extract so structure stays complete */
   const activeFiles = useMemo(() => files.filter((f) => f.active), [files]);
 
   const activeDiagramFiles = useMemo(() => {
     return activeFiles.map((f) => {
-      let structure: CodeBlock[];
-      if (f.codeStructure && f.codeStructure.length > 0) {
-        structure = [wrapFileRoot(f.path, f.codeStructure)];
-      } else {
-        structure = [stubFileRoot(f.path, f.content)];
-      }
+      const structure = [stubFileRoot(f.path, f.content, f.format)];
       return { ...f, structure };
     });
   }, [activeFiles]);
 
   const isCodeMode = activeFiles.length > 0;
+  const previewMode = !!selectedFile && !selectedFile.active;
 
-  const fileKey = files.map((f) => `${f.path}:${f.active}:${f.encoding}`).join('|');
+  const fileKey = files.map((f) => `${f.path}:${f.active}:${f.encoding}:${f.format}:${f.content.length}`).join('|');
 
   // Build prefixed roots for EVERY active file
   const prefixedRoots = useMemo(() => {
@@ -526,6 +527,28 @@ const DiagramViewer: React.FC = () => {
     }
     return links;
   }, [crossFileDependencies, laidOutCode, prefixedRoots.size]);
+
+  if (previewMode && selectedFile) {
+    const name = selectedFile.path.split(/[\\/]/).pop() || selectedFile.path;
+    const lines = selectedFile.content.split(/\r?\n/);
+    return (
+      <div className="flex-1 flex flex-col bg-gray-950 overflow-hidden min-w-0 select-none">
+        <div className="px-3 py-2 border-b border-gray-800 bg-amber-950/40 shrink-0">
+          <h2 className="text-sm font-semibold text-amber-100 truncate">Quick preview | {name}</h2>
+          <p className="text-[10px] text-amber-200/70">
+            File is not checked ? check the box to add it to the diagram. Format: {selectedFile.format.toUpperCase()} |{' '}
+            {lines.length} lines
+          </p>
+        </div>
+        <pre
+          className="flex-1 overflow-auto p-4 text-[11px] leading-relaxed text-gray-200 whitespace-pre"
+          style={{ fontFamily: FONT, userSelect: 'text' }}
+        >
+          {selectedFile.content}
+        </pre>
+      </div>
+    );
+  }
 
   if (!selectedData && !isCodeMode && activeFiles.length === 0) {
     return (

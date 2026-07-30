@@ -1,5 +1,5 @@
-import React, { useState, useCallback } from 'react';
-import { Search, Copy } from 'lucide-react';
+import React, { useState, useCallback, useEffect } from 'react';
+import { Search, Copy, Save, Pencil } from 'lucide-react';
 import { useAnalysisStore } from '../store/analysisStore';
 import { CodeBlock, getBlockColor } from '../utils/codeExtractor';
 import { DiagramNode } from '../utils/diagramGenerator';
@@ -9,6 +9,7 @@ import { useSearchStore } from '../store/searchStore';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { ResizeHandle } from '../shared/hooks/useResizable';
+import { isCodeDataFormat } from '../parser/formatParser';
 
 const FONT = '"Noto Sans JP", "Noto Sans", "Yu Gothic UI", Meiryo, "MS Gothic", sans-serif';
 
@@ -16,20 +17,37 @@ function isCodeBlock(node: unknown): node is CodeBlock {
   return !!node && typeof node === 'object' && 'startLine' in (node as object);
 }
 
-function detectLanguage(filePath: string): string {
-  const path = filePath.toLowerCase();
+function detectLanguage(filePath: string, format?: string): string {
+  if (format === 'ts') return 'typescript';
+  if (format === 'js') return 'javascript';
+  if (format === 'py') return 'python';
+  if (format === 'cs' || format === 'aspx') return 'csharp';
+  if (format === 'json') return 'json';
+  if (format === 'xml') return 'markup';
+  if (format === 'yaml') return 'yaml';
+  const path = (filePath || '').toLowerCase();
   if (path.endsWith('.ts') || path.endsWith('.tsx')) return 'typescript';
   if (path.endsWith('.js') || path.endsWith('.jsx')) return 'javascript';
   if (path.endsWith('.py')) return 'python';
   if (path.endsWith('.cs') || path.endsWith('.aspx')) return 'csharp';
+  if (path.endsWith('.json')) return 'json';
   return 'text';
 }
 
+function resolveFilePath(blockFile: string | undefined, selectedPath: string | undefined): string {
+  if (selectedPath) return selectedPath;
+  if (!blockFile) return '';
+  return blockFile.includes('::') ? blockFile.split('::')[0] : blockFile;
+}
+
 const CodePreviewPanel: React.FC = () => {
-  const { selectedNode, selectedFile, selectedData, setSelectedNode, crossFileDependencies } =
+  const { selectedNode, selectedFile, selectedData, setSelectedNode, crossFileDependencies, updateNodeBody } =
     useAnalysisStore();
   const { clear } = useSearchStore();
   const [searchOpen, setSearchOpen] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
   const [searchH, setSearchH] = useState(() => {
     try {
       return Math.min(480, Math.max(120, Number(localStorage.getItem('codemap-search-h')) || 200));
@@ -59,6 +77,11 @@ const CodePreviewPanel: React.FC = () => {
   const block = isCodeBlock(selectedNode) ? selectedNode : null;
   const diagramNode = !block && selectedNode ? (selectedNode as DiagramNode) : null;
 
+  useEffect(() => {
+    setEditing(false);
+    setDraft(block?.body || '');
+  }, [block?.id, block?.body, block?.startLine, block?.endLine]);
+
   const relatedDeps = block
     ? crossFileDependencies.filter(
         (d) =>
@@ -79,12 +102,26 @@ const CodePreviewPanel: React.FC = () => {
     });
   };
 
+  const canEdit = !!block && !!selectedFile && isCodeDataFormat(selectedFile.format);
+
+  const saveEdit = async () => {
+    if (!block || !selectedFile) return;
+    setSaving(true);
+    try {
+      const path = resolveFilePath(String(block.file || ''), selectedFile.path);
+      await updateNodeBody(path, block.id, draft);
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full bg-gray-900 overflow-hidden" style={{ fontFamily: FONT }}>
       <div className="px-3 py-2 border-b border-gray-700 shrink-0 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-white">Function detail</h2>
-          <p className="text-[10px] text-gray-500 mt-0.5">Comment + source</p>
+          <p className="text-[10px] text-gray-500 mt-0.5">View / edit source</p>
         </div>
         <button
           type="button"
@@ -97,9 +134,15 @@ const CodePreviewPanel: React.FC = () => {
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
-        {!selectedNode && (
+        {!selectedNode && !selectedFile && (
           <div className="flex items-center justify-center text-gray-500 text-sm p-6 text-center h-full">
             Click a function on the fishbone
+          </div>
+        )}
+
+        {!selectedNode && selectedFile && !selectedFile.active && (
+          <div className="p-3 text-xs text-amber-200/90">
+            Preview mode: check the file to show it on the diagram. Full content is in the center panel.
           </div>
         )}
 
@@ -162,46 +205,95 @@ const CodePreviewPanel: React.FC = () => {
               </div>
             )}
 
-            {block.body && (
+            {(block.body != null || editing) && (
               <div className="rounded-lg border border-gray-700 overflow-hidden">
-                <div className="px-3 py-1.5 bg-gray-800 flex items-center justify-between">
+                <div className="px-3 py-1.5 bg-gray-800 flex items-center justify-between gap-2">
                   <span className="text-[10px] text-gray-300 font-semibold">SOURCE</span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(
-                        [block.comment ? block.comment.split('\n').map((l) => `// ${l}`).join('\n') : '', block.body]
-                          .filter(Boolean)
-                          .join('\n'),
-                      );
-                    }}
-                    className="flex items-center gap-1 text-[10px] text-blue-400"
-                  >
-                    <Copy size={12} /> Copy
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {canEdit && !editing && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraft(block.body || '');
+                          setEditing(true);
+                        }}
+                        className="flex items-center gap-1 text-[10px] text-emerald-400"
+                      >
+                        <Pencil size={12} /> Edit
+                      </button>
+                    )}
+                    {editing && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={saving || draft === (block.body || '')}
+                          onClick={() => void saveEdit()}
+                          className="flex items-center gap-1 text-[10px] text-amber-300 disabled:opacity-40"
+                        >
+                          <Save size={12} /> {saving ? 'Saving...' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditing(false);
+                            setDraft(block.body || '');
+                          }}
+                          className="text-[10px] text-gray-400"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(
+                          [
+                            block.comment ? block.comment.split('\n').map((l) => `// ${l}`).join('\n') : '',
+                            editing ? draft : block.body,
+                          ]
+                            .filter(Boolean)
+                            .join('\n'),
+                        );
+                      }}
+                      className="flex items-center gap-1 text-[10px] text-blue-400"
+                    >
+                      <Copy size={12} /> Copy
+                    </button>
+                  </div>
                 </div>
-                {block.comment && (
+                {block.comment && !editing && (
                   <pre className="px-3 py-2 bg-violet-950/30 text-[11px] text-violet-200 whitespace-pre-wrap border-b border-gray-800">
                     {block.comment.split('\n').map((l) => `// ${l}`).join('\n')}
                   </pre>
                 )}
-                <SyntaxHighlighter
-                  language={detectLanguage(selectedFile?.path || String(block.file || ''))}
-                  style={oneDark}
-                  showLineNumbers
-                  startingLineNumber={block.startLine}
-                  customStyle={{
-                    margin: 0,
-                    padding: '10px 0',
-                    fontSize: '11px',
-                    lineHeight: '1.5',
-                    fontFamily: FONT,
-                    backgroundColor: '#0b1220',
-                  }}
-                  codeTagProps={{ style: { fontFamily: FONT } }}
-                >
-                  {block.body}
-                </SyntaxHighlighter>
+                {editing ? (
+                  <textarea
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    spellCheck={false}
+                    className="w-full min-h-[220px] px-3 py-2 bg-[#0b1220] text-[11px] text-gray-100 font-mono leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                    style={{ fontFamily: FONT }}
+                  />
+                ) : (
+                  <SyntaxHighlighter
+                    language={detectLanguage(selectedFile?.path || String(block.file || ''), selectedFile?.format)}
+                    style={oneDark}
+                    showLineNumbers
+                    startingLineNumber={block.startLine}
+                    customStyle={{
+                      margin: 0,
+                      padding: '10px 0',
+                      fontSize: '11px',
+                      lineHeight: '1.5',
+                      fontFamily: FONT,
+                      backgroundColor: '#0b1220',
+                    }}
+                    codeTagProps={{ style: { fontFamily: FONT } }}
+                  >
+                    {block.body || ''}
+                  </SyntaxHighlighter>
+                )}
               </div>
             )}
           </div>

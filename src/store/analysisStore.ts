@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { FileAnalysis } from '../types';
 import { parseCode } from '../parser';
-import { detectFormat, parseData, DataFormat, ParsedData } from '../parser/formatParser';
+import { detectFormat, parseData, DataFormat, ParsedData, isCodeDataFormat } from '../parser/formatParser';
 import { DiagramNode } from '../utils/diagramGenerator';
 import { Encoding } from '../utils/encodingDetector';
 import { CodeBlock, extractCodeStructure } from '../utils/codeExtractor';
@@ -43,15 +43,16 @@ interface AnalysisState {
   setSelectedNode: (node: SelectedNode | null) => void;
   setSelectedData: (data: SelectedData | null) => void;
   reparseSelected: (format?: DataFormat) => Promise<void>;
+  setFileFormat: (index: number, format: DataFormat) => Promise<void>;
   setFileEncoding: (index: number, encoding: Encoding, content: string) => Promise<void>;
+  updateNodeBody: (filePath: string, nodeId: string, newBody: string) => Promise<void>;
   analyzeActive: () => Promise<void>;
   rebuildCrossFileLinks: () => void;
   clearAll: () => void;
 }
 
-function isCodeFormat(fmt: DataFormat, path: string): boolean {
-  if (fmt === 'code') return true;
-  return /\.(js|jsx|ts|tsx|mjs|cjs|py|cs|aspx)$/i.test(path);
+function isCodeFormat(fmt: DataFormat, _path: string): boolean {
+  return isCodeDataFormat(fmt);
 }
 
 async function buildSelectedData(
@@ -68,7 +69,7 @@ async function buildSelectedData(
   const fmt = format || detectFormat(content, path);
   const parsed = await parseData(content, fmt, path);
   const analysis = isCodeFormat(fmt, path) ? parseCode(content, path) : undefined;
-  const codeStructure = isCodeFormat(fmt, path) ? extractCodeStructure(content, path) : undefined;
+  const codeStructure = isCodeFormat(fmt, path) ? extractCodeStructure(content, path, fmt) : undefined;
   return {
     format: fmt,
     analysis,
@@ -230,6 +231,115 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       codeStructure: annotated,
       crossFileDependencies: deps,
     }));
+  },
+
+  setFileFormat: async (index, format) => {
+    const file = get().files[index];
+    if (!file) return;
+    const { data, analysis, codeStructure } = await buildSelectedData(
+      file.path,
+      file.content,
+      file.encoding,
+      format,
+    );
+    const deps = rebuildDeps(get().files);
+    const annotated = codeStructure
+      ? annotateExternalCalls(codeStructure, deps, file.path)
+      : undefined;
+    const updated: CodeFile = {
+      ...file,
+      format,
+      analysis,
+      codeStructure: annotated,
+    };
+    set((state) => ({
+      files: state.files.map((f, i) => (i === index ? updated : f)),
+      selectedFile: state.selectedFile?.path === file.path ? updated : state.selectedFile,
+      selectedData: state.selectedFile?.path === file.path ? data : state.selectedData,
+      codeStructure: state.selectedFile?.path === file.path ? annotated || [] : state.codeStructure,
+      selectedNode: state.selectedFile?.path === file.path ? null : state.selectedNode,
+      crossFileDependencies: deps,
+    }));
+  },
+
+  updateNodeBody: async (filePath, nodeId, newBody) => {
+    const state = get();
+    const rawId = nodeId.includes('::') ? nodeId.split('::').slice(1).join('::') : nodeId;
+    const pathOnly = filePath.includes('::') ? filePath.split('::')[0] : filePath;
+    const index = state.files.findIndex((f) => f.path === pathOnly || f.path === filePath);
+    if (index < 0) return;
+    const file = state.files[index];
+
+    const findBlock = (blocks: CodeBlock[]): CodeBlock | null => {
+      for (const b of blocks) {
+        if (b.id === rawId || b.id === nodeId || `${file.path}::${b.id}` === nodeId) return b;
+        if (b.children) {
+          const hit = findBlock(b.children);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+
+    const structure =
+      file.codeStructure && file.codeStructure.length
+        ? file.codeStructure
+        : extractCodeStructure(file.content, file.path, file.format);
+    const block = findBlock(structure);
+    if (!block) return;
+
+    const lines = file.content.split(/\r?\n/);
+    const start = Math.max(0, block.startLine - 1);
+    const end = Math.min(lines.length, block.endLine);
+    const newLines = newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const nextContent = [...lines.slice(0, start), ...newLines, ...lines.slice(end)].join('\n');
+
+    const { data, analysis, codeStructure } = await buildSelectedData(
+      file.path,
+      nextContent,
+      file.encoding,
+      file.format,
+    );
+    const deps = rebuildDeps(
+      state.files.map((f, i) => (i === index ? { ...f, content: nextContent } : f)),
+    );
+    const annotated = codeStructure
+      ? annotateExternalCalls(codeStructure, deps, file.path)
+      : [];
+
+    const findUpdated = (blocks: CodeBlock[]): CodeBlock | null => {
+      for (const b of blocks) {
+        if (b.id === rawId || b.name === block.name || b.startLine === block.startLine) return b;
+        if (b.children) {
+          const hit = findUpdated(b.children);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+
+    const updatedNode = findUpdated(annotated);
+    const updated: CodeFile = {
+      ...file,
+      content: nextContent,
+      analysis,
+      codeStructure: annotated,
+    };
+
+    set({
+      files: state.files.map((f, i) => (i === index ? updated : f)),
+      selectedFile: state.selectedFile?.path === file.path ? updated : state.selectedFile,
+      selectedData: state.selectedFile?.path === file.path ? data : state.selectedData,
+      codeStructure: state.selectedFile?.path === file.path ? annotated : state.codeStructure,
+      selectedNode: updatedNode
+        ? {
+            ...updatedNode,
+            id: nodeId.includes('::') ? `${file.path}::${updatedNode.id}` : updatedNode.id,
+            file: file.path,
+          }
+        : state.selectedNode,
+      crossFileDependencies: deps,
+    });
   },
 
   setFileEncoding: async (index, encoding, content) => {
