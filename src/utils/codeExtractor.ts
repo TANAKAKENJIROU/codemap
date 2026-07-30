@@ -232,6 +232,78 @@ function findOpeningBrace(content: string, from: number, limit = from + 800): nu
   return -1;
 }
 
+function isWordChar(ch: string | undefined): boolean {
+  return !!ch && /[A-Za-z0-9_]/.test(ch);
+}
+
+function skipInlineSpace(content: string, from: number): number {
+  let i = from;
+  while (i < content.length && /\s/.test(content[i])) i++;
+  return i;
+}
+
+function readBalancedParens(
+  content: string,
+  openIndex: number,
+): { inner: string; closeIndex: number } | null {
+  if (content[openIndex] !== '(') return null;
+  let depth = 1;
+  let inStr: string | null = null;
+  let escape = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = openIndex + 1; i < content.length; i++) {
+    const ch = content[i];
+    const next = i + 1 < content.length ? content[i + 1] : '';
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inStr) {
+      if (escape) {
+        escape = false;
+        continue;
+      }
+      if (ch === '\\' && inStr !== "'") {
+        escape = true;
+        continue;
+      }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = ch;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        return { inner: content.slice(openIndex + 1, i), closeIndex: i };
+      }
+    }
+  }
+  return null;
+}
+
 function extractBlockCode(lines: string[], startLine: number, endLine: number): string {
   return lines.slice(Math.max(0, startLine - 1), endLine).join('\n');
 }
@@ -385,49 +457,125 @@ function extractControlFlow(
   const children: CodeBlock[] = [];
   const absOffset = offsetAtLineStart(content, parentStart);
   const absEnd = offsetAfterLine(content, parentEnd);
-  const region = content.slice(absOffset, absEnd);
-  const patterns: { type: CodeBlockType; re: RegExp; name: (m: RegExpExecArray) => string }[] = [
-    { type: 'if', re: /\bif\s*\(([^)]*)\)\s*\{/g, name: (m) => `if (${m[1]})` },
-    { type: 'else', re: /\belse(?:\s+if\s*\(([^)]*)\))?\s*\{/g, name: (m) => (m[1] ? `else if (${m[1]})` : 'else') },
-    { type: 'for', re: /\bfor\s*\(([^)]*)\)\s*\{/g, name: (m) => `for (${m[1]})` },
-    { type: 'while', re: /\bwhile\s*\(([^)]*)\)\s*\{/g, name: (m) => `while (${m[1]})` },
-    { type: 'try', re: /\btry\s*\{/g, name: () => 'try' },
-    { type: 'catch', re: /\bcatch\s*\(([^)]*)\)\s*\{/g, name: (m) => `catch (${m[1]})` },
-  ];
+  let inStr: string | null = null;
+  let escape = false;
+  let inLineComment = false;
+  let inBlockComment = false;
 
-  for (const { type, re, name } of patterns) {
-    re.lastIndex = 0;
-    let match;
-    while ((match = re.exec(region)) !== null) {
-      const absIndex = absOffset + match.index;
-      const startLine = lineAt(content, absIndex);
-      if (startLine < parentStart || startLine >= parentEnd) continue;
-      if (type === 'if') {
-        const lineStart = content.lastIndexOf('\n', absIndex) + 1;
-        const before = content.slice(lineStart, absIndex).trimEnd();
-        if (/\belse\s*$/.test(before)) continue;
+  for (let i = absOffset; i < absEnd; i++) {
+    const ch = content[i];
+    const next = i + 1 < content.length ? content[i + 1] : '';
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
       }
-      // Skip the outer function/method brace match at the exact parent start
-      if (startLine === parentStart && (type === 'try' || type === 'else')) {
-        /* still allow */
+      continue;
+    }
+    if (inStr) {
+      if (escape) {
+        escape = false;
+        continue;
       }
-      const bracePos = findOpeningBrace(content, absIndex + match[0].length - 1);
-      if (bracePos < 0) continue;
-      const endLine = findBlockEnd(content, bracePos + 1);
-      if (endLine > parentEnd) continue;
+      if (ch === '\\' && inStr !== "'") {
+        escape = true;
+        continue;
+      }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = ch;
+      continue;
+    }
+    if (isWordChar(content[i - 1])) continue;
 
-      const body = extractBlockCode(lines, startLine, endLine);
-      children.push({
-        id: `${parentId}-${type}-${startLine}`,
-        type,
-        name: name(match),
-        startLine,
-        endLine,
-        body,
-        children: [],
-        calls: extractCalls(body),
-        signature: `L${startLine}-${endLine}`,
-      });
+    let type: CodeBlockType | null = null;
+    let label = '';
+    let braceSearchFrom = i;
+
+    const readKeywordCond = (keyword: string, outType: CodeBlockType, labelPrefix?: string) => {
+      if (!content.startsWith(keyword, i) || isWordChar(content[i + keyword.length])) return false;
+      const cursor = skipInlineSpace(content, i + keyword.length);
+      const paren = content[cursor];
+      if (paren !== '(') return false;
+      const cond = readBalancedParens(content, cursor);
+      if (!cond) return false;
+      type = outType;
+      label = `${labelPrefix || keyword} (${cond.inner})`;
+      braceSearchFrom = cond.closeIndex + 1;
+      return true;
+    };
+
+    if (content.startsWith('else', i) && !isWordChar(content[i + 4])) {
+      const afterElse = skipInlineSpace(content, i + 4);
+      if (content.startsWith('if', afterElse) && !isWordChar(content[afterElse + 2])) {
+        const cursor = skipInlineSpace(content, afterElse + 2);
+        const cond = content[cursor] === '(' ? readBalancedParens(content, cursor) : null;
+        if (!cond) continue;
+        type = 'else';
+        label = `else if (${cond.inner})`;
+        braceSearchFrom = cond.closeIndex + 1;
+      } else {
+        type = 'else';
+        label = 'else';
+        braceSearchFrom = afterElse;
+      }
+    } else if (readKeywordCond('foreach', 'for', 'foreach')) {
+      // handled by helper
+    } else if (readKeywordCond('if', 'if')) {
+      // handled by helper
+    } else if (readKeywordCond('for', 'for')) {
+      // handled by helper
+    } else if (readKeywordCond('while', 'while')) {
+      // handled by helper
+    } else if (readKeywordCond('catch', 'catch')) {
+      // handled by helper
+    } else if (content.startsWith('try', i) && !isWordChar(content[i + 3])) {
+      type = 'try';
+      label = 'try';
+      braceSearchFrom = skipInlineSpace(content, i + 3);
+    }
+
+    if (!type) continue;
+
+    const startLine = lineAt(content, i);
+    if (startLine < parentStart || startLine >= parentEnd) continue;
+
+    const bracePos = findOpeningBrace(content, braceSearchFrom);
+    if (bracePos < 0) continue;
+    const endLine = findBlockEnd(content, bracePos + 1);
+    if (endLine > parentEnd) continue;
+
+    const body = extractBlockCode(lines, startLine, endLine);
+    children.push({
+      id: `${parentId}-${type}-${startLine}`,
+      type,
+      name: label,
+      startLine,
+      endLine,
+      body,
+      children: [],
+      calls: extractCalls(body),
+      signature: `L${startLine}-${endLine}`,
+    });
+
+    if (bracePos > i) {
+      i = bracePos - 1;
     }
   }
 
