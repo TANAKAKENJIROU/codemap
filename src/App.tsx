@@ -68,7 +68,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.1 ? Ctrl+O Add ? Offline</span>
+        <span className="ml-auto">v3.2 ? Ctrl+O Add ? Offline</span>
       </footer>
     </div>
   );
