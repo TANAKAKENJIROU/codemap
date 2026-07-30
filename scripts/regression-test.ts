@@ -232,6 +232,14 @@ function gamma(v) {
   assert(gammaIf!.body!.includes('else if (v > 5)'), 'if node body keeps else-if branch');
   assert(gammaIf!.body!.includes('else {'), 'if node body keeps final else branch');
 
+  const crlfBlocks = extractCodeStructure(sample.replace(/\n/g, '\r\n'), 'C:/proj/sample.ts', 'ts');
+  let crlfGammaIf: CodeBlock | null = null;
+  walkBlocks(crlfBlocks, (b) => {
+    if (b.type === 'if' && b.name === 'if (v > 10)') crlfGammaIf = b;
+  });
+  assert(!!crlfGammaIf, 'CRLF top if found');
+  assert(crlfGammaIf!.body!.includes('else {'), 'CRLF if node body keeps final else branch');
+
   // Full names: control-flow / function labels must not be truncated with ...
   walkBlocks(blocks, (b) => {
     assert(!/\.\.\.$/.test(b.name), `node name not ellipsis-truncated: ${b.name}`);

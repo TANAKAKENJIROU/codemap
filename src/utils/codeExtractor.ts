@@ -101,6 +101,24 @@ function lineAt(content: string, index: number): number {
   return content.slice(0, index).split('\n').length;
 }
 
+function offsetAtLineStart(content: string, lineNumber: number): number {
+  if (lineNumber <= 1) return 0;
+  let offset = 0;
+  for (let line = 1; line < lineNumber; line++) {
+    const nl = content.indexOf('\n', offset);
+    if (nl < 0) return content.length;
+    offset = nl + 1;
+  }
+  return offset;
+}
+
+function offsetAfterLine(content: string, lineNumber: number): number {
+  if (lineNumber <= 0) return 0;
+  const start = offsetAtLineStart(content, lineNumber);
+  const nl = content.indexOf('\n', start);
+  return nl < 0 ? content.length : nl + 1;
+}
+
 function findBlockEnd(content: string, startPos: number): number {
   let depth = 1;
   let inStr: string | null = null;
@@ -365,7 +383,9 @@ function extractControlFlow(
   parentId: string,
 ): CodeBlock[] {
   const children: CodeBlock[] = [];
-  const slice = lines.slice(parentStart - 1, parentEnd).join('\n');
+  const absOffset = offsetAtLineStart(content, parentStart);
+  const absEnd = offsetAfterLine(content, parentEnd);
+  const region = content.slice(absOffset, absEnd);
   const patterns: { type: CodeBlockType; re: RegExp; name: (m: RegExpExecArray) => string }[] = [
     { type: 'if', re: /\bif\s*\(([^)]*)\)\s*\{/g, name: (m) => `if (${m[1]})` },
     { type: 'else', re: /\belse(?:\s+if\s*\(([^)]*)\))?\s*\{/g, name: (m) => (m[1] ? `else if (${m[1]})` : 'else') },
@@ -375,12 +395,9 @@ function extractControlFlow(
     { type: 'catch', re: /\bcatch\s*\(([^)]*)\)\s*\{/g, name: (m) => `catch (${m[1]})` },
   ];
 
-  const absOffset = lines.slice(0, parentStart - 1).join('\n').length + (parentStart > 1 ? 1 : 0);
-
   for (const { type, re, name } of patterns) {
     re.lastIndex = 0;
     let match;
-    const region = content.slice(absOffset, absOffset + slice.length);
     while ((match = re.exec(region)) !== null) {
       const absIndex = absOffset + match.index;
       const startLine = lineAt(content, absIndex);
@@ -451,11 +468,9 @@ function extractJSStructure(
       /(?:public|private|protected|static|async|readonly|override|\s)+(\w+)\s*\(([^)]*)\)\s*(?::\s*[^{]+)?\s*\{/g;
     const methods: CodeBlock[] = [];
     let m;
-    const classBodyStart = bracePos + 1;
-    const classBody = content.slice(classBodyStart, content.split('\n').slice(0, endLine).join('\n').length);
-    // simpler: scan methods between startLine and endLine
-    const region = lines.slice(startLine, endLine - 1).join('\n');
-    const regionOffset = lines.slice(0, startLine).join('\n').length + 1;
+    const regionOffset = offsetAtLineStart(content, startLine + 1);
+    const regionEnd = offsetAtLineStart(content, endLine);
+    const region = content.slice(regionOffset, regionEnd);
     methodRe.lastIndex = 0;
     while ((m = methodRe.exec(region)) !== null) {
       if (['if', 'for', 'while', 'switch', 'catch', 'constructor'].includes(m[1]) && m[1] !== 'constructor') {
@@ -777,20 +792,18 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
     const methodRe =
       /(?:(?:public|private|protected|internal)\s+)?(?:static\s+|async\s+|virtual\s+|override\s+|new\s+)*[\w<>\[\]]+\s+(\w+)\s*\(([^)]*)\)\s*(?:where\s+[^{]+)?\{/g;
     const methods: CodeBlock[] = [];
-    const region = content.slice(
-      lines.slice(0, startLine).join('\n').length,
-      lines.slice(0, endLine).join('\n').length,
-    );
+    const regionStart = offsetAtLineStart(content, startLine);
+    const regionEnd = offsetAfterLine(content, endLine);
+    const region = content.slice(regionStart, regionEnd);
     let m;
     methodRe.lastIndex = 0;
-    while ((m = methodRe.exec(body)) !== null) {
+    while ((m = methodRe.exec(region)) !== null) {
       if (m[1] === name) continue; // ctor handled separately
-      const absIndex = content.indexOf(m[0], match.index);
-      if (absIndex < 0) continue;
+      const absIndex = regionStart + m.index;
       const mStart = lineAt(content, absIndex);
       if (mStart <= startLine || mStart >= endLine) continue;
       const mBrace = findOpeningBrace(content, absIndex + m[0].length);
-      if (mBrace < 0 || mBrace > lines.slice(0, endLine).join('\n').length) continue;
+      if (mBrace < 0 || mBrace > regionEnd) continue;
       const mEnd = findBlockEnd(content, mBrace + 1);
       const mid = `method-${name}.${m[1]}-${mStart}`;
       const mBody = extractBlockCode(lines, mStart, mEnd);
