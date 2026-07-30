@@ -1,0 +1,18 @@
+{
+  "users": [
+    {
+      "id": 1,
+      "name": "John",
+      "roles": ["admin", "user"]
+    },
+    {
+      "id": 2,
+      "name": "Jane",
+      "roles": ["user"]
+    }
+  ],
+  "meta": {
+    "version": "1.0",
+    "generated": true
+  }
+}

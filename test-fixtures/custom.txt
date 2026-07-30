@@ -1,0 +1,3 @@
+This is a plain custom text file.
+It has no special structure.
+Line 3.

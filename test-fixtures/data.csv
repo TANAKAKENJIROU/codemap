@@ -1,0 +1,4 @@
+id,name,role,active
+1,John,admin,true
+2,Jane,user,true
+3,Bob,guest,false

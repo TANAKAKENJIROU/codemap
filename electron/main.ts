@@ -1,0 +1,306 @@
+import { app, BrowserWindow, ipcMain, dialog, Menu, Tray, nativeImage } from 'electron';
+import * as path from 'path';
+import * as fs from 'fs';
+import { detectEncoding, decodeBytes, Encoding } from './encoding';
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+
+function createMenu() {
+  const template: Electron.MenuItemConstructorOptions[] = [
+      {
+      label: 'File',
+      submenu: [
+        {
+          label: 'Open File',
+          accelerator: 'CmdOrCtrl+O',
+          click: () => mainWindow?.webContents.send('menu-load-file'),
+        },
+        {
+          label: 'Open Folder',
+          accelerator: 'CmdOrCtrl+Shift+O',
+          click: () => mainWindow?.webContents.send('menu-open-folder'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Export as SVG',
+          accelerator: 'CmdOrCtrl+E',
+          click: () => mainWindow?.webContents.send('menu-export'),
+        },
+        {
+          label: 'Export as PNG',
+          click: () => mainWindow?.webContents.send('menu-export-png'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Exit',
+          accelerator: 'CmdOrCtrl+Q',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          },
+        },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        {
+          label: 'Toggle Dark Mode',
+          click: () => mainWindow?.webContents.send('toggle-dark-mode'),
+        },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { role: 'resetZoom' },
+        { type: 'separator' },
+        { role: 'toggleDevTools' },
+      ],
+    },
+    {
+      label: 'Help',
+      submenu: [
+        {
+          label: 'About CodeMap',
+          click: () => {
+            dialog.showMessageBox({
+              type: 'info',
+              title: 'About CodeMap',
+              message: 'CodeMap',
+              detail: 'Visualize code flow and dependencies in seconds.',
+            });
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Documentation',
+          click: () => {
+            require('electron').shell.openExternal('https://github.com/codemap/docs');
+          },
+        },
+      ],
+    },
+  ];
+
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
+}
+
+function createTray() {
+  const iconPath = path.join(__dirname, '../../assets/icon.png');
+  if (!fs.existsSync(iconPath)) return;
+
+  try {
+    const icon = nativeImage.createFromPath(iconPath);
+    tray = new Tray(icon);
+    tray.setToolTip('CodeMap');
+
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: 'Show',
+        click: () => {
+          mainWindow?.show();
+          mainWindow?.focus();
+        },
+      },
+      {
+        label: 'Quit',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => {
+      mainWindow?.show();
+      mainWindow?.focus();
+    });
+  } catch {
+    // Icon not available ? skip tray
+  }
+}
+
+function createWindow() {
+  const iconPath = path.join(__dirname, '../../assets/icon.png');
+
+  mainWindow = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    minWidth: 1000,
+    minHeight: 700,
+    title: 'CodeMap - Code Flow Analyzer',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+    backgroundColor: '#111827',
+  });
+
+  createMenu();
+  createTray();
+
+  const isDev = process.env.NODE_ENV === 'development';
+  if (isDev) {
+    mainWindow.loadURL('http://localhost:9000');
+    mainWindow.webContents.openDevTools();
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+  }
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+app.whenReady().then(createWindow);
+
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('activate', () => {
+  if (mainWindow === null) createWindow();
+});
+
+ipcMain.handle('read-file', async (_event, filePath: string) => {
+  try {
+    const content = fs.readFileSync(filePath, 'utf-8');
+    return { success: true, content, encoding: 'UTF-8' };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('read-file-encoded', async (_event, filePath: string, forceEncoding?: Encoding) => {
+  try {
+    const buffer = fs.readFileSync(filePath);
+    const bytes = new Uint8Array(buffer);
+    const encoding = forceEncoding || detectEncoding(bytes);
+    const content = decodeBytes(bytes, encoding);
+    return { success: true, content, encoding };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('read-file-buffer', async (_event, filePath: string) => {
+  try {
+    const buffer = fs.readFileSync(filePath);
+    return { success: true, buffer: Array.from(buffer) };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('read-directory', async (_event, dirPath: string) => {
+  try {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const e of entries) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) {
+          if (!e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== 'dist' && e.name !== 'build') {
+            walk(full);
+          }
+        } else {
+          files.push(full);
+        }
+      }
+    };
+    walk(dirPath);
+    return { success: true, files };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('open-file-dialog', async () => {
+  const result = await dialog.showOpenDialog({
+    properties: ['openFile'],
+    filters: [
+      { name: 'All Supported', extensions: ['ts', 'tsx', 'js', 'jsx', 'py', 'cs', 'aspx', 'json', 'yml', 'yaml', 'xml', 'csv', 'mmd', 'html'] },
+      { name: 'Code', extensions: ['ts', 'tsx', 'js', 'jsx', 'py', 'cs', 'aspx'] },
+      { name: 'Data', extensions: ['json', 'yml', 'yaml', 'xml', 'csv'] },
+      { name: 'All Files', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled) return { success: false, error: 'canceled' };
+  return { success: true, filePaths: result.filePaths };
+});
+
+ipcMain.handle('open-folder-dialog', async () => {
+  const result = await dialog.showOpenDialog({
+    properties: ['openDirectory'],
+  });
+  if (result.canceled) return { success: false, error: 'canceled' };
+  return { success: true, filePaths: result.filePaths };
+});
+
+ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
+  const codeExts = new Set([
+    '.js', '.ts', '.tsx', '.jsx', '.py', '.cs', '.aspx', '.mjs', '.cjs',
+    '.json', '.yml', '.yaml', '.xml', '.csv', '.mmd',
+  ]);
+  const results: { path: string; content: string; encoding: string }[] = [];
+  const walk = (dir: string) => {
+    try {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const e of entries) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) {
+          if (!e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== 'dist' && e.name !== 'build') {
+            walk(full);
+          }
+        } else if (codeExts.has(path.extname(e.name).toLowerCase())) {
+          try {
+            const buffer = fs.readFileSync(full);
+            const bytes = new Uint8Array(buffer);
+            const encoding = detectEncoding(bytes);
+            results.push({ path: full, content: decodeBytes(bytes, encoding), encoding });
+          } catch { /* skip unreadable */ }
+        }
+      }
+    } catch { /* skip inaccessible dirs */ }
+  };
+  walk(folderPath);
+  return { success: true, files: results };
+});
+
+ipcMain.handle('export-svg', async (_event, svgContent: string) => {
+  const savePath = await dialog.showSaveDialog({
+    defaultPath: 'codemap-diagram.svg',
+    filters: [{ name: 'SVG Files', extensions: ['svg'] }],
+  });
+  if (!savePath.canceled && savePath.filePath) {
+    fs.writeFileSync(savePath.filePath, svgContent);
+    return { success: true, path: savePath.filePath };
+  }
+  return { success: false };
+});

@@ -1,0 +1,312 @@
+import { create } from 'zustand';
+import { FileAnalysis } from '../types';
+import { parseCode } from '../parser';
+import { detectFormat, parseData, DataFormat, ParsedData } from '../parser/formatParser';
+import { DiagramNode } from '../utils/diagramGenerator';
+import { Encoding } from '../utils/encodingDetector';
+import { CodeBlock, extractCodeStructure } from '../utils/codeExtractor';
+import {
+  FileDependency,
+  analyzeCrossFileDependencies,
+  annotateExternalCalls,
+} from '../parser/crossFileLinker';
+
+export interface CodeFile {
+  path: string;
+  content: string;
+  active: boolean;
+  encoding: Encoding;
+  encodingDetected: Encoding;
+  format: DataFormat;
+  analysis?: FileAnalysis;
+  codeStructure?: CodeBlock[];
+}
+
+export type SelectedNode = CodeBlock | DiagramNode;
+
+export interface SelectedData extends ParsedData {}
+
+interface AnalysisState {
+  files: CodeFile[];
+  selectedFile: CodeFile | null;
+  selectedNode: SelectedNode | null;
+  selectedData: SelectedData | null;
+  codeStructure: CodeBlock[];
+  crossFileDependencies: FileDependency[];
+
+  addFile: (path: string, content: string, encoding?: Encoding) => Promise<void>;
+  removeFile: (index: number) => void;
+  toggleFileActive: (index: number) => void;
+  setSelectedFile: (index: number) => Promise<void>;
+  setSelectedNode: (node: SelectedNode | null) => void;
+  setSelectedData: (data: SelectedData | null) => void;
+  reparseSelected: (format?: DataFormat) => Promise<void>;
+  setFileEncoding: (index: number, encoding: Encoding, content: string) => Promise<void>;
+  analyzeActive: () => Promise<void>;
+  rebuildCrossFileLinks: () => void;
+  clearAll: () => void;
+}
+
+function isCodeFormat(fmt: DataFormat, path: string): boolean {
+  if (fmt === 'code') return true;
+  return /\.(js|jsx|ts|tsx|mjs|cjs|py|cs|aspx)$/i.test(path);
+}
+
+async function buildSelectedData(
+  path: string,
+  content: string,
+  encoding: Encoding,
+  format?: DataFormat,
+): Promise<{
+  data: SelectedData;
+  analysis?: FileAnalysis;
+  format: DataFormat;
+  codeStructure?: CodeBlock[];
+}> {
+  const fmt = format || detectFormat(content, path);
+  const parsed = await parseData(content, fmt, path);
+  const analysis = isCodeFormat(fmt, path) ? parseCode(content, path) : undefined;
+  const codeStructure = isCodeFormat(fmt, path) ? extractCodeStructure(content, path) : undefined;
+  return {
+    format: fmt,
+    analysis,
+    codeStructure,
+    data: { format: fmt, data: parsed, raw: content, encoding },
+  };
+}
+
+function rebuildDeps(files: CodeFile[]): FileDependency[] {
+  const active = files.filter((f) => f.active);
+  if (active.length < 2) return [];
+  return analyzeCrossFileDependencies(active.map((f) => ({ path: f.path, content: f.content })));
+}
+
+export const useAnalysisStore = create<AnalysisState>((set, get) => ({
+  files: [],
+  selectedFile: null,
+  selectedNode: null,
+  selectedData: null,
+  codeStructure: [],
+  crossFileDependencies: [],
+
+  addFile: async (path, content, encoding = 'UTF-8') => {
+    const state = get();
+    if (state.files.some((f) => f.path === path)) {
+      const idx = state.files.findIndex((f) => f.path === path);
+      await get().setSelectedFile(idx);
+      return;
+    }
+    const { data, analysis, format, codeStructure } = await buildSelectedData(path, content, encoding);
+    const newFile: CodeFile = {
+      path,
+      content,
+      active: true,
+      encoding,
+      encodingDetected: encoding,
+      format,
+      analysis,
+      codeStructure,
+    };
+    const files = [...state.files, newFile];
+    const deps = rebuildDeps(files);
+    const annotated = codeStructure
+      ? annotateExternalCalls(codeStructure, deps, path)
+      : undefined;
+    set({
+      files: files.map((f) =>
+        f.path === path ? { ...f, codeStructure: annotated || f.codeStructure } : f,
+      ),
+      selectedFile: { ...newFile, codeStructure: annotated },
+      selectedData: data,
+      selectedNode: null,
+      codeStructure: annotated || [],
+      crossFileDependencies: deps,
+    });
+  },
+
+  removeFile: (index) => {
+    const state = get();
+    const files = state.files.filter((_, i) => i !== index);
+    const next = files[0] ?? null;
+    set({
+      files,
+      selectedFile: next,
+      selectedNode: null,
+      selectedData: null,
+      codeStructure: next?.codeStructure || [],
+      crossFileDependencies: rebuildDeps(files),
+    });
+    if (next) {
+      const idx = files.findIndex((f) => f.path === next.path);
+      void get().setSelectedFile(idx);
+    }
+  },
+
+  toggleFileActive: (index) => {
+    set((state) => {
+      const files = state.files.map((f, i) => (i === index ? { ...f, active: !f.active } : f));
+      return { files, crossFileDependencies: rebuildDeps(files) };
+    });
+    get().rebuildCrossFileLinks();
+  },
+
+  setSelectedFile: async (index) => {
+    const file = get().files[index];
+    if (!file) {
+      set({ selectedFile: null, selectedNode: null, selectedData: null, codeStructure: [] });
+      return;
+    }
+    const { data, analysis, format, codeStructure } = await buildSelectedData(
+      file.path,
+      file.content,
+      file.encoding,
+      file.format,
+    );
+    const deps = get().crossFileDependencies.length
+      ? get().crossFileDependencies
+      : rebuildDeps(get().files);
+    const annotated = codeStructure
+      ? annotateExternalCalls(codeStructure, deps, file.path)
+      : [];
+    set((state) => ({
+      files: state.files.map((f, i) =>
+        i === index ? { ...f, analysis, format, codeStructure: annotated } : f,
+      ),
+      selectedFile: { ...file, analysis, format, codeStructure: annotated },
+      selectedData: data,
+      selectedNode: null,
+      codeStructure: annotated,
+      crossFileDependencies: deps,
+    }));
+  },
+
+  setSelectedNode: (node) => set({ selectedNode: node }),
+
+  setSelectedData: (data) => set({ selectedData: data }),
+
+  reparseSelected: async (format) => {
+    const file = get().selectedFile;
+    if (!file) return;
+    const fmt = format || file.format;
+    const { data, analysis, codeStructure } = await buildSelectedData(
+      file.path,
+      file.content,
+      file.encoding,
+      fmt,
+    );
+    const deps = rebuildDeps(get().files);
+    const annotated = codeStructure
+      ? annotateExternalCalls(codeStructure, deps, file.path)
+      : [];
+    set((state) => ({
+      files: state.files.map((f) =>
+        f.path === file.path ? { ...f, format: fmt, analysis, codeStructure: annotated } : f,
+      ),
+      selectedFile: { ...file, format: fmt, analysis, codeStructure: annotated },
+      selectedData: data,
+      selectedNode: null,
+      codeStructure: annotated,
+      crossFileDependencies: deps,
+    }));
+  },
+
+  setFileEncoding: async (index, encoding, content) => {
+    const file = get().files[index];
+    if (!file) return;
+    const { data, analysis, format, codeStructure } = await buildSelectedData(
+      file.path,
+      content,
+      encoding,
+    );
+    const deps = rebuildDeps(
+      get().files.map((f, i) => (i === index ? { ...f, content, encoding } : f)),
+    );
+    const annotated = codeStructure
+      ? annotateExternalCalls(codeStructure, deps, file.path)
+      : [];
+    const updated: CodeFile = {
+      ...file,
+      content,
+      encoding,
+      format,
+      analysis,
+      codeStructure: annotated,
+    };
+    set((state) => ({
+      files: state.files.map((f, i) => (i === index ? updated : f)),
+      selectedFile: state.selectedFile?.path === file.path ? updated : state.selectedFile,
+      selectedData: state.selectedFile?.path === file.path ? data : state.selectedData,
+      codeStructure: state.selectedFile?.path === file.path ? annotated : state.codeStructure,
+      selectedNode: null,
+      crossFileDependencies: deps,
+    }));
+  },
+
+  analyzeActive: async () => {
+    const files = get().files;
+    const updated: CodeFile[] = [];
+    for (const f of files) {
+      if (!f.active) {
+        updated.push(f);
+        continue;
+      }
+      const { analysis, format, codeStructure } = await buildSelectedData(
+        f.path,
+        f.content,
+        f.encoding,
+        f.format,
+      );
+      updated.push({ ...f, analysis, format, codeStructure });
+    }
+    const deps = rebuildDeps(updated);
+    const withAnnot = updated.map((f) => ({
+      ...f,
+      codeStructure: f.codeStructure
+        ? annotateExternalCalls(f.codeStructure, deps, f.path)
+        : f.codeStructure,
+    }));
+    const selected = get().selectedFile;
+    const sel = selected ? withAnnot.find((f) => f.path === selected.path) : null;
+    if (sel) {
+      const { data } = await buildSelectedData(sel.path, sel.content, sel.encoding, sel.format);
+      set({
+        files: withAnnot,
+        selectedFile: sel,
+        selectedData: data,
+        codeStructure: sel.codeStructure || [],
+        crossFileDependencies: deps,
+      });
+    } else {
+      set({ files: withAnnot, crossFileDependencies: deps });
+    }
+  },
+
+  rebuildCrossFileLinks: () => {
+    const files = get().files;
+    const deps = rebuildDeps(files);
+    const selected = get().selectedFile;
+    set({
+      crossFileDependencies: deps,
+      files: files.map((f) => ({
+        ...f,
+        codeStructure: f.codeStructure
+          ? annotateExternalCalls(f.codeStructure, deps, f.path)
+          : f.codeStructure,
+      })),
+      codeStructure:
+        selected?.codeStructure
+          ? annotateExternalCalls(selected.codeStructure, deps, selected.path)
+          : get().codeStructure,
+    });
+  },
+
+  clearAll: () =>
+    set({
+      files: [],
+      selectedFile: null,
+      selectedNode: null,
+      selectedData: null,
+      codeStructure: [],
+      crossFileDependencies: [],
+    }),
+}));

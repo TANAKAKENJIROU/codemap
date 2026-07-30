@@ -1,0 +1,25 @@
+declare module '*.css';
+
+interface ElectronAPI {
+  readFile: (filePath: string) => Promise<{ success: boolean; content?: string; encoding?: string; error?: string }>;
+  readFileEncoded: (
+    filePath: string,
+    encoding?: string,
+  ) => Promise<{ success: boolean; content?: string; encoding?: string; error?: string }>;
+  readFileBuffer: (filePath: string) => Promise<{ success: boolean; buffer?: number[]; error?: string }>;
+  readDirectory: (dirPath: string) => Promise<{ success: boolean; files?: string[]; error?: string }>;
+  openFileDialog: () => Promise<{ success: boolean; filePaths?: string[]; error?: string }>;
+  openFolderDialog: () => Promise<{ success: boolean; filePaths?: string[]; error?: string }>;
+  scanFolder: (
+    dirPath: string,
+  ) => Promise<{ success: boolean; files?: { path: string; content: string; encoding?: string }[] }>;
+  exportSvg: (svgContent: string) => Promise<{ success: boolean; path?: string }>;
+  onMenuLoadFile: (callback: () => void) => void;
+  onMenuPasteCode: (callback: () => void) => void;
+  onMenuExport: (callback: () => void) => void;
+  onMenuOpenFolder: (callback: () => void) => void;
+}
+
+interface Window {
+  electronAPI?: ElectronAPI;
+}

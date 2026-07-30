@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed>
+  <title>CodeMap Feed</title>
+  <item id="1">
+    <name>Alpha</name>
+    <status>active</status>
+  </item>
+  <item id="2">
+    <name>Beta</name>
+    <status>pending</status>
+  </item>
+</feed>

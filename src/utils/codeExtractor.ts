@@ -1,0 +1,628 @@
+export type CodeBlockType =
+  | 'function'
+  | 'method'
+  | 'class'
+  | 'arrow'
+  | 'if'
+  | 'else'
+  | 'for'
+  | 'while'
+  | 'try'
+  | 'catch'
+  | 'variable'
+  | 'file';
+
+export interface CodeBlock {
+  id: string;
+  type: CodeBlockType;
+  name: string;
+  startLine: number;
+  endLine: number;
+  signature?: string;
+  body?: string;
+  children?: CodeBlock[];
+  calls?: string[];
+  comment?: string;
+  language?: string;
+  file?: string;
+  /** Cross-file: resolved target file path if known */
+  externalCall?: boolean;
+}
+
+export type ExtractLanguage = 'typescript' | 'javascript' | 'python' | 'csharp' | 'aspx';
+
+export function detectExtractLanguage(filePath: string): ExtractLanguage {
+  const p = filePath.toLowerCase();
+  if (p.endsWith('.py')) return 'python';
+  if (p.endsWith('.cs') || p.endsWith('.aspx')) return 'csharp';
+  if (p.endsWith('.ts') || p.endsWith('.tsx')) return 'typescript';
+  return 'javascript';
+}
+
+export function extractCodeStructure(content: string, filePath: string): CodeBlock[] {
+  const lang = detectExtractLanguage(filePath);
+  const lines = content.split('\n');
+  let blocks: CodeBlock[];
+
+  if (lang === 'python') {
+    blocks = extractPythonStructure(content, lines, filePath);
+  } else if (lang === 'csharp') {
+    blocks = extractCSharpStructure(content, lines, filePath);
+  } else {
+    blocks = extractJSStructure(content, lines, filePath, lang);
+  }
+
+  return blocks;
+}
+
+function lineAt(content: string, index: number): number {
+  return content.slice(0, index).split('\n').length;
+}
+
+function findBlockEnd(content: string, startPos: number): number {
+  let depth = 1;
+  let inStr: string | null = null;
+  let escape = false;
+  for (let i = startPos; i < content.length; i++) {
+    const ch = content[i];
+    if (inStr) {
+      if (escape) {
+        escape = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escape = true;
+        continue;
+      }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = ch;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return lineAt(content, i);
+    }
+  }
+  return content.split('\n').length;
+}
+
+function extractBlockCode(lines: string[], startLine: number, endLine: number): string {
+  return lines.slice(Math.max(0, startLine - 1), endLine).join('\n');
+}
+
+function extractCalls(code: string): string[] {
+  const calls: string[] = [];
+  const seen = new Set<string>();
+  const skip = new Set([
+    'if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'typeof',
+    'new', 'await', 'async', 'class', 'else', 'try', 'throw', 'console',
+    'Math', 'Object', 'Array', 'String', 'Number', 'Boolean', 'JSON', 'Promise',
+  ]);
+  const regex = /\b([A-Za-z_][\w]*)\s*\(/g;
+  let match;
+  while ((match = regex.exec(code)) !== null) {
+    const name = match[1];
+    if (!seen.has(name) && !skip.has(name)) {
+      calls.push(name);
+      seen.add(name);
+    }
+  }
+  return calls;
+}
+
+function extractCommentAbove(lines: string[], startLine: number): string | undefined {
+  const comments: string[] = [];
+  let i = startLine - 2;
+  while (i >= 0) {
+    const line = lines[i].trim();
+    if (line.startsWith('//') || line.startsWith('#') || line.startsWith('*') || line.startsWith('///')) {
+      comments.unshift(line.replace(/^\/\/\/?|^#|^\*\s?/, '').trim());
+      i--;
+    } else if (line === '' || line === '/**' || line === '*/') {
+      i--;
+    } else break;
+  }
+  return comments.length ? comments.join('\n') : undefined;
+}
+
+function extractControlFlow(
+  content: string,
+  lines: string[],
+  parentStart: number,
+  parentEnd: number,
+  parentId: string,
+): CodeBlock[] {
+  const children: CodeBlock[] = [];
+  const slice = lines.slice(parentStart - 1, parentEnd).join('\n');
+  const patterns: { type: CodeBlockType; re: RegExp; name: (m: RegExpExecArray) => string }[] = [
+    { type: 'if', re: /\bif\s*\(([^)]*)\)\s*\{/g, name: (m) => `if (${m[1].slice(0, 40)})` },
+    { type: 'else', re: /\belse\s*\{/g, name: () => 'else' },
+    { type: 'for', re: /\bfor\s*\(([^)]*)\)\s*\{/g, name: (m) => `for (${m[1].slice(0, 40)})` },
+    { type: 'while', re: /\bwhile\s*\(([^)]*)\)\s*\{/g, name: (m) => `while (${m[1].slice(0, 40)})` },
+    { type: 'try', re: /\btry\s*\{/g, name: () => 'try' },
+    { type: 'catch', re: /\bcatch\s*\(([^)]*)\)\s*\{/g, name: (m) => `catch (${m[1]})` },
+  ];
+
+  // Work on absolute indices in full content for accurate line numbers
+  const absOffset = lines.slice(0, parentStart - 1).join('\n').length + (parentStart > 1 ? 1 : 0);
+
+  for (const { type, re, name } of patterns) {
+    re.lastIndex = 0;
+    let match;
+    const region = content.slice(absOffset, absOffset + slice.length);
+    while ((match = re.exec(region)) !== null) {
+      const absIndex = absOffset + match.index;
+      const startLine = lineAt(content, absIndex);
+      if (startLine <= parentStart || startLine >= parentEnd) continue;
+      const bracePos = content.indexOf('{', absIndex + match[0].length - 1);
+      if (bracePos < 0) continue;
+      const endLine = findBlockEnd(content, bracePos + 1);
+      if (endLine > parentEnd) continue;
+
+      children.push({
+        id: `${parentId}-${type}-${startLine}`,
+        type,
+        name: name(match),
+        startLine,
+        endLine,
+        body: extractBlockCode(lines, startLine, endLine),
+        children: [],
+        calls: extractCalls(extractBlockCode(lines, startLine, endLine)),
+      });
+    }
+  }
+
+  children.sort((a, b) => a.startLine - b.startLine);
+  // Deduplicate overlapping same-type at same line
+  const seen = new Set<string>();
+  return children.filter((c) => {
+    const key = `${c.type}-${c.startLine}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function extractJSStructure(
+  content: string,
+  lines: string[],
+  filePath: string,
+  lang: ExtractLanguage,
+): CodeBlock[] {
+  const blocks: CodeBlock[] = [];
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
+
+  // class
+  const classRe = /(?:export\s+)?(?:abstract\s+)?class\s+(\w+)/g;
+  let match;
+  while ((match = classRe.exec(content)) !== null) {
+    const name = match[1];
+    const startLine = lineAt(content, match.index);
+    const bracePos = content.indexOf('{', match.index + match[0].length);
+    if (bracePos < 0) continue;
+    const endLine = findBlockEnd(content, bracePos + 1);
+    const body = extractBlockCode(lines, startLine, endLine);
+    const id = `class-${name}-${startLine}`;
+
+    // methods inside class
+    const methodRe =
+      /(?:public|private|protected|static|async|readonly|override|\s)+(\w+)\s*\(([^)]*)\)\s*(?::\s*[^{]+)?\s*\{/g;
+    const methods: CodeBlock[] = [];
+    let m;
+    const classBodyStart = bracePos + 1;
+    const classBody = content.slice(classBodyStart, content.split('\n').slice(0, endLine).join('\n').length);
+    // simpler: scan methods between startLine and endLine
+    const region = lines.slice(startLine, endLine - 1).join('\n');
+    const regionOffset = lines.slice(0, startLine).join('\n').length + 1;
+    methodRe.lastIndex = 0;
+    while ((m = methodRe.exec(region)) !== null) {
+      if (['if', 'for', 'while', 'switch', 'catch', 'constructor'].includes(m[1]) && m[1] !== 'constructor') {
+        if (m[1] !== 'constructor') continue;
+      }
+      const skip = ['if', 'for', 'while', 'switch', 'catch'];
+      if (skip.includes(m[1])) continue;
+      const abs = regionOffset + m.index;
+      const mStart = lineAt(content, abs);
+      const mBrace = content.indexOf('{', abs + m[0].length - 1);
+      if (mBrace < 0) continue;
+      const mEnd = findBlockEnd(content, mBrace + 1);
+      const mid = `method-${name}.${m[1]}-${mStart}`;
+      const mBody = extractBlockCode(lines, mStart, mEnd);
+      methods.push({
+        id: mid,
+        type: 'method',
+        name: `${name}.${m[1]}`,
+        startLine: mStart,
+        endLine: mEnd,
+        signature: `${m[1]}(${m[2]})`,
+        body: mBody,
+        children: extractControlFlow(content, lines, mStart, mEnd, mid),
+        calls: extractCalls(mBody),
+        comment: extractCommentAbove(lines, mStart),
+        language: lang,
+        file: filePath,
+      });
+    }
+
+    blocks.push({
+      id,
+      type: 'class',
+      name,
+      startLine,
+      endLine,
+      signature: `class ${name}`,
+      body,
+      children: methods.length ? methods : extractControlFlow(content, lines, startLine, endLine, id),
+      calls: extractCalls(body),
+      comment: extractCommentAbove(lines, startLine),
+      language: lang,
+      file: filePath,
+    });
+  }
+
+  // function declarations
+  const fnRe = /(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(([^)]*)\)/g;
+  while ((match = fnRe.exec(content)) !== null) {
+    const name = match[1];
+    const startLine = lineAt(content, match.index);
+    // skip if inside a class we already captured (rough)
+    if (blocks.some((b) => b.type === 'class' && startLine > b.startLine && startLine < b.endLine)) continue;
+    const bracePos = content.indexOf('{', match.index + match[0].length);
+    if (bracePos < 0) continue;
+    const endLine = findBlockEnd(content, bracePos + 1);
+    const id = `func-${name}-${startLine}`;
+    const body = extractBlockCode(lines, startLine, endLine);
+    blocks.push({
+      id,
+      type: 'function',
+      name,
+      startLine,
+      endLine,
+      signature: `${name}(${match[2]})`,
+      body,
+      children: extractControlFlow(content, lines, startLine, endLine, id),
+      calls: extractCalls(body),
+      comment: extractCommentAbove(lines, startLine),
+      language: lang,
+      file: filePath,
+    });
+  }
+
+  // arrow / const fn =
+  const arrowRe =
+    /(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[\w]+)\s*(?::\s*[^=]+)?\s*=>/g;
+  while ((match = arrowRe.exec(content)) !== null) {
+    const name = match[1];
+    const startLine = lineAt(content, match.index);
+    if (blocks.some((b) => startLine >= b.startLine && startLine <= b.endLine)) continue;
+    let endLine = startLine;
+    const after = match.index + match[0].length;
+    const next = content.slice(after).trimStart();
+    if (next.startsWith('{')) {
+      const bracePos = content.indexOf('{', after);
+      endLine = findBlockEnd(content, bracePos + 1);
+    } else {
+      // single-expression arrow ? take until semicolon or newline
+      const semi = content.indexOf(';', after);
+      const nl = content.indexOf('\n', after);
+      const endPos = semi >= 0 ? semi : nl >= 0 ? nl : content.length;
+      endLine = lineAt(content, endPos);
+    }
+    const id = `arrow-${name}-${startLine}`;
+    const body = extractBlockCode(lines, startLine, endLine);
+    blocks.push({
+      id,
+      type: 'arrow',
+      name,
+      startLine,
+      endLine,
+      signature: `${name} = (...) =>`,
+      body,
+      children: extractControlFlow(content, lines, startLine, endLine, id),
+      calls: extractCalls(body),
+      comment: extractCommentAbove(lines, startLine),
+      language: lang,
+      file: filePath,
+    });
+  }
+
+  // Wrap under file root for fishbone
+  if (blocks.length === 0) return [];
+  return [
+    {
+      id: `file-${fileName}`,
+      type: 'file',
+      name: fileName,
+      startLine: 1,
+      endLine: lines.length,
+      body: content.slice(0, 200),
+      children: blocks,
+      file: filePath,
+      language: lang,
+    },
+  ];
+}
+
+function extractPythonStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+  const blocks: CodeBlock[] = [];
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
+
+  const getIndent = (line: string) => line.match(/^\s*/)?.[0].length ?? 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const classM = line.match(/^(\s*)class\s+(\w+)/);
+    const defM = line.match(/^(\s*)(?:async\s+)?def\s+(\w+)\s*\(([^)]*)\)/);
+
+    if (classM) {
+      const indent = classM[1].length;
+      let end = i + 1;
+      while (end < lines.length) {
+        if (lines[end].trim() === '') {
+          end++;
+          continue;
+        }
+        if (getIndent(lines[end]) <= indent && lines[end].trim() !== '') break;
+        end++;
+      }
+      const startLine = i + 1;
+      const endLine = end;
+      const methods: CodeBlock[] = [];
+      for (let j = i + 1; j < end; j++) {
+        const mm = lines[j].match(/^(\s*)(?:async\s+)?def\s+(\w+)\s*\(([^)]*)\)/);
+        if (!mm) continue;
+        const mIndent = mm[1].length;
+        let mEnd = j + 1;
+        while (mEnd < end) {
+          if (lines[mEnd].trim() === '') {
+            mEnd++;
+            continue;
+          }
+          if (getIndent(lines[mEnd]) <= mIndent && lines[mEnd].trim() !== '') break;
+          mEnd++;
+        }
+        const mid = `method-${classM[2]}.${mm[2]}-${j + 1}`;
+        const mBody = extractBlockCode(lines, j + 1, mEnd);
+        methods.push({
+          id: mid,
+          type: 'method',
+          name: `${classM[2]}.${mm[2]}`,
+          startLine: j + 1,
+          endLine: mEnd,
+          signature: `def ${mm[2]}(${mm[3]})`,
+          body: mBody,
+          calls: extractCalls(mBody),
+          children: [],
+          file: filePath,
+          language: 'python',
+        });
+      }
+      blocks.push({
+        id: `class-${classM[2]}-${startLine}`,
+        type: 'class',
+        name: classM[2],
+        startLine,
+        endLine,
+        signature: `class ${classM[2]}`,
+        body: extractBlockCode(lines, startLine, endLine),
+        children: methods,
+        file: filePath,
+        language: 'python',
+        comment: extractCommentAbove(lines, startLine),
+      });
+    } else if (defM && defM[1].length === 0) {
+      const indent = 0;
+      let end = i + 1;
+      while (end < lines.length) {
+        if (lines[end].trim() === '') {
+          end++;
+          continue;
+        }
+        if (getIndent(lines[end]) <= indent && lines[end].trim() !== '') break;
+        end++;
+      }
+      const startLine = i + 1;
+      const body = extractBlockCode(lines, startLine, end);
+      const id = `func-${defM[2]}-${startLine}`;
+      blocks.push({
+        id,
+        type: 'function',
+        name: defM[2],
+        startLine,
+        endLine: end,
+        signature: `def ${defM[2]}(${defM[3]})`,
+        body,
+        calls: extractCalls(body),
+        children: [],
+        file: filePath,
+        language: 'python',
+        comment: extractCommentAbove(lines, startLine),
+      });
+    }
+  }
+
+  if (!blocks.length) return [];
+  return [
+    {
+      id: `file-${fileName}`,
+      type: 'file',
+      name: fileName,
+      startLine: 1,
+      endLine: lines.length,
+      children: blocks,
+      file: filePath,
+      language: 'python',
+    },
+  ];
+}
+
+function extractCSharpStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+  const blocks: CodeBlock[] = [];
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
+
+  const classRe = /(?:public|internal|private|protected)?\s*(?:static\s+|abstract\s+|sealed\s+|partial\s+)*class\s+(\w+)/g;
+  let match;
+  while ((match = classRe.exec(content)) !== null) {
+    const name = match[1];
+    const startLine = lineAt(content, match.index);
+    const bracePos = content.indexOf('{', match.index + match[0].length);
+    if (bracePos < 0) continue;
+    const endLine = findBlockEnd(content, bracePos + 1);
+    const id = `class-${name}-${startLine}`;
+    const body = extractBlockCode(lines, startLine, endLine);
+
+    const methodRe =
+      /(?:public|private|protected|internal)\s+(?:static\s+|async\s+|virtual\s+|override\s+|new\s+)*[\w<>\[\]]+\s+(\w+)\s*\(([^)]*)\)/g;
+    const methods: CodeBlock[] = [];
+    const region = content.slice(
+      lines.slice(0, startLine).join('\n').length,
+      lines.slice(0, endLine).join('\n').length,
+    );
+    let m;
+    methodRe.lastIndex = 0;
+    while ((m = methodRe.exec(body)) !== null) {
+      if (m[1] === name) continue; // ctor handled separately
+      const absIndex = content.indexOf(m[0], match.index);
+      if (absIndex < 0) continue;
+      const mStart = lineAt(content, absIndex);
+      if (mStart <= startLine || mStart >= endLine) continue;
+      const mBrace = content.indexOf('{', absIndex + m[0].length);
+      if (mBrace < 0 || mBrace > lines.slice(0, endLine).join('\n').length) continue;
+      const mEnd = findBlockEnd(content, mBrace + 1);
+      const mid = `method-${name}.${m[1]}-${mStart}`;
+      const mBody = extractBlockCode(lines, mStart, mEnd);
+      methods.push({
+        id: mid,
+        type: 'method',
+        name: `${name}.${m[1]}`,
+        startLine: mStart,
+        endLine: mEnd,
+        signature: `${m[1]}(${m[2]})`,
+        body: mBody,
+        children: extractControlFlow(content, lines, mStart, mEnd, mid),
+        calls: extractCalls(mBody),
+        file: filePath,
+        language: 'csharp',
+        comment: extractCommentAbove(lines, mStart),
+      });
+    }
+
+    blocks.push({
+      id,
+      type: 'class',
+      name,
+      startLine,
+      endLine,
+      signature: `class ${name}`,
+      body,
+      children: methods,
+      calls: extractCalls(body),
+      file: filePath,
+      language: 'csharp',
+      comment: extractCommentAbove(lines, startLine),
+    });
+  }
+
+  // Standalone methods / aspx handlers outside class (aspx inline)
+  const handlerRe = /(?:public|private|protected)\s+(?:async\s+)?(?:void|[\w<>]+)\s+(\w+)\s*\(([^)]*)\)\s*\{/g;
+  while ((match = handlerRe.exec(content)) !== null) {
+    const startLine = lineAt(content, match.index);
+    if (blocks.some((b) => startLine > b.startLine && startLine < b.endLine)) continue;
+    const bracePos = content.indexOf('{', match.index + match[0].length - 1);
+    if (bracePos < 0) continue;
+    const endLine = findBlockEnd(content, bracePos + 1);
+    const id = `func-${match[1]}-${startLine}`;
+    const body = extractBlockCode(lines, startLine, endLine);
+    blocks.push({
+      id,
+      type: 'function',
+      name: match[1],
+      startLine,
+      endLine,
+      signature: `${match[1]}(${match[2]})`,
+      body,
+      children: extractControlFlow(content, lines, startLine, endLine, id),
+      calls: extractCalls(body),
+      file: filePath,
+      language: 'csharp',
+    });
+  }
+
+  if (!blocks.length) return [];
+  return [
+    {
+      id: `file-${fileName}`,
+      type: 'file',
+      name: fileName,
+      startLine: 1,
+      endLine: lines.length,
+      children: blocks,
+      file: filePath,
+      language: 'csharp',
+    },
+  ];
+}
+
+/** Convert code structure tree into plain object for fishbone OR use directly */
+export function codeBlocksToHierarchy(blocks: CodeBlock[]): Record<string, unknown> {
+  const convert = (b: CodeBlock): Record<string, unknown> => {
+    const node: Record<string, unknown> = {
+      __codeBlock: true,
+      id: b.id,
+      type: b.type,
+      name: b.name,
+      startLine: b.startLine,
+      endLine: b.endLine,
+      signature: b.signature,
+      body: b.body,
+      calls: b.calls,
+      comment: b.comment,
+      file: b.file,
+      language: b.language,
+    };
+    if (b.children?.length) {
+      const kids: Record<string, unknown> = {};
+      for (const c of b.children) {
+        kids[c.name] = convert(c);
+      }
+      node.children = kids;
+    }
+    return node;
+  };
+
+  if (blocks.length === 1 && blocks[0].type === 'file') {
+    return convert(blocks[0]);
+  }
+  const root: Record<string, unknown> = { __codeStructure: true };
+  for (const b of blocks) root[b.name] = convert(b);
+  return root;
+}
+
+export function getBlockColor(type: string): string {
+  switch (type) {
+    case 'function':
+    case 'arrow':
+      return '#3b82f6';
+    case 'method':
+      return '#8b5cf6';
+    case 'class':
+      return '#f59e0b';
+    case 'if':
+    case 'else':
+      return '#f97316';
+    case 'for':
+    case 'while':
+      return '#10b981';
+    case 'try':
+    case 'catch':
+      return '#ef4444';
+    case 'file':
+      return '#ec4899';
+    default:
+      return '#6b7280';
+  }
+}

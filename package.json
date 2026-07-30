@@ -1,0 +1,113 @@
+{
+  "name": "codemap",
+  "version": "3.1.0",
+  "productName": "CodeMap",
+  "description": "Visualize code structure, cross-file links, and multi-format data ? 100% offline",
+  "main": "dist/electron/main.js",
+  "scripts": {
+    "dev:renderer": "webpack serve --mode development",
+    "dev:electron": "tsc -p electron/tsconfig.json && set NODE_ENV=development&& electron dist/electron/main.js",
+    "dev": "npm run dev:renderer",
+    "build:renderer": "webpack --mode production",
+    "build:electron": "tsc -p electron/tsconfig.json",
+    "build": "npm run build:renderer && npm run build:electron",
+    "start": "npm run build && electron dist/electron/main.js",
+    "pack": "electron-builder --dir",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:linux": "npm run build && electron-builder --linux",
+    "package": "electron-builder",
+    "test:smoke": "node scripts/smoke-test.cjs"
+  },
+  "build": {
+    "appId": "com.codemap.app",
+    "productName": "CodeMap",
+    "files": [
+      "dist/**/*",
+      "node_modules/**/*",
+      "assets/**/*"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "assets/icon.png"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CodeMap"
+    }
+  },
+  "keywords": [
+    "code-analysis",
+    "electron",
+    "react"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "d3": "^7.9.0",
+    "js-yaml": "^5.2.2",
+    "lucide-react": "^1.27.0",
+    "papaparse": "^5.5.4",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "react-syntax-highlighter": "^16.1.1",
+    "xml2js": "^0.6.2",
+    "zustand": "^5.0.14"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/d3": "^7.4.3",
+    "@types/js-yaml": "^4.0.9",
+    "@types/papaparse": "^5.5.2",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@types/react-syntax-highlighter": "^15.5.13",
+    "@types/xml2js": "^0.4.14",
+    "@typescript-eslint/eslint-plugin": "^8.65.0",
+    "@typescript-eslint/parser": "^8.65.0",
+    "autoprefixer": "^10.5.4",
+    "better-sqlite3": "^13.0.2",
+    "css-loader": "^7.1.4",
+    "electron": "^43.2.0",
+    "electron-builder": "^26.15.3",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "html-webpack-plugin": "^5.6.8",
+    "png-to-ico": "^3.0.2",
+    "postcss": "^8.5.24",
+    "postcss-loader": "^8.2.1",
+    "prettier": "^3.9.6",
+    "style-loader": "^4.0.0",
+    "tailwindcss": "^3.4.19",
+    "ts-loader": "^9.6.2",
+    "typescript": "^6.0.3",
+    "webpack": "^5.109.2",
+    "webpack-cli": "^7.2.2",
+    "webpack-dev-server": "^6.0.0"
+  }
+}
