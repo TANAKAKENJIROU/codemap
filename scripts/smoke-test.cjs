@@ -33,38 +33,28 @@ function detectEncoding(bytes, filePathHint = '') {
   if (bytes.length >= 2) {
     if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return 'UTF-16';
   }
-  const head = Buffer.from(bytes.slice(0, 2048)).toString('latin1');
-  const decl = head.match(/encoding\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i) || head.match(/charset\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i);
+  const head = Buffer.from(bytes.slice(0, 4096)).toString('latin1');
+  const decl =
+    head.match(/encoding\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i) ||
+    head.match(/charset\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i);
   if (decl) {
     const v = decl[1].toLowerCase().replace(/[^a-z0-9]/g, '');
     if (v.includes('utf8')) return 'UTF-8';
     if (v.includes('utf16')) return 'UTF-16';
-    if (v.includes('shiftjis') || v.includes('sjis') || v.includes('932')) return 'CP932';
-  }
-  const ext = (filePathHint.split('.').pop() || '').toLowerCase();
-  const jpLegacy = ['aspx', 'asp', 'cs', 'xml', 'html', 'htm', 'txt'].includes(ext);
-  const candidates = jpLegacy ? ['CP932', 'Shift_JIS', 'UTF-8'] : ['UTF-8', 'CP932', 'Shift_JIS'];
-  let best = 'UTF-8';
-  let bestScore = Infinity;
-  for (const enc of candidates) {
-    const label = enc === 'CP932' ? 'cp932' : enc === 'Shift_JIS' ? 'shift_jis' : 'utf8';
-    const text = iconv.decode(Buffer.from(bytes), label);
-    const repl = countRepl(text);
-    let jp = 0;
-    for (let i = 0; i < Math.min(text.length, 4000); i++) {
-      const c = text.charCodeAt(i);
-      if ((c >= 0x3040 && c <= 0x30ff) || (c >= 0x4e00 && c <= 0x9faf)) jp++;
-    }
-    const score = repl * 1000 - jp * 2;
-    if (score < bestScore) {
-      bestScore = score;
-      best = enc === 'Shift_JIS' ? 'CP932' : enc;
+    if (
+      v.includes('shiftjis') ||
+      v.includes('sjis') ||
+      v.includes('cp932') ||
+      v.includes('ms932') ||
+      v.includes('windows31j') ||
+      v.includes('932')
+    ) {
+      return 'CP932';
     }
   }
-  const utf8 = iconv.decode(Buffer.from(bytes), 'utf8');
-  const cp = iconv.decode(Buffer.from(bytes), 'cp932');
-  if (countRepl(utf8) > 0 && countRepl(cp) === 0) return 'CP932';
-  return best;
+  // No declaration → UTF-8 (user can override in UI)
+  void filePathHint;
+  return 'UTF-8';
 }
 
 function detectFormat(content, filePath = '') {
@@ -141,13 +131,13 @@ async function main() {
     if (fs.existsSync(sjisPath)) {
       const buf = fs.readFileSync(sjisPath);
       const enc = detectEncoding(new Uint8Array(buf), 'japanese_sjis.txt');
-      assert(enc === 'CP932' || enc === 'Shift_JIS', `japanese_sjis.txt → CP932/SJIS (got ${enc})`);
-      const text = iconv.decode(buf, enc === 'CP932' ? 'cp932' : 'shift_jis');
+      assert(enc === 'UTF-8', `japanese_sjis.txt (no charset) → UTF-8 (got ${enc})`);
+      const text = iconv.decode(buf, 'cp932');
       const hasJP =
         text.includes('\u30c6\u30b9\u30c8') ||
         text.includes('\u65e5\u672c\u8a9e') ||
         text.includes('\u7530\u4e2d');
-      assert(hasJP, `Shift_JIS/CP932 decodes Japanese (len=${text.length})`);
+      assert(hasJP, `CP932 decode still works for japanese_sjis.txt (len=${text.length})`);
     } else {
       assert(false, 'japanese_sjis.txt missing');
     }
@@ -167,12 +157,16 @@ async function main() {
     if (fs.existsSync(aspxPath)) {
       const buf = fs.readFileSync(aspxPath);
       const enc = detectEncoding(new Uint8Array(buf), aspxPath);
-      assert(enc === 'CP932', `4204 aspx → CP932 (got ${enc})`);
+      assert(enc === 'UTF-8', `4204 aspx (no charset) → UTF-8 (got ${enc})`);
       const text = iconv.decode(buf, 'cp932');
-      assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx contains フリー');
+      assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx CP932-decode contains フリー');
     } else {
       assert(false, '4204/product_left_result.aspx missing');
     }
+  }
+  {
+    const declared = Buffer.from('<?xml version="1.0" encoding="Shift_JIS"?><root/>', 'utf8');
+    assert(detectEncoding(new Uint8Array(declared), 'x.xml') === 'CP932', 'declared Shift_JIS → CP932');
   }
 
   console.log(`\n=== Result: ${passed} passed, ${failed} failed ===\n`);

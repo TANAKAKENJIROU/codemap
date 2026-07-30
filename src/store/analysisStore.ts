@@ -124,7 +124,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     // Persist pretty-printed content when it changed
     if (nextContent !== content && window.electronAPI?.writeFile) {
       try {
-        await window.electronAPI.writeFile(path, nextContent);
+        await window.electronAPI.writeFile(path, nextContent, encoding);
       } catch {
         /* ignore disk write on add */
       }
@@ -242,7 +242,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const updated = { ...file, content: nextContent, format: fmt, analysis, codeStructure: annotated };
     if (nextContent !== file.content && window.electronAPI?.writeFile) {
       try {
-        await window.electronAPI.writeFile(file.path, nextContent);
+        await window.electronAPI.writeFile(file.path, nextContent, file.encoding);
       } catch {
         /* ignore */
       }
@@ -279,7 +279,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     };
     if (nextContent !== file.content && window.electronAPI?.writeFile) {
       try {
-        await window.electronAPI.writeFile(file.path, nextContent);
+        await window.electronAPI.writeFile(file.path, nextContent, file.encoding);
       } catch {
         /* ignore */
       }
@@ -318,13 +318,44 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         ? file.codeStructure
         : extractCodeStructure(file.content, file.path, file.format);
     const block = findBlock(structure);
-    if (!block) return;
+
+    // Fallback: diagram-selected node may use ids from buildFileStructure (not extractCodeStructure)
+    const selected = state.selectedNode as CodeBlock | null;
+    const selectedMatches =
+      selected &&
+      'startLine' in selected &&
+      (selected.id === nodeId ||
+        selected.id === rawId ||
+        selected.id === `${file.path}::${rawId}` ||
+        selected.id.endsWith(`::${rawId}`));
+
+    const startLine = block?.startLine ?? (selectedMatches ? selected!.startLine : 0);
+    const endLine = block?.endLine ?? (selectedMatches ? selected!.endLine : 0);
+    const blockName = block?.name ?? (selectedMatches ? selected!.name : '');
+    if (!startLine || !endLine) {
+      console.error('updateNodeBody: could not resolve block lines', { filePath, nodeId });
+      return;
+    }
 
     const lines = file.content.split(/\r?\n/);
-    const start = Math.max(0, block.startLine - 1);
-    const end = Math.min(lines.length, block.endLine);
+    const start = Math.max(0, startLine - 1);
+    const end = Math.min(lines.length, endLine);
     const newLines = newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
     const nextContent = [...lines.slice(0, start), ...newLines, ...lines.slice(end)].join('\n');
+
+    // Persist to disk first (with file encoding)
+    try {
+      if (window.electronAPI?.writeFile) {
+        const result = await window.electronAPI.writeFile(file.path, nextContent, file.encoding);
+        if (!result?.success) {
+          console.error('writeFile failed:', result?.error);
+          return;
+        }
+      }
+    } catch (err) {
+      console.error('writeFile error:', err);
+      return;
+    }
 
     const { data, analysis, codeStructure } = await buildSelectedData(
       file.path,
@@ -339,21 +370,9 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       ? annotateExternalCalls(codeStructure, deps, file.path)
       : [];
 
-    // Persist to disk when running under Electron
-    try {
-      if (window.electronAPI?.writeFile) {
-        const result = await window.electronAPI.writeFile(file.path, nextContent);
-        if (!result?.success) {
-          console.error('writeFile failed:', result?.error);
-        }
-      }
-    } catch (err) {
-      console.error('writeFile error:', err);
-    }
-
     const findUpdated = (blocks: CodeBlock[]): CodeBlock | null => {
       for (const b of blocks) {
-        if (b.id === rawId || b.name === block.name || b.startLine === block.startLine) return b;
+        if (b.id === rawId || (blockName && b.name === blockName) || b.startLine === startLine) return b;
         if (b.children) {
           const hit = findUpdated(b.children);
           if (hit) return hit;
@@ -363,12 +382,23 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     };
 
     const updatedNode = findUpdated(annotated);
+    const lineDelta = newLines.length - (end - start);
     const updated: CodeFile = {
       ...file,
       content: nextContent,
       analysis,
       codeStructure: annotated,
     };
+
+    const fallbackSelected: CodeBlock | null =
+      selectedMatches && selected
+        ? {
+            ...selected,
+            body: newBody,
+            endLine: endLine + lineDelta,
+            startLine,
+          }
+        : null;
 
     set({
       files: state.files.map((f, i) => (i === index ? updated : f)),
@@ -378,10 +408,10 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       selectedNode: updatedNode
         ? {
             ...updatedNode,
-            id: nodeId.includes('::') ? `${file.path}::${updatedNode.id}` : updatedNode.id,
+            id: nodeId.includes('::') || selected?.id?.includes('::') ? `${file.path}::${updatedNode.id}` : updatedNode.id,
             file: file.path,
           }
-        : state.selectedNode,
+        : fallbackSelected,
       crossFileDependencies: deps,
     });
   },

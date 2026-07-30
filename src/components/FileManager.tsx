@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { useAnalysisStore } from '../store/analysisStore';
-import EncodingSelector from './EncodingSelector';
 import { Plus, Folder, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
@@ -261,8 +260,22 @@ const FileManager: React.FC = () => {
                                   </option>
                                 ))}
                               </select>
+                              <select
+                                value={file.encoding}
+                                onChange={(e) => void handleEncodingChange(idx, e.target.value as Encoding)}
+                                onClick={(e) => e.stopPropagation()}
+                                className="px-1 py-0.5 rounded text-[9px] font-semibold bg-slate-700 text-slate-100 border-0 cursor-pointer shrink-0 max-w-[88px]"
+                                title="Encoding (click to change)"
+                              >
+                                {(['UTF-8', 'CP932', 'Shift_JIS', 'UTF-16'] as Encoding[]).map((enc) => (
+                                  <option key={enc} value={enc} className="bg-gray-900 text-white">
+                                    {enc}
+                                    {file.encodingDetected === enc ? ' *' : ''}
+                                  </option>
+                                ))}
+                              </select>
                               <button
-                                className="flex-1 truncate text-left text-xs font-mono text-gray-200"
+                                className="flex-1 truncate text-left text-xs font-mono text-[var(--cm-text)]"
                                 onClick={() => void setSelectedFile(idx)}
                                 title={`${file.path}${file.active ? '' : ' (preview)'}`}
                               >
@@ -278,32 +291,14 @@ const FileManager: React.FC = () => {
                                 <X size={13} className="text-red-400 hover:text-red-300" />
                               </button>
                             </div>
-                            <div className="text-[10px] text-gray-500 ml-6 mt-0.5 flex items-center gap-2 flex-wrap">
+                            <div className="text-[10px] text-[var(--cm-muted)] ml-6 mt-0.5 flex items-center gap-2 flex-wrap">
                               <span>
                                 {file.content.split('\n').length} lines | {formatBytes(file.content.length)}
-                              </span>
-                              <span className="text-gray-600">|</span>
-                              <span className="text-blue-400/80">
-                                {file.encoding}
-                                {file.encoding === file.encodingDetected ? ' (Detected)' : ''}
                               </span>
                               {!file.active && selected && (
                                 <span className="text-amber-400">preview</span>
                               )}
                             </div>
-                            {selected && (
-                              <div
-                                className="ml-6 mt-2 p-2 bg-blue-900/20 border border-blue-800/40 rounded"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <p className="text-[10px] text-blue-300 mb-1 font-semibold">Encoding</p>
-                                <EncodingSelector
-                                  value={file.encoding}
-                                  detected={file.encodingDetected}
-                                  onChange={(enc) => void handleEncodingChange(idx, enc)}
-                                />
-                              </div>
-                            )}
                           </div>
                         );
                       })}

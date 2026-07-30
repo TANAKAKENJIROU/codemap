@@ -8,7 +8,9 @@ import { useSearchHotkey } from '../features/search/hooks/useSearchHotkey';
 import { useSearchStore } from '../store/searchStore';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { ResizeHandle } from '../shared/hooks/useResizable';
+import { getStoredTheme } from '../shared/hooks/useTheme';
 
 const FONT = '"Noto Sans JP", "Noto Sans", "Yu Gothic UI", Meiryo, "MS Gothic", sans-serif';
 
@@ -102,6 +104,15 @@ const CodePreviewPanel: React.FC = () => {
   };
 
   const canEdit = !!block && !!selectedFile;
+  const [isLight, setIsLight] = useState(() => getStoredTheme() === 'light');
+
+  useEffect(() => {
+    const sync = () => setIsLight(document.documentElement.dataset.theme === 'light');
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
+    return () => obs.disconnect();
+  }, []);
 
   const saveEdit = async () => {
     if (!block || !selectedFile) return;
@@ -325,13 +336,13 @@ const CodePreviewPanel: React.FC = () => {
                       }
                     }}
                     spellCheck={false}
-                    className="w-full min-h-[220px] px-3 py-2 bg-[#0b1220] text-[11px] text-gray-100 font-mono leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-emerald-600"
-                    style={{ fontFamily: FONT, tabSize: 2 }}
+                    className="w-full min-h-[220px] px-3 py-2 text-[11px] font-mono leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-surface"
+                    style={{ fontFamily: FONT, tabSize: 2, background: 'var(--cm-code-bg)', color: 'var(--cm-text)' }}
                   />
                 ) : (
                   <SyntaxHighlighter
                     language={detectLanguage(selectedFile?.path || String(block.file || ''), selectedFile?.format)}
-                    style={oneDark}
+                    style={isLight ? oneLight : oneDark}
                     showLineNumbers
                     startingLineNumber={block.startLine}
                     customStyle={{
@@ -340,7 +351,7 @@ const CodePreviewPanel: React.FC = () => {
                       fontSize: '11px',
                       lineHeight: '1.5',
                       fontFamily: FONT,
-                      backgroundColor: '#0b1220',
+                      backgroundColor: 'var(--cm-code-bg)',
                     }}
                     codeTagProps={{ style: { fontFamily: FONT } }}
                   >

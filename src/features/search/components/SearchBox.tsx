@@ -44,30 +44,15 @@ function searchInFile(file: CodeFile, query: string): SearchMatch[] {
   const structure = file.codeStructure || [];
   const blocks = collectBlocks(structure);
 
-  for (const block of blocks) {
-    const hay = `${block.name} ${block.signature || ''} ${block.comment || ''}`.toLowerCase();
-    if (hay.includes(q) && !seenNodes.has(block.id)) {
-      seenNodes.add(block.id);
-      matches.push({
-        fileId: file.path,
-        filePath: file.path,
-        nodeId: `${file.path}::${block.id}`,
-        lineNumber: block.startLine,
-        column: 0,
-        text: block.signature || block.name,
-        name: block.name,
-      });
-    }
-  }
-
+  // Prefer line-order hits from source (top ¨ bottom), then fill from structure names
   const lines = file.content.split(/\r?\n/);
   lines.forEach((line, i) => {
     const lineNo = i + 1;
     const idx = line.toLowerCase().indexOf(q);
     if (idx < 0) return;
     const node = structure.length ? deepestBlockAtLine(structure, lineNo) : null;
-    const nodeId = node?.id ? `${file.path}::${node.id}` : '';
-    if (!nodeId || seenNodes.has(nodeId)) return;
+    const nodeId = node?.id ? `${file.path}::${node.id}` : `${file.path}::L${lineNo}`;
+    if (seenNodes.has(nodeId)) return;
     seenNodes.add(nodeId);
     matches.push({
       fileId: file.path,
@@ -80,6 +65,23 @@ function searchInFile(file: CodeFile, query: string): SearchMatch[] {
     });
   });
 
+  for (const block of blocks) {
+    const hay = `${block.name} ${block.signature || ''} ${block.comment || ''}`.toLowerCase();
+    const nodeId = `${file.path}::${block.id}`;
+    if (!hay.includes(q) || seenNodes.has(nodeId)) continue;
+    seenNodes.add(nodeId);
+    matches.push({
+      fileId: file.path,
+      filePath: file.path,
+      nodeId,
+      lineNumber: block.startLine,
+      column: 0,
+      text: block.signature || block.name,
+      name: block.name,
+    });
+  }
+
+  matches.sort((a, b) => a.lineNumber - b.lineNumber || (a.column || 0) - (b.column || 0));
   return matches;
 }
 
@@ -112,6 +114,13 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
             : files.filter((f) => f.active);
       const all: SearchMatch[] = [];
       for (const f of targets) all.push(...searchInFile(f, q));
+      // Top-to-bottom code order: file path, then line, then column
+      all.sort((a, b) => {
+        const fp = a.filePath.localeCompare(b.filePath);
+        if (fp !== 0) return fp;
+        if (a.lineNumber !== b.lineNumber) return a.lineNumber - b.lineNumber;
+        return (a.column || 0) - (b.column || 0);
+      });
       setMatches(all);
     },
     [files, selectedFile, setQuery, setMatches],

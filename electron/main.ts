@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, Menu, Tray, nativeImage } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
-import { detectEncoding, decodeBytes, Encoding } from './encoding';
+import { detectEncoding, decodeBytes, encodeText, Encoding } from './encoding';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -302,9 +302,23 @@ ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
   return { success: true, files: results };
 });
 
-ipcMain.handle('write-file', async (_event, filePath: string, content: string) => {
+ipcMain.handle('set-window-theme', async (_event, mode: 'dark' | 'light') => {
   try {
-    fs.writeFileSync(filePath, content, 'utf-8');
+    const { nativeTheme } = require('electron') as typeof import('electron');
+    nativeTheme.themeSource = mode;
+  } catch {
+    /* ignore */
+  }
+  if (!mainWindow) return { success: false };
+  mainWindow.setBackgroundColor(mode === 'light' ? '#f3f4f6' : '#0f172a');
+  return { success: true };
+});
+
+ipcMain.handle('write-file', async (_event, filePath: string, content: string, encoding?: Encoding) => {
+  try {
+    const enc = encoding || 'UTF-8';
+    const buf = encodeText(content, enc);
+    fs.writeFileSync(filePath, buf);
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };

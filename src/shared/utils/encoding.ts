@@ -9,16 +9,15 @@ export function detectEncoding(bytes: Uint8Array): Encoding {
   if (bytes.length >= 2) {
     if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return 'UTF-16';
   }
-  // Score CP932 vs UTF-8 by replacement chars
-  const asUtf8 = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-  const repl = (asUtf8.match(/\uFFFD/g) || []).length;
-  if (repl > 0) {
-    try {
-      const sj = new TextDecoder('shift_jis').decode(bytes);
-      if (!(sj.match(/\uFFFD/g) || []).length) return 'CP932';
-    } catch {
-      /* ignore */
-    }
+  const head = new TextDecoder('latin1').decode(bytes.slice(0, Math.min(bytes.length, 4096)));
+  const m =
+    head.match(/encoding\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i) ||
+    head.match(/charset\s*=\s*["']?\s*([a-zA-Z0-9_\-]+)/i);
+  if (m) {
+    const v = m[1].toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (v.includes('utf8')) return 'UTF-8';
+    if (v.includes('utf16')) return 'UTF-16';
+    if (v.includes('shiftjis') || v.includes('sjis') || v.includes('cp932') || v.includes('ms932')) return 'CP932';
   }
   return 'UTF-8';
 }

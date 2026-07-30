@@ -259,6 +259,7 @@ const DiagramViewer: React.FC = () => {
   const seededKey = useRef('');
   const [transform, setTransform] = useState({ x: 24, y: 24, k: 0.7 });
   const dragRef = useRef({ active: false, sx: 0, sy: 0, ox: 0, oy: 0 });
+  const searchJumpKey = useRef('');
 
   useEffect(() => {
     setForceLarge(false);
@@ -328,7 +329,9 @@ const DiagramViewer: React.FC = () => {
     if (seededKey.current === key) return;
     seededKey.current = key;
     expandAll(ids);
+    // Reset camera only when checked files / structure seed changes (not on search pan)
     setTransform({ x: 20, y: 30, k: Math.min(0.85, 2.2 / Math.max(1, prefixedRoots.size)) });
+    searchJumpKey.current = '';
   }, [activeKey, activeFiles.length, prefixedRoots, expandAll]);
 
   const { laidOutCode, codeEdges, regions, allNodeIds } = useMemo(() => {
@@ -460,6 +463,7 @@ const DiagramViewer: React.FC = () => {
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      e.stopPropagation();
       const rect = el.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
@@ -471,34 +475,48 @@ const DiagramViewer: React.FC = () => {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [isCodeMode]);
+  }, [activeFiles.length, isCodeMode, previewMode]);
 
   useEffect(() => {
     const m = matches[currentMatchIndex];
     if (!m || !isCodeMode) return;
-    // Match both prefixed and raw ids
+    const rawId = m.nodeId.includes('::') ? m.nodeId.split('::').slice(1).join('::') : m.nodeId;
+    const jumpKey = `${currentMatchIndex}|${m.filePath}|${m.nodeId}|${m.lineNumber}`;
+    // Only pan once per match navigation ? do not re-run on every layout/zoom change
+    if (searchJumpKey.current === jumpKey) return;
+    searchJumpKey.current = jumpKey;
+
     const candidates = allNodeIds.filter(
-      (id) => id === m.nodeId || id.endsWith(`::${m.nodeId}`) || id.includes(`::${m.nodeId}`),
+      (id) =>
+        id === m.nodeId ||
+        id === `${m.filePath}::${rawId}` ||
+        id.endsWith(`::${rawId}`) ||
+        (rawId && id.includes(`::${rawId}`)),
     );
-    const targetId = candidates[0] || `${m.filePath}::${m.nodeId}`;
+    const targetId = candidates[0] || (m.nodeId.includes('::') ? m.nodeId : `${m.filePath}::${m.nodeId}`);
     for (const root of prefixedRoots.values()) {
       findAncestorIds(root, targetId).forEach(expandNode);
     }
     const t = window.setTimeout(() => {
-      const node = laidOutCode.find((n) => n.id === targetId || n.id.endsWith(`::${m.nodeId}`));
+      const node = laidOutCode.find(
+        (n) =>
+          n.id === targetId ||
+          n.id === m.nodeId ||
+          n.id.endsWith(`::${rawId}`) ||
+          (n.filePath === m.filePath && n.startLine === m.lineNumber),
+      );
       if (!node || !containerRef.current) return;
       const { width, height } = containerRef.current.getBoundingClientRect();
-      const k = transform.k;
       setTransform((prev) => ({
         ...prev,
-        x: width / 2 - (node.x + NODE_W / 2) * k,
-        y: height / 2 - (node.y + NODE_H / 2) * k,
+        x: width / 2 - (node.x + NODE_W / 2) * prev.k,
+        y: height / 2 - (node.y + NODE_H / 2) * prev.k,
       }));
       setSelectedNode(node);
-    }, 50);
+    }, 80);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentMatchIndex, matches, isCodeMode, laidOutCode.length]);
+  }, [currentMatchIndex, matches, isCodeMode]);
 
   const fitView = useCallback(() => {
     if (!containerRef.current) return;
@@ -731,7 +749,7 @@ const DiagramViewer: React.FC = () => {
           ref={svgRef}
           className="codemap-diagram w-full h-full select-none"
           style={{
-            background: 'radial-gradient(ellipse at center, #111827 0%, #030712 100%)',
+            background: 'radial-gradient(ellipse at center, var(--cm-diagram-bg0) 0%, var(--cm-diagram-bg1) 100%)',
             userSelect: 'none',
             WebkitUserSelect: 'none',
           }}
@@ -810,7 +828,13 @@ const DiagramViewer: React.FC = () => {
                         width={NODE_W}
                         height={NODE_H}
                         rx={6}
-                        fill={selected || isSearchCurrent ? color : highlighted ? '#1e3a5f' : '#1f2937'}
+                        fill={
+                          selected || isSearchCurrent
+                            ? color
+                            : highlighted
+                              ? 'var(--cm-panel-2)'
+                              : 'var(--cm-node-fill)'
+                        }
                         stroke={isSearchCurrent ? '#fbbf24' : highlighted ? '#60a5fa' : color}
                         strokeWidth={selected || isSearchCurrent || highlighted ? 3 : 1.5}
                         filter="url(#nodeShadow)"
@@ -820,7 +844,7 @@ const DiagramViewer: React.FC = () => {
                         x={NODE_W / 2}
                         y={22}
                         textAnchor="middle"
-                        fill="#fff"
+                        fill="var(--cm-node-text)"
                         fontSize={11}
                         fontFamily={FONT}
                         fontWeight="600"
@@ -832,7 +856,7 @@ const DiagramViewer: React.FC = () => {
                         x={NODE_W / 2}
                         y={42}
                         textAnchor="middle"
-                        fill="#cbd5e1"
+                        fill="var(--cm-node-sub)"
                         fontSize={9}
                         fontFamily={FONT}
                         style={{ pointerEvents: 'none', userSelect: 'none' }}

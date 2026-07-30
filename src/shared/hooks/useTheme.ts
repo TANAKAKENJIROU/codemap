@@ -9,11 +9,13 @@ export function applyTheme(mode: ThemeMode) {
   root.dataset.theme = mode;
   root.classList.toggle('theme-light', mode === 'light');
   root.classList.toggle('theme-dark', mode === 'dark');
+  root.classList.toggle('dark', mode === 'dark');
   try {
     localStorage.setItem(KEY, mode);
   } catch {
     /* ignore */
   }
+  void window.electronAPI?.setWindowTheme?.(mode);
 }
 
 export function getStoredTheme(): ThemeMode {

@@ -18,22 +18,36 @@ html.theme-dark,
 html[data-theme='dark'] {
   --font-ui: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "Meiryo UI", Meiryo, "Segoe UI", sans-serif;
   --font-code: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "MS Gothic", "Cascadia Code", Consolas, monospace;
-  --cm-bg: #030712;
-  --cm-panel: #111827;
-  --cm-panel-2: #1f2937;
-  --cm-border: #1f2937;
-  --cm-text: #f3f4f6;
-  --cm-muted: #9ca3af;
+  --cm-bg: #0f172a;
+  --cm-panel: #1e293b;
+  --cm-panel-2: #334155;
+  --cm-border: #475569;
+  --cm-text: #f1f5f9;
+  --cm-muted: #94a3b8;
+  --cm-code-bg: #0b1220;
+  --cm-accent: #38bdf8;
+  --cm-diagram-bg0: #1e293b;
+  --cm-diagram-bg1: #0f172a;
+  --cm-node-fill: #1e293b;
+  --cm-node-text: #f8fafc;
+  --cm-node-sub: #cbd5e1;
 }
 
 html.theme-light,
 html[data-theme='light'] {
-  --cm-bg: #f3f4f6;
+  --cm-bg: #f1f5f9;
   --cm-panel: #ffffff;
-  --cm-panel-2: #e5e7eb;
-  --cm-border: #d1d5db;
-  --cm-text: #111827;
-  --cm-muted: #6b7280;
+  --cm-panel-2: #e2e8f0;
+  --cm-border: #cbd5e1;
+  --cm-text: #0f172a;
+  --cm-muted: #64748b;
+  --cm-code-bg: #f8fafc;
+  --cm-accent: #0284c7;
+  --cm-diagram-bg0: #e2e8f0;
+  --cm-diagram-bg1: #f8fafc;
+  --cm-node-fill: #ffffff;
+  --cm-node-text: #0f172a;
+  --cm-node-sub: #475569;
 }
 
 html, body, #root {
@@ -73,28 +87,62 @@ html, body, #root {
   border-radius: 4px;
 }
 
-/* Light theme soft overrides for common Tailwind dark panels */
+/* Full-window theme: map common Tailwind utility colors to theme tokens */
 html.theme-light .bg-gray-950,
+html.theme-dark .bg-gray-950,
 html.theme-light .bg-gray-900,
+html.theme-dark .bg-gray-900,
 html.theme-light .bg-gray-900\/50,
-html.theme-light .bg-gray-900\/80 {
+html.theme-dark .bg-gray-900\/50,
+html.theme-light .bg-gray-900\/80,
+html.theme-dark .bg-gray-900\/80 {
   background-color: var(--cm-panel) !important;
 }
 html.theme-light .bg-gray-800,
+html.theme-dark .bg-gray-800,
 html.theme-light .bg-gray-800\/40,
-html.theme-light .bg-gray-800\/60 {
+html.theme-dark .bg-gray-800\/40,
+html.theme-light .bg-gray-800\/60,
+html.theme-dark .bg-gray-800\/60 {
   background-color: var(--cm-panel-2) !important;
 }
 html.theme-light .text-white,
+html.theme-dark .text-white,
 html.theme-light .text-gray-100,
-html.theme-light .text-gray-200 {
+html.theme-dark .text-gray-100,
+html.theme-light .text-gray-200,
+html.theme-dark .text-gray-200,
+html.theme-light .text-gray-300,
+html.theme-dark .text-gray-300 {
   color: var(--cm-text) !important;
 }
 html.theme-light .text-gray-400,
-html.theme-light .text-gray-500 {
+html.theme-dark .text-gray-400,
+html.theme-light .text-gray-500,
+html.theme-dark .text-gray-500,
+html.theme-light .text-gray-600,
+html.theme-dark .text-gray-600 {
   color: var(--cm-muted) !important;
 }
 html.theme-light .border-gray-700,
-html.theme-light .border-gray-800 {
+html.theme-dark .border-gray-700,
+html.theme-light .border-gray-800,
+html.theme-dark .border-gray-800,
+html.theme-light .border-gray-600,
+html.theme-dark .border-gray-600 {
   border-color: var(--cm-border) !important;
+}
+
+/* Ensure inputs / code areas stay readable in both themes */
+html.theme-dark textarea,
+html.theme-dark pre,
+html.theme-dark .cm-code-surface {
+  background: var(--cm-code-bg) !important;
+  color: var(--cm-text) !important;
+}
+html.theme-light textarea,
+html.theme-light pre,
+html.theme-light .cm-code-surface {
+  background: var(--cm-code-bg) !important;
+  color: var(--cm-text) !important;
 }

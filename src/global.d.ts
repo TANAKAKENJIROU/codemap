@@ -7,7 +7,11 @@ interface ElectronAPI {
     encoding?: string,
   ) => Promise<{ success: boolean; content?: string; encoding?: string; error?: string }>;
   readFileBuffer: (filePath: string) => Promise<{ success: boolean; buffer?: number[]; error?: string }>;
-  writeFile: (filePath: string, content: string) => Promise<{ success: boolean; error?: string }>;
+  writeFile: (
+    filePath: string,
+    content: string,
+    encoding?: string,
+  ) => Promise<{ success: boolean; error?: string }>;
   readDirectory: (dirPath: string) => Promise<{ success: boolean; files?: string[]; error?: string }>;
   openFileDialog: () => Promise<{ success: boolean; filePaths?: string[]; error?: string }>;
   openFolderDialog: () => Promise<{ success: boolean; filePaths?: string[]; error?: string }>;
@@ -15,6 +19,7 @@ interface ElectronAPI {
     dirPath: string,
   ) => Promise<{ success: boolean; files?: { path: string; content: string; encoding?: string }[] }>;
   exportSvg: (svgContent: string) => Promise<{ success: boolean; path?: string }>;
+  setWindowTheme: (mode: 'dark' | 'light') => Promise<{ success: boolean }>;
   onMenuLoadFile: (callback: () => void) => void;
   onMenuPasteCode: (callback: () => void) => void;
   onMenuExport: (callback: () => void) => void;

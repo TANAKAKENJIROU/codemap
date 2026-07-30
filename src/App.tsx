@@ -49,7 +49,7 @@ const App: React.FC = () => {
   const totalBytes = files.reduce((s, f) => s + f.content.length, 0);
 
   return (
-    <div className="flex flex-col h-screen bg-gray-950 text-gray-100 overflow-hidden">
+    <div className="flex flex-col h-screen overflow-hidden" style={{ background: 'var(--cm-bg)', color: 'var(--cm-text)' }}>
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Left panel */}
         {left.collapsed ? (
@@ -129,7 +129,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.8 | Drag edges to resize | Ctrl+B hide left</span>
+        <span className="ml-auto">v3.2.9 | Drag edges to resize | Ctrl+B hide left</span>
       </footer>
     </div>
   );
