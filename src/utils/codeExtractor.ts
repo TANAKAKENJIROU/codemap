@@ -129,6 +129,29 @@ function extractCommentAbove(lines: string[], startLine: number): string | undef
   return comments.length ? comments.join('\n') : undefined;
 }
 
+/** Nest flat blocks by line-range containment (outer ¨ inner branches). */
+function nestBlocksByRange(blocks: CodeBlock[]): CodeBlock[] {
+  const sorted = [...blocks].sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine);
+  const roots: CodeBlock[] = [];
+  const stack: CodeBlock[] = [];
+
+  for (const block of sorted) {
+    const node: CodeBlock = { ...block, children: [] };
+    while (stack.length && !(stack[stack.length - 1].startLine <= node.startLine && stack[stack.length - 1].endLine >= node.endLine)) {
+      stack.pop();
+    }
+    if (stack.length) {
+      const parent = stack[stack.length - 1];
+      parent.children = parent.children || [];
+      parent.children.push(node);
+    } else {
+      roots.push(node);
+    }
+    stack.push(node);
+  }
+  return roots;
+}
+
 function extractControlFlow(
   content: string,
   lines: string[],
@@ -139,15 +162,14 @@ function extractControlFlow(
   const children: CodeBlock[] = [];
   const slice = lines.slice(parentStart - 1, parentEnd).join('\n');
   const patterns: { type: CodeBlockType; re: RegExp; name: (m: RegExpExecArray) => string }[] = [
-    { type: 'if', re: /\bif\s*\(([^)]*)\)\s*\{/g, name: (m) => `if (${m[1].slice(0, 40)})` },
-    { type: 'else', re: /\belse\s*\{/g, name: () => 'else' },
-    { type: 'for', re: /\bfor\s*\(([^)]*)\)\s*\{/g, name: (m) => `for (${m[1].slice(0, 40)})` },
-    { type: 'while', re: /\bwhile\s*\(([^)]*)\)\s*\{/g, name: (m) => `while (${m[1].slice(0, 40)})` },
+    { type: 'if', re: /\bif\s*\(([^)]*)\)\s*\{/g, name: (m) => `if (${m[1].slice(0, 36)})` },
+    { type: 'else', re: /\belse(?:\s+if\s*\(([^)]*)\))?\s*\{/g, name: (m) => (m[1] ? `else if (${m[1].slice(0, 28)})` : 'else') },
+    { type: 'for', re: /\bfor\s*\(([^)]*)\)\s*\{/g, name: (m) => `for (${m[1].slice(0, 36)})` },
+    { type: 'while', re: /\bwhile\s*\(([^)]*)\)\s*\{/g, name: (m) => `while (${m[1].slice(0, 36)})` },
     { type: 'try', re: /\btry\s*\{/g, name: () => 'try' },
     { type: 'catch', re: /\bcatch\s*\(([^)]*)\)\s*\{/g, name: (m) => `catch (${m[1]})` },
   ];
 
-  // Work on absolute indices in full content for accurate line numbers
   const absOffset = lines.slice(0, parentStart - 1).join('\n').length + (parentStart > 1 ? 1 : 0);
 
   for (const { type, re, name } of patterns) {
@@ -157,34 +179,40 @@ function extractControlFlow(
     while ((match = re.exec(region)) !== null) {
       const absIndex = absOffset + match.index;
       const startLine = lineAt(content, absIndex);
-      if (startLine <= parentStart || startLine >= parentEnd) continue;
+      if (startLine < parentStart || startLine >= parentEnd) continue;
+      // Skip the outer function/method brace match at the exact parent start
+      if (startLine === parentStart && (type === 'try' || type === 'else')) {
+        /* still allow */
+      }
       const bracePos = content.indexOf('{', absIndex + match[0].length - 1);
       if (bracePos < 0) continue;
       const endLine = findBlockEnd(content, bracePos + 1);
       if (endLine > parentEnd) continue;
 
+      const body = extractBlockCode(lines, startLine, endLine);
       children.push({
         id: `${parentId}-${type}-${startLine}`,
         type,
         name: name(match),
         startLine,
         endLine,
-        body: extractBlockCode(lines, startLine, endLine),
+        body,
         children: [],
-        calls: extractCalls(extractBlockCode(lines, startLine, endLine)),
+        calls: extractCalls(body),
+        signature: `L${startLine}-${endLine}`,
       });
     }
   }
 
   children.sort((a, b) => a.startLine - b.startLine);
-  // Deduplicate overlapping same-type at same line
   const seen = new Set<string>();
-  return children.filter((c) => {
+  const unique = children.filter((c) => {
     const key = `${c.type}-${c.startLine}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
+  return nestBlocksByRange(unique);
 }
 
 function extractJSStructure(
@@ -353,6 +381,67 @@ function extractPythonStructure(content: string, lines: string[], filePath: stri
 
   const getIndent = (line: string) => line.match(/^\s*/)?.[0].length ?? 0;
 
+  function extractPythonControlFlow(
+    allLines: string[],
+    startLine: number,
+    endLine: number,
+    parentId: string,
+  ): CodeBlock[] {
+    const found: CodeBlock[] = [];
+    for (let i = startLine; i < endLine; i++) {
+      const line = allLines[i];
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const indent = getIndent(line);
+      let type: CodeBlockType | null = null;
+      let name = '';
+      if (/^if\s+/.test(trimmed) && trimmed.endsWith(':')) {
+        type = 'if';
+        name = trimmed.slice(0, 40);
+      } else if (/^elif\s+/.test(trimmed) && trimmed.endsWith(':')) {
+        type = 'else';
+        name = trimmed.slice(0, 40);
+      } else if (trimmed === 'else:' || trimmed.startsWith('else:')) {
+        type = 'else';
+        name = 'else';
+      } else if (/^for\s+/.test(trimmed) && trimmed.endsWith(':')) {
+        type = 'for';
+        name = trimmed.slice(0, 40);
+      } else if (/^while\s+/.test(trimmed) && trimmed.endsWith(':')) {
+        type = 'while';
+        name = trimmed.slice(0, 40);
+      } else if (trimmed.startsWith('try:')) {
+        type = 'try';
+        name = 'try';
+      } else if (/^except\b/.test(trimmed)) {
+        type = 'catch';
+        name = trimmed.slice(0, 40);
+      }
+      if (!type) continue;
+      let end = i + 1;
+      while (end < endLine) {
+        if (allLines[end].trim() === '') {
+          end++;
+          continue;
+        }
+        if (getIndent(allLines[end]) <= indent && allLines[end].trim() !== '') break;
+        end++;
+      }
+      const s = i + 1;
+      found.push({
+        id: `${parentId}-${type}-${s}`,
+        type,
+        name,
+        startLine: s,
+        endLine: end,
+        body: extractBlockCode(allLines, s, end),
+        children: [],
+        signature: `L${s}-${end}`,
+      });
+    }
+    return nestBlocksByRange(found);
+  }
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const classM = line.match(/^(\s*)class\s+(\w+)/);
@@ -396,7 +485,7 @@ function extractPythonStructure(content: string, lines: string[], filePath: stri
           signature: `def ${mm[2]}(${mm[3]})`,
           body: mBody,
           calls: extractCalls(mBody),
-          children: [],
+          children: extractPythonControlFlow(lines, j + 1, mEnd, mid),
           file: filePath,
           language: 'python',
         });
@@ -437,7 +526,7 @@ function extractPythonStructure(content: string, lines: string[], filePath: stri
         signature: `def ${defM[2]}(${defM[3]})`,
         body,
         calls: extractCalls(body),
-        children: [],
+        children: extractPythonControlFlow(lines, startLine, end, id),
         file: filePath,
         language: 'python',
         comment: extractCommentAbove(lines, startLine),

@@ -2,15 +2,29 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Fonts that cover Vietnamese + Japanese well on Windows */
+:root {
+  --font-ui: "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Malgun Gothic", "Noto Sans", "Helvetica Neue", sans-serif;
+  --font-code: "Cascadia Code", "Consolas", "Courier New", "Yu Gothic UI", "MS Gothic", "Meiryo", monospace;
+}
+
 html, body, #root {
   @apply h-full bg-gray-900 text-gray-100;
   margin: 0;
   padding: 0;
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-ui);
+  font-feature-settings: "palt" 0;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-code, code, pre, .codemap-diagram text {
+  font-family: var(--font-code) !important;
 }
 
 ::-webkit-scrollbar {
   width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {

@@ -1,3 +1,8 @@
+/**
+ * Renderer encoding helpers.
+ * Prefer Electron main-process decode (iconv-lite) via readFileEncoded.
+ * This module is a best-effort fallback for browser TextDecoder.
+ */
 export type Encoding = 'UTF-8' | 'Shift_JIS' | 'UTF-16' | 'CP932';
 
 export function detectEncoding(bytes: Uint8Array): Encoding {
@@ -38,6 +43,7 @@ export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
       return new TextDecoder(little || !big ? 'utf-16le' : 'utf-16be').decode(bytes);
     }
     if (encoding === 'Shift_JIS' || encoding === 'CP932') {
+      // Chromium label for Japanese legacy encodings
       return new TextDecoder('shift_jis').decode(bytes);
     }
     return new TextDecoder('utf-8').decode(bytes);
@@ -49,15 +55,14 @@ export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
 
 export function getEncodingLabel(encoding: Encoding): string {
   const labels: Record<Encoding, string> = {
-    'UTF-8': 'UTF-8 (Unicode)',
+    'UTF-8': 'UTF-8 (Unicode / VI+JP)',
     Shift_JIS: 'Shift_JIS (Japanese)',
     'UTF-16': 'UTF-16',
-    CP932: 'CP932 (Windows)',
+    CP932: 'CP932 (Windows JP)',
   };
   return labels[encoding];
 }
 
-/** @deprecated use decodeBytes ? kept for API compatibility */
 export function decodeBuffer(buffer: Uint8Array | number[], encoding: Encoding): string {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   return decodeBytes(bytes, encoding);

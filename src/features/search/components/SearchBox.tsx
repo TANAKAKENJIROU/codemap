@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Search, X, ChevronUp, ChevronDown } from 'lucide-react';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { useSearchStore } from '../../../store/searchStore';
-import { useAnalysisStore } from '../../../store/analysisStore';
+import { useAnalysisStore, CodeFile } from '../../../store/analysisStore';
 import { CodeBlock } from '../../../utils/codeExtractor';
 import type { SearchMatch } from '../../../shared/types';
 
@@ -18,16 +18,40 @@ function collectBlocks(blocks: CodeBlock[]): CodeBlock[] {
   return out;
 }
 
-function searchInBlocks(blocks: CodeBlock[], filePath: string, query: string): SearchMatch[] {
-  const matches: SearchMatch[] = [];
-  const q = query.toLowerCase();
-  if (!q) return matches;
+/** Deepest block covering a line (prefer leaf / control-flow over file). */
+function deepestBlockAtLine(blocks: CodeBlock[], line: number): CodeBlock | null {
+  let best: CodeBlock | null = null;
+  for (const b of collectBlocks(blocks)) {
+    if (line >= b.startLine && line <= b.endLine) {
+      if (
+        !best ||
+        b.endLine - b.startLine < best.endLine - best.startLine ||
+        (b.endLine - b.startLine === best.endLine - best.startLine && b.startLine >= best.startLine)
+      ) {
+        best = b;
+      }
+    }
+  }
+  return best;
+}
 
-  for (const block of collectBlocks(blocks)) {
-    if (block.name.toLowerCase().includes(q) || block.signature?.toLowerCase().includes(q)) {
+function searchInFile(file: CodeFile, query: string): SearchMatch[] {
+  const q = query.toLowerCase().trim();
+  if (!q) return [];
+
+  const matches: SearchMatch[] = [];
+  const seenNodes = new Set<string>();
+  const structure = file.codeStructure || [];
+  const blocks = collectBlocks(structure);
+
+  // 1) Match function / node names & signatures ¨ one hit per node
+  for (const block of blocks) {
+    const hay = `${block.name} ${block.signature || ''} ${block.comment || ''}`.toLowerCase();
+    if (hay.includes(q) && !seenNodes.has(block.id)) {
+      seenNodes.add(block.id);
       matches.push({
-        fileId: filePath,
-        filePath,
+        fileId: file.path,
+        filePath: file.path,
         nodeId: block.id,
         lineNumber: block.startLine,
         column: 0,
@@ -35,23 +59,29 @@ function searchInBlocks(blocks: CodeBlock[], filePath: string, query: string): S
         name: block.name,
       });
     }
-    if (block.body) {
-      const lines = block.body.split('\n');
-      lines.forEach((line, i) => {
-        if (line.toLowerCase().includes(q)) {
-          matches.push({
-            fileId: filePath,
-            filePath,
-            nodeId: block.id,
-            lineNumber: block.startLine + i,
-            column: line.toLowerCase().indexOf(q),
-            text: line.trim().slice(0, 80),
-            name: block.name,
-          });
-        }
-      });
-    }
   }
+
+  // 2) Scan full file text by line ¨ map to deepest covering node
+  const lines = file.content.split(/\r?\n/);
+  lines.forEach((line, i) => {
+    const lineNo = i + 1;
+    const idx = line.toLowerCase().indexOf(q);
+    if (idx < 0) return;
+    const node = structure.length ? deepestBlockAtLine(structure, lineNo) : null;
+    const nodeId = node?.id || `line-${file.path}-${lineNo}`;
+    if (seenNodes.has(nodeId)) return;
+    seenNodes.add(nodeId);
+    matches.push({
+      fileId: file.path,
+      filePath: file.path,
+      nodeId,
+      lineNumber: lineNo,
+      column: idx,
+      text: line.trim().slice(0, 100),
+      name: node?.name || `L${lineNo}`,
+    });
+  });
+
   return matches;
 }
 
@@ -64,25 +94,25 @@ interface SearchBoxProps {
 export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose, onJumpToNode }) => {
   const [localQuery, setLocalQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const debounced = useDebounce(localQuery, 250);
+  const debounced = useDebounce(localQuery, 200);
   const { scope, matches, currentMatchIndex, setQuery, setScope, setMatches, setCurrentMatchIndex, clear } =
     useSearchStore();
   const { files, selectedFile, setSelectedNode, setSelectedFile } = useAnalysisStore();
+  const autoJumped = useRef('');
 
   const runSearch = useCallback(
     (q: string, sc: 'current' | 'all') => {
       setQuery(q);
       if (!q.trim()) {
         setMatches([]);
+        autoJumped.current = '';
         return;
       }
       const targets =
-        sc === 'all' ? files.filter((f) => f.active) : selectedFile ? [selectedFile] : [];
+        sc === 'all' ? files.filter((f) => f.active) : selectedFile ? [selectedFile] : files.filter((f) => f.active);
       const all: SearchMatch[] = [];
       for (const f of targets) {
-        if (f.codeStructure?.length) {
-          all.push(...searchInBlocks(f.codeStructure, f.path, q));
-        }
+        all.push(...searchInFile(f, q));
       }
       setMatches(all);
     },
@@ -101,22 +131,34 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose, onJumpToN
     }
   }, [isOpen]);
 
-  const jump = (index: number) => {
-    if (index < 0 || index >= matches.length) return;
-    setCurrentMatchIndex(index);
-    const m = matches[index];
-    if (selectedFile?.path !== m.filePath) {
-      const fileIdx = files.findIndex((f) => f.path === m.filePath);
-      if (fileIdx >= 0) void setSelectedFile(fileIdx);
-    }
-    setTimeout(() => {
-      const file = useAnalysisStore.getState().files.find((f) => f.path === m.filePath);
-      const blocks = file?.codeStructure ? collectBlocks(file.codeStructure) : [];
-      const node = blocks.find((b) => b.id === m.nodeId);
-      if (node) setSelectedNode(node);
-      onJumpToNode?.(m.nodeId, m.filePath);
-    }, 50);
-  };
+  const jump = useCallback(
+    (index: number) => {
+      if (index < 0 || index >= matches.length) return;
+      setCurrentMatchIndex(index);
+      const m = matches[index];
+      if (selectedFile?.path !== m.filePath) {
+        const fileIdx = files.findIndex((f) => f.path === m.filePath);
+        if (fileIdx >= 0) void setSelectedFile(fileIdx);
+      }
+      setTimeout(() => {
+        const file = useAnalysisStore.getState().files.find((f) => f.path === m.filePath);
+        const blocks = file?.codeStructure ? collectBlocks(file.codeStructure) : [];
+        const node = blocks.find((b) => b.id === m.nodeId);
+        if (node) setSelectedNode(node);
+        onJumpToNode?.(m.nodeId, m.filePath);
+      }, 40);
+    },
+    [matches, selectedFile, files, setSelectedFile, setSelectedNode, setCurrentMatchIndex, onJumpToNode],
+  );
+
+  // Auto-jump to first match when query results arrive
+  useEffect(() => {
+    if (!isOpen || !debounced.trim() || matches.length === 0) return;
+    const key = `${debounced}|${scope}|${matches[0].nodeId}`;
+    if (autoJumped.current === key) return;
+    autoJumped.current = key;
+    jump(0);
+  }, [matches, debounced, scope, isOpen, jump]);
 
   if (!isOpen) return null;
 
@@ -129,7 +171,14 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose, onJumpToN
           type="text"
           value={localQuery}
           onChange={(e) => setLocalQuery(e.target.value)}
-          placeholder="Search code... (Esc to close)"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              if (e.shiftKey) jump(currentMatchIndex - 1);
+              else jump(currentMatchIndex + 1);
+            }
+          }}
+          placeholder="Search text / functionc (Enter next)"
           className="flex-1 min-w-0 px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
         />
         {localQuery && (
@@ -138,6 +187,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose, onJumpToN
             onClick={() => {
               setLocalQuery('');
               clear();
+              autoJumped.current = '';
             }}
             className="p-1 hover:bg-gray-700 rounded"
           >
@@ -154,7 +204,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose, onJumpToN
           <span>
             {matches.length > 0 ? (
               <span className="text-emerald-400">
-                {currentMatchIndex + 1}/{matches.length} matches found
+                {currentMatchIndex + 1}/{matches.length} nodes matched
               </span>
             ) : (
               <span className="text-amber-400">No matches</span>
@@ -178,6 +228,25 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose, onJumpToN
               <ChevronDown size={14} />
             </button>
           </div>
+        </div>
+      )}
+
+      {matches.length > 0 && (
+        <div className="max-h-28 overflow-y-auto space-y-0.5 border border-gray-800 rounded">
+          {matches.slice(0, 40).map((m, i) => (
+            <button
+              key={`${m.nodeId}-${m.lineNumber}-${i}`}
+              type="button"
+              onClick={() => jump(i)}
+              className={`w-full text-left px-2 py-1 text-[10px] font-mono truncate ${
+                i === currentMatchIndex ? 'bg-blue-900/50 text-white' : 'text-gray-400 hover:bg-gray-800'
+              }`}
+            >
+              <span className="text-blue-300">{m.name}</span>
+              <span className="text-gray-600"> L{m.lineNumber}</span>
+              <span className="text-gray-500"> ? {m.text}</span>
+            </button>
+          ))}
         </div>
       )}
 

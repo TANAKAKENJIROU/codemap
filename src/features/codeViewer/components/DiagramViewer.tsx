@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import * as d3 from 'd3';
 import { useAnalysisStore } from '../../../store/analysisStore';
 import {
   generateFishboneDiagram,
@@ -13,8 +12,10 @@ import { useDiagramState } from '../hooks/useDiagramState';
 import { useSearchStore } from '../../../store/searchStore';
 import { Download, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
-const NODE_W = 160;
-const NODE_H = 48;
+const NODE_W = 180;
+const NODE_H = 52;
+const FONT =
+  '"Cascadia Code", Consolas, "Courier New", "Yu Gothic UI", "MS Gothic", Meiryo, monospace';
 
 interface LaidOutBlock extends CodeBlock {
   x: number;
@@ -52,6 +53,24 @@ function findCodeBlock(root: CodeBlock, id: string): CodeBlock | undefined {
   return undefined;
 }
 
+/** Ancestors from root down to node (inclusive). */
+function findAncestorIds(root: CodeBlock, id: string): string[] {
+  const path: string[] = [];
+  const walk = (n: CodeBlock, trail: string[]): boolean => {
+    const next = [...trail, n.id];
+    if (n.id === id) {
+      path.push(...next);
+      return true;
+    }
+    for (const c of n.children || []) {
+      if (walk(c, next)) return true;
+    }
+    return false;
+  };
+  walk(root, []);
+  return path;
+}
+
 function filterCodeByExpanded(blocks: CodeBlock[], isExpanded: (id: string) => boolean): CodeBlock[] {
   return blocks.map((b) => {
     const hasKids = !!(b.children && b.children.length);
@@ -72,8 +91,8 @@ function filterDataByExpanded(node: DiagramNode, isExpanded: (id: string) => boo
 }
 
 function layoutCodeBlocks(root: CodeBlock): LaidOutBlock[] {
-  const H_GAP = 56;
-  const V_GAP = 58;
+  const H_GAP = 72;
+  const V_GAP = 64;
   const out: LaidOutBlock[] = [];
 
   const leafCount = (n: CodeBlock): number => {
@@ -82,7 +101,7 @@ function layoutCodeBlocks(root: CodeBlock): LaidOutBlock[] {
   };
 
   const assign = (n: CodeBlock, depth: number, yCenter: number) => {
-    out.push({ ...n, x: depth * (NODE_W + H_GAP) + 40, y: yCenter });
+    out.push({ ...n, x: depth * (NODE_W + H_GAP) + 48, y: yCenter });
     if (!n.children?.length) return;
     const weights = n.children.map(leafCount);
     const total = weights.reduce((a, b) => a + b, 0);
@@ -94,7 +113,7 @@ function layoutCodeBlocks(root: CodeBlock): LaidOutBlock[] {
     });
   };
 
-  assign(root, 0, Math.max(leafCount(root) * V_GAP, 360) / 2);
+  assign(root, 0, Math.max(leafCount(root) * V_GAP, 400) / 2);
   return out;
 }
 
@@ -148,11 +167,12 @@ function dataSummaryLabel(node: DiagramNode): string {
   return String(node.label);
 }
 
-/** Stop D3 zoom from swallowing expand clicks */
-function stopZoom(e: React.SyntheticEvent) {
-  e.stopPropagation();
-  const ne = e.nativeEvent as Event & { stopImmediatePropagation?: () => void };
-  ne.stopImmediatePropagation?.();
+function codeNodeLabel(node: CodeBlock): string {
+  if (node.type === 'file') return node.name;
+  if (['if', 'else', 'for', 'while', 'try', 'catch'].includes(node.type)) {
+    return node.name.length > 22 ? node.name.slice(0, 20) + '…' : node.name;
+  }
+  return node.name.length > 18 ? node.name.slice(0, 16) + '…' : node.name;
 }
 
 const DiagramViewer: React.FC = () => {
@@ -178,10 +198,19 @@ const DiagramViewer: React.FC = () => {
 
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [zoom, setZoom] = useState(1);
+  const viewportRef = useRef<SVGGElement>(null);
   const [forceLarge, setForceLarge] = useState(false);
-  const zoomBehavior = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const seededKey = useRef('');
+
+  // Manual pan/zoom ? reliable (does not depend on D3 attach timing)
+  const [transform, setTransform] = useState({ x: 40, y: 20, k: 1 });
+  const dragRef = useRef<{ active: boolean; sx: number; sy: number; ox: number; oy: number }>({
+    active: false,
+    sx: 0,
+    sy: 0,
+    ox: 0,
+    oy: 0,
+  });
 
   useEffect(() => {
     setForceLarge(false);
@@ -214,24 +243,33 @@ const DiagramViewer: React.FC = () => {
 
   const fileKey = files.map((f) => `${f.path}:${f.active}`).join('|');
 
-  // Seed expand depth when file set changes
+  // Seed: expand file + all functions/classes/methods (show branch skeleton)
   useEffect(() => {
     if (seededKey.current === fileKey) return;
     seededKey.current = fileKey;
 
     if (codeRootRaw) {
-      const ids = collectIds([codeRootRaw]);
-      // Expand first two levels by default
-      const shallow = ids.filter((id) => {
-        const depth = (id.match(/[-.[]/g) || []).length;
-        return depth <= 2 || id === 'project-root' || id.startsWith('multifile-');
-      });
-      expandAll(shallow.length ? shallow.slice(0, 80) : ids.slice(0, 40));
+      const ids: string[] = [];
+      const walk = (n: CodeBlock, depth: number) => {
+        ids.push(n.id);
+        // Expand structural nodes fully; control-flow one level deep by default
+        const isStructural = ['file', 'class', 'function', 'method', 'arrow'].includes(n.type);
+        if (isStructural || depth < 2) {
+          n.children?.forEach((c) => walk(c, depth + 1));
+        }
+      };
+      walk(codeRootRaw, 0);
+      // Also always expand first-level children of each function for branch overview
+      const all = collectIds([codeRootRaw]);
+      const funcs = all.filter((id) => /^(func|method|arrow|class|file|project|multifile)/.test(id));
+      expandAll([...new Set([...ids, ...funcs])].slice(0, 200));
+      setTransform({ x: 40, y: 20, k: 0.85 });
       return;
     }
     if (fishboneRaw) {
       const ids = collectDataIds(fishboneRaw);
-      expandAll(ids.filter((id) => (id.match(/\./g) || []).length <= 1).slice(0, 40));
+      expandAll(ids.filter((id) => (id.match(/\./g) || []).length <= 1).slice(0, 50));
+      setTransform({ x: 40, y: 20, k: 0.9 });
     }
   }, [fileKey, codeRootRaw, fishboneRaw, expandAll]);
 
@@ -260,55 +298,63 @@ const DiagramViewer: React.FC = () => {
   const bounds = useMemo(() => {
     const nodes = isCodeMode ? laidOutCode : dataNodes.map((n) => ({ x: n.x || 0, y: n.y || 0 }));
     if (!nodes.length) return { w: 800, h: 600, minY: 0 };
-    const maxX = Math.max(...nodes.map((n) => n.x + NODE_W)) + 60;
-    const maxY = Math.max(...nodes.map((n) => n.y + NODE_H)) + 60;
+    const maxX = Math.max(...nodes.map((n) => n.x + NODE_W)) + 80;
+    const maxY = Math.max(...nodes.map((n) => n.y + NODE_H)) + 80;
     const minY = Math.min(...nodes.map((n) => n.y));
-    return { w: Math.max(maxX, 800), h: Math.max(maxY - Math.min(minY, 0) + 80, 500), minY };
+    return { w: Math.max(maxX, 800), h: Math.max(maxY - Math.min(minY, 0) + 100, 500), minY };
   }, [isCodeMode, laidOutCode, dataNodes]);
 
-  // Attach zoom once
+  // Wheel zoom toward cursor + prevent page scroll
   useEffect(() => {
-    if (!svgRef.current) return;
-    const svg = d3.select(svgRef.current);
-    const g = svg.select<SVGGElement>('g.viewport');
-    const zb = d3
-      .zoom<SVGSVGElement, unknown>()
-      .scaleExtent([0.15, 3])
-      .filter((event) => {
-        // Ignore zoom/drag when interacting with expand controls
-        const t = event.target as Element | null;
-        if (t?.closest?.('[data-expand-btn]')) return false;
-        // Allow wheel always; drag only with primary button without ctrl
-        if (event.type === 'wheel') return true;
-        return !event.ctrlKey && event.button === 0;
-      })
-      .on('zoom', (e) => {
-        g.attr('transform', e.transform);
-        setZoom(e.transform.k);
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      setTransform((t) => {
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        const nextK = Math.min(3, Math.max(0.12, t.k * factor));
+        // Zoom around mouse
+        const x = mx - ((mx - t.x) * nextK) / t.k;
+        const y = my - ((my - t.y) * nextK) / t.k;
+        return { x, y, k: nextK };
       });
-    svg.call(zb);
-    zoomBehavior.current = zb;
-    return () => {
-      svg.on('.zoom', null);
     };
-  }, []);
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [isCodeMode, !!fishboneRaw, !!codeRootRaw]);
 
+  // Search: expand ancestors + pan to match
   useEffect(() => {
     const m = matches[currentMatchIndex];
-    if (!m) return;
-    expandNode(m.nodeId);
-    allNodeIds.filter((id) => m.nodeId.startsWith(id) || id === 'project-root').forEach(expandNode);
-  }, [currentMatchIndex, matches, expandNode, allNodeIds]);
+    if (!m || !codeRootRaw) return;
+    const ancestors = findAncestorIds(codeRootRaw, m.nodeId);
+    ancestors.forEach(expandNode);
+    // Pan after layout tick
+    const t = window.setTimeout(() => {
+      const node = laidOutCode.find((n) => n.id === m.nodeId);
+      if (!node || !containerRef.current) return;
+      const { width, height } = containerRef.current.getBoundingClientRect();
+      const k = transform.k;
+      setTransform((prev) => ({
+        ...prev,
+        x: width / 2 - (node.x + NODE_W / 2) * k,
+        y: height / 2 - (node.y + NODE_H / 2) * k,
+      }));
+    }, 80);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentMatchIndex, matches, codeRootRaw, expandNode, laidOutCode.length]);
 
   const fitView = useCallback(() => {
-    if (!svgRef.current || !containerRef.current || !zoomBehavior.current) return;
+    if (!containerRef.current) return;
     const { width, height } = containerRef.current.getBoundingClientRect();
-    const scale = Math.min(width / bounds.w, height / bounds.h, 1) * 0.9;
+    const scale = Math.min(width / bounds.w, height / Math.max(bounds.h, 1), 1.2) * 0.92;
     const tx = (width - bounds.w * scale) / 2;
-    d3.select(svgRef.current)
-      .transition()
-      .duration(280)
-      .call(zoomBehavior.current.transform, d3.zoomIdentity.translate(tx, 16).scale(scale));
+    const ty = 24 - (bounds.minY < 0 ? bounds.minY * scale : 0);
+    setTransform({ x: Math.max(16, tx), y: ty, k: scale });
   }, [bounds]);
 
   const handleExport = async () => {
@@ -318,15 +364,32 @@ const DiagramViewer: React.FC = () => {
     await window.electronAPI?.exportSvg?.(clone.outerHTML);
   };
 
-  const handleExpandClick = (e: React.MouseEvent, nodeId: string, recursive: boolean) => {
-    stopZoom(e);
-    e.preventDefault();
-    if (recursive) {
-      if (isExpanded(nodeId)) collapseAllRecursive(nodeId, allNodeIds);
-      else expandAllRecursive(nodeId, allNodeIds);
-    } else {
-      toggleNode(nodeId);
-    }
+  const onPointerDown = (e: React.PointerEvent) => {
+    if ((e.target as Element).closest?.('[data-expand-btn]')) return;
+    if ((e.target as Element).closest?.('[data-node]')) return;
+    dragRef.current = {
+      active: true,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: transform.x,
+      oy: transform.y,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!dragRef.current.active) return;
+    const dx = e.clientX - dragRef.current.sx;
+    const dy = e.clientY - dragRef.current.sy;
+    setTransform((t) => ({
+      ...t,
+      x: dragRef.current.ox + dx,
+      y: dragRef.current.oy + dy,
+    }));
+  };
+
+  const onPointerUp = () => {
+    dragRef.current.active = false;
   };
 
   const yOffset = bounds.minY < 0 ? -bounds.minY + 40 : 40;
@@ -338,7 +401,7 @@ const DiagramViewer: React.FC = () => {
       <div className="flex-1 flex items-center justify-center bg-gray-950 text-gray-500">
         <div className="text-center">
           <p className="text-lg font-medium">No data to visualize</p>
-          <p className="text-sm mt-1">Add & check files to build the diagram</p>
+          <p className="text-sm mt-1">Add &amp; check code files to build the fishbone</p>
         </div>
       </div>
     );
@@ -362,26 +425,29 @@ const DiagramViewer: React.FC = () => {
   const renderExpandBtn = (nodeId: string, expanded: boolean) => (
     <g
       data-expand-btn="1"
-      transform="translate(6, 16)"
+      transform="translate(6, 18)"
       style={{ cursor: 'pointer' }}
-      onMouseDown={(e) => stopZoom(e)}
-      onClick={(e) => handleExpandClick(e, nodeId, e.shiftKey)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (e.shiftKey) {
+          if (isExpanded(nodeId)) collapseAllRecursive(nodeId, allNodeIds);
+          else expandAllRecursive(nodeId, allNodeIds);
+        } else {
+          toggleNode(nodeId);
+        }
+      }}
     >
-      <rect
-        width={16}
-        height={16}
-        rx={3}
-        fill={expanded ? '#1d4ed8' : '#374151'}
-        stroke="#93c5fd"
-        strokeWidth={1.2}
-      />
+      <rect width={18} height={18} rx={4} fill={expanded ? '#1d4ed8' : '#374151'} stroke="#93c5fd" strokeWidth={1.2} />
       <text
-        x={8}
-        y={12}
+        x={9}
+        y={13}
         textAnchor="middle"
         fill="#fff"
-        fontSize={13}
+        fontSize={14}
         fontWeight="700"
+        fontFamily={FONT}
         style={{ userSelect: 'none', pointerEvents: 'none' }}
       >
         {expanded ? '\u2212' : '+'}
@@ -395,13 +461,13 @@ const DiagramViewer: React.FC = () => {
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-white truncate">
             {isCodeMode
-              ? `Code Structure (${activeCodeFiles.length} file${activeCodeFiles.length > 1 ? 's' : ''})`
-              : 'Data Fishbone'}
+              ? `Code fishbone (${activeCodeFiles.length} file${activeCodeFiles.length > 1 ? 's' : ''})`
+              : 'Data fishbone'}
           </h2>
           <p className="text-[10px] text-gray-500">
-            {isCodeMode ? `${laidOutCode.length} visible` : `${dataNodes.length} visible`}
+            {isCodeMode ? `${laidOutCode.length} nodes` : `${dataNodes.length} nodes`}
             {' ? '}
-            Click +/? to expand ? Shift+click for recursive
+            Drag to pan ? Wheel to zoom ? +/- expand branches
             {fileLinks.length > 0 && ` ? ${fileLinks.length} cross-file`}
           </p>
         </div>
@@ -422,28 +488,20 @@ const DiagramViewer: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() =>
-              zoomBehavior.current &&
-              svgRef.current &&
-              d3.select(svgRef.current).transition().call(zoomBehavior.current.scaleBy, 1.25)
-            }
+            onClick={() => setTransform((t) => ({ ...t, k: Math.min(3, t.k * 1.2) }))}
             className="p-1.5 hover:bg-gray-800 rounded text-gray-300"
           >
             <ZoomIn size={14} />
           </button>
-          <span className="text-[10px] text-gray-500 w-9 text-center">{Math.round(zoom * 100)}%</span>
+          <span className="text-[10px] text-gray-500 w-9 text-center">{Math.round(transform.k * 100)}%</span>
           <button
             type="button"
-            onClick={() =>
-              zoomBehavior.current &&
-              svgRef.current &&
-              d3.select(svgRef.current).transition().call(zoomBehavior.current.scaleBy, 0.8)
-            }
+            onClick={() => setTransform((t) => ({ ...t, k: Math.max(0.12, t.k / 1.2) }))}
             className="p-1.5 hover:bg-gray-800 rounded text-gray-300"
           >
             <ZoomOut size={14} />
           </button>
-          <button type="button" onClick={fitView} className="p-1.5 hover:bg-gray-800 rounded text-gray-300">
+          <button type="button" onClick={fitView} className="p-1.5 hover:bg-gray-800 rounded text-gray-300" title="Fit">
             <Maximize2 size={14} />
           </button>
           <button
@@ -457,10 +515,18 @@ const DiagramViewer: React.FC = () => {
         </div>
       </div>
 
-      <div ref={containerRef} className="flex-1 overflow-hidden relative">
+      <div
+        ref={containerRef}
+        className="flex-1 overflow-hidden relative touch-none"
+        style={{ cursor: dragRef.current.active ? 'grabbing' : 'grab' }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerLeave={onPointerUp}
+      >
         <svg
           ref={svgRef}
-          className="codemap-diagram w-full h-full cursor-grab active:cursor-grabbing"
+          className="codemap-diagram w-full h-full"
           style={{ background: 'radial-gradient(ellipse at center, #111827 0%, #030712 100%)' }}
         >
           <defs>
@@ -471,7 +537,11 @@ const DiagramViewer: React.FC = () => {
               <feDropShadow dx="0" dy="1" stdDeviation="2" floodOpacity="0.35" />
             </filter>
           </defs>
-          <g className="viewport">
+          <g
+            ref={viewportRef}
+            className="viewport"
+            transform={`translate(${transform.x},${transform.y}) scale(${transform.k})`}
+          >
             {isCodeMode ? (
               <>
                 {codeEdges.map(({ sourceId, targetId }) => {
@@ -502,16 +572,18 @@ const DiagramViewer: React.FC = () => {
                   const orig = codeRootRaw ? findCodeBlock(codeRootRaw, node.id) : undefined;
                   const origHasKids = !!(orig?.children && orig.children.length > 0);
                   const expanded = isExpanded(node.id);
+                  const label = codeNodeLabel(node);
 
                   return (
                     <g
                       key={node.id}
+                      data-node={node.id}
                       transform={`translate(${node.x}, ${node.y + yOffset})`}
                       style={{ cursor: 'pointer' }}
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         if ((e.target as Element).closest?.('[data-expand-btn]')) return;
                         setSelectedNode(node);
-                        if (origHasKids) toggleNode(node.id);
                       }}
                     >
                       <rect
@@ -531,30 +603,27 @@ const DiagramViewer: React.FC = () => {
                         strokeWidth={selected || isSearchCurrent || highlighted ? 2.5 : 1.5}
                         strokeDasharray={node.externalCall && !selected ? '4 2' : undefined}
                         filter="url(#nodeShadow)"
-                        className="transition-all duration-200"
                       />
                       {origHasKids && renderExpandBtn(node.id, expanded)}
                       <text
-                        x={origHasKids ? 28 : NODE_W / 2}
-                        y={20}
+                        x={origHasKids ? 30 : NODE_W / 2}
+                        y={22}
                         textAnchor={origHasKids ? 'start' : 'middle'}
                         fill={selected || isSearchCurrent ? '#fff' : '#e5e7eb'}
                         fontSize={11}
-                        fontFamily="Consolas, monospace"
+                        fontFamily={FONT}
                         fontWeight="600"
                         style={{ pointerEvents: 'none' }}
                       >
-                        {node.name.length > (origHasKids ? 14 : 17)
-                          ? `${node.name.slice(0, origHasKids ? 12 : 15)}…`
-                          : node.name}
+                        {label}
                       </text>
                       <text
                         x={NODE_W / 2}
-                        y={38}
+                        y={40}
                         textAnchor="middle"
                         fill="#9ca3af"
                         fontSize={9}
-                        fontFamily="Consolas, monospace"
+                        fontFamily={FONT}
                         style={{ pointerEvents: 'none' }}
                       >
                         {node.type}
@@ -604,12 +673,13 @@ const DiagramViewer: React.FC = () => {
                   return (
                     <g
                       key={node.id}
+                      data-node={node.id}
                       transform={`translate(${node.x || 0}, ${(node.y || 0) + yOffset})`}
                       style={{ cursor: 'pointer' }}
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         if ((e.target as Element).closest?.('[data-expand-btn]')) return;
                         setSelectedNode(node);
-                        if (rawHasKids) toggleNode(node.id);
                       }}
                     >
                       <rect
@@ -620,21 +690,20 @@ const DiagramViewer: React.FC = () => {
                         stroke={node.color || '#3b82f6'}
                         strokeWidth={selected ? 2.5 : 1.5}
                         filter="url(#nodeShadow)"
-                        className="transition-all duration-200"
                       />
                       {rawHasKids && renderExpandBtn(node.id, expanded)}
                       <text
-                        x={rawHasKids ? 28 : NODE_W / 2}
+                        x={rawHasKids ? 30 : NODE_W / 2}
                         y={NODE_H / 2 + 1}
                         textAnchor={rawHasKids ? 'start' : 'middle'}
                         dominantBaseline="middle"
                         fill={selected ? '#fff' : '#e5e7eb'}
                         fontSize={11}
-                        fontFamily="Consolas, monospace"
+                        fontFamily={FONT}
                         style={{ pointerEvents: 'none' }}
                       >
-                        {label.length > (rawHasKids ? 14 : 17)
-                          ? `${label.slice(0, rawHasKids ? 12 : 15)}…`
+                        {label.length > (rawHasKids ? 16 : 20)
+                          ? `${label.slice(0, rawHasKids ? 14 : 18)}…`
                           : label}
                       </text>
                     </g>
@@ -646,7 +715,7 @@ const DiagramViewer: React.FC = () => {
         </svg>
 
         {fileLinks.length > 0 && (
-          <div className="absolute bottom-2 left-2 right-2 max-h-20 overflow-y-auto bg-gray-900/90 border border-gray-700 rounded px-2 py-1.5 text-[10px]">
+          <div className="absolute bottom-2 left-2 right-2 max-h-20 overflow-y-auto bg-gray-900/90 border border-gray-700 rounded px-2 py-1.5 text-[10px] pointer-events-none">
             <p className="text-amber-400 font-semibold mb-0.5">Cross-file</p>
             {fileLinks.slice(0, 6).map((d, i) => (
               <p key={i} className="text-gray-400 font-mono truncate">

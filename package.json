@@ -1,6 +1,6 @@
 {
   "name": "codemap",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "productName": "CodeMap",
   "description": "Visualize code structure, cross-file links, and multi-format data ? 100% offline",
   "main": "dist/electron/main.js",
@@ -70,6 +70,7 @@
   "type": "commonjs",
   "dependencies": {
     "d3": "^7.9.0",
+    "iconv-lite": "^0.7.3",
     "js-yaml": "^5.2.2",
     "lucide-react": "^1.27.0",
     "papaparse": "^5.5.4",
