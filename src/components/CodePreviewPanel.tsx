@@ -143,7 +143,7 @@ const CodePreviewPanel: React.FC = () => {
       }
       const ok = await updateNodeBody(path, id, draft);
       if (!ok) {
-        setSaveError('Save failed ? check file permissions / console');
+        setSaveError('Save failed - check file permissions / console');
         return;
       }
       setEditing(false);
@@ -175,7 +175,7 @@ const CodePreviewPanel: React.FC = () => {
       <div className="px-3 py-2 border-b border-gray-700 shrink-0 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-white">Function detail</h2>
-          <p className="text-[10px] text-gray-500 mt-0.5">Edit: Tab indent ? Ctrl+/ comment ? Ctrl+S save</p>
+          <p className="text-[10px] text-gray-500 mt-0.5">Edit: Tab indent | Ctrl+/ comment | Ctrl+S save</p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {!!prettyJsonText && (
@@ -250,7 +250,7 @@ const CodePreviewPanel: React.FC = () => {
                 {relatedDeps.map((d, i) => (
                   <p key={i} className="text-[10px] text-gray-300">
                     {d.type === 'call' && d.fromFunction
-                      ? `${d.fromFunction} ¨ ${d.functionName}`
+                      ? `${d.fromFunction} -> ${d.functionName}`
                       : `${d.functionName}()`}{' '}
                     | {d.from.split(/[\\/]/).pop()} {'->'} {d.to.split(/[\\/]/).pop()}
                     <span className="text-gray-500"> ({d.type})</span>
@@ -451,7 +451,7 @@ const CodePreviewPanel: React.FC = () => {
                 style={{ fontFamily: FONT, background: 'var(--cm-code-bg)' }}
               >
                 {prettyJsonText.slice(0, 4000)}
-                {prettyJsonText.length > 4000 ? '\nc' : ''}
+                {prettyJsonText.length > 4000 ? '\n...' : ''}
               </pre>
             )}
           </div>

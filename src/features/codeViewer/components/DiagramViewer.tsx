@@ -21,7 +21,7 @@ const NODE_W = NODE_W_MIN;
 const NODE_H = 64;
 /** Wide gap between file groups so regions stay distinct */
 const COL_GAP = 160;
-/** Use shared CSS stack ? never SVG textLength (that stretches glyphs) */
+/** Use shared CSS stack - never SVG textLength (that stretches glyphs) */
 const FONT = 'var(--font-ui)';
 const FILE_COLORS = ['#3b82f6', '#a855f7', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
@@ -216,7 +216,7 @@ function codeNodeLabel(node: CodeBlock): string {
     .trim();
   // Keep diagram labels readable; full name stays in <title> / Details
   if (raw.length <= 42) return raw;
-  return `${raw.slice(0, 41)}c`;
+  return `${raw.slice(0, 41)}...`;
 }
 
 function stubFileRoot(path: string, content: string, formatHint?: string): CodeBlock {
@@ -509,11 +509,30 @@ const DiagramViewer: React.FC = () => {
       const rect = el.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
-      setTransform((t) => {
-        const factor = e.deltaY < 0 ? 1.12 : 0.89;
-        const nextK = Math.min(3.5, Math.max(0.08, t.k * factor));
-        return { k: nextK, x: mx - ((mx - t.x) * nextK) / t.k, y: my - ((my - t.y) * nextK) / t.k };
-      });
+
+      // Ctrl/Meta + wheel = zoom toward cursor
+      if (e.ctrlKey || e.metaKey) {
+        setTransform((t) => {
+          const factor = e.deltaY < 0 ? 1.12 : 0.89;
+          const nextK = Math.min(3.5, Math.max(0.08, t.k * factor));
+          return {
+            k: nextK,
+            x: mx - ((mx - t.x) * nextK) / t.k,
+            y: my - ((my - t.y) * nextK) / t.k,
+          };
+        });
+        return;
+      }
+
+      // Shift + wheel = horizontal pan (use deltaY when trackpad sends vertical)
+      if (e.shiftKey) {
+        const dx = e.deltaX !== 0 ? e.deltaX : e.deltaY;
+        setTransform((t) => ({ ...t, x: t.x - dx }));
+        return;
+      }
+
+      // Plain wheel = vertical pan (also honor trackpad horizontal delta)
+      setTransform((t) => ({ ...t, x: t.x - e.deltaX, y: t.y - e.deltaY }));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -524,7 +543,7 @@ const DiagramViewer: React.FC = () => {
     if (!m || !isCodeMode) return;
     const rawId = m.nodeId.includes('::') ? m.nodeId.split('::').slice(1).join('::') : m.nodeId;
     const jumpKey = `${currentMatchIndex}|${m.filePath}|${m.nodeId}|${m.lineNumber}`;
-    // Only pan once per match navigation ? do not re-run on every layout/zoom change
+    // Only pan once per match navigation - do not re-run on every layout/zoom change
     if (searchJumpKey.current === jumpKey) return;
     searchJumpKey.current = jumpKey;
 
@@ -657,7 +676,7 @@ const DiagramViewer: React.FC = () => {
           );
         if (!caller || !callee || caller.id === callee.id) continue;
         const label = dep.fromFunction
-          ? `${dep.fromFunction.split('.').pop()} ¨ ${short}`
+          ? `${dep.fromFunction.split('.').pop()} -> ${short}`
           : `${short}()`;
         links.push({
           x1: caller.x + caller.w,
@@ -672,7 +691,7 @@ const DiagramViewer: React.FC = () => {
     return links;
   }, [crossFileDependencies, laidOutCode, prefixedRoots.size]);
 
-  // No checked files ¨ blank canvas
+  // No checked files -> blank canvas
   if (activeFiles.length === 0) {
     return <div className="flex-1 bg-gray-950 min-w-0" />;
   }
@@ -725,23 +744,45 @@ const DiagramViewer: React.FC = () => {
           }
         }}
       >
-        {/* Todiagram-style: transparent circle on the right edge ? instant expand/collapse, no popup */}
+        {/* Expand/collapse: geometrically centered +/- inside circle */}
         <circle cx={0} cy={0} r={8} fill="var(--cm-node-fill)" stroke="var(--cm-node-text)" strokeWidth={1.25} opacity={0.95} />
-        <text
-          x={0}
-          y={0}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fill="var(--cm-node-text)"
-          fontSize={12}
-          fontWeight="700"
-          fontFamily={FONT}
-          style={{ pointerEvents: 'none' }}
-        >
-          {expanded ? '\u2212' : '+'}
-        </text>
+        {expanded ? (
+          <line
+            x1={-4}
+            y1={0}
+            x2={4}
+            y2={0}
+            stroke="var(--cm-node-text)"
+            strokeWidth={2}
+            strokeLinecap="round"
+            style={{ pointerEvents: 'none' }}
+          />
+        ) : (
+          <>
+            <line
+              x1={-4}
+              y1={0}
+              x2={4}
+              y2={0}
+              stroke="var(--cm-node-text)"
+              strokeWidth={2}
+              strokeLinecap="round"
+              style={{ pointerEvents: 'none' }}
+            />
+            <line
+              x1={0}
+              y1={-4}
+              x2={0}
+              y2={4}
+              stroke="var(--cm-node-text)"
+              strokeWidth={2}
+              strokeLinecap="round"
+              style={{ pointerEvents: 'none' }}
+            />
+          </>
+        )}
         {!expanded && childN > 0 && (
-          <title>{`${childN} children ? click to expand`}</title>
+          <title>{`${childN} children - click to expand`}</title>
         )}
       </g>
     );
@@ -758,7 +799,8 @@ const DiagramViewer: React.FC = () => {
             {laidOutCode.length} nodes
             {crossLinks.length > 0 && ` | ${crossLinks.length} cross-file`}
             {hiddenList.length > 0 && ` | ${hiddenList.length} hidden`}
-            {' | '}Click +/- to expand/collapse children (Shift+click = recursive)
+            {' | '}Click +/- to expand/collapse (Shift+click = recursive)
+            {' | '}Wheel: pan | Ctrl+wheel: zoom | Shift+wheel: pan X
           </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -973,7 +1015,7 @@ const DiagramViewer: React.FC = () => {
                     <text x={nw / 2} y={NODE_H / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill="#e5e7eb" fontSize={13} fontFamily={FONT} style={{ pointerEvents: 'none' }}>
                       {(() => {
                         const raw = String(node.label).replace(/\s+/g, ' ').trim();
-                        return raw.length > 36 ? `${raw.slice(0, 35)}c` : raw;
+                        return raw.length > 36 ? `${raw.slice(0, 35)}...` : raw;
                       })()}
                     </text>
                   </g>

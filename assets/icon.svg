@@ -1,25 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="tip" x1="50%" y1="40%" x2="50%" y2="100%">
-      <stop offset="0%" stop-color="#EA4335" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#EA4335"/>
-    </linearGradient>
-    <clipPath id="pin">
-      <path d="M256 18c-98 0-178 80-178 178 0 128 178 298 178 298s178-170 178-298C434 98 354 18 256 18z"/>
-    </clipPath>
+    <clipPath id="pin"><path d="M256 8C148 8 60 96 60 204c0 140 196 300 196 300s196-160 196-300C452 96 364 8 256 8z"/></clipPath>
   </defs>
   <g clip-path="url(#pin)">
-    <rect x="78" y="18" width="178" height="178" fill="#4285F4"/>
-    <rect x="256" y="18" width="178" height="178" fill="#EA4335"/>
-    <rect x="78" y="196" width="178" height="300" fill="#34A853"/>
-    <rect x="256" y="196" width="178" height="300" fill="#FBBC05"/>
-    <rect x="78" y="280" width="356" height="250" fill="url(#tip)"/>
+    <rect x="60" y="8" width="196" height="196" fill="#4285F4"/>
+    <rect x="256" y="8" width="196" height="196" fill="#EA4335"/>
+    <rect x="60" y="204" width="196" height="308" fill="#34A853"/>
+    <rect x="256" y="204" width="196" height="308" fill="#FBBC05"/>
+    <rect x="60" y="300" width="392" height="220" fill="#EA4335" opacity=".85"/>
   </g>
-  <path fill="none" stroke="#ffffff" stroke-opacity=".25" stroke-width="6"
-        d="M256 18c-98 0-178 80-178 178 0 128 178 298 178 298s178-170 178-298C434 98 354 18 256 18z"/>
-  <circle cx="256" cy="196" r="92" fill="#1A73E8"/>
-  <circle cx="256" cy="196" r="84" fill="#1254BE"/>
-  <path fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round"
-        d="M318 140c-34-34-90-34-124 0s-34 90 0 124 90 34 124 0"/>
+  <circle cx="256" cy="184" r="100" fill="#1565C0"/>
+  <circle cx="256" cy="184" r="90" fill="#0D47A1"/>
+  <path fill="none" stroke="#FFFFFF" stroke-width="52" stroke-linecap="round"
+        d="M330 118c-40-40-106-40-146 0s-40 106 0 146 106 40 146 0"/>
 </svg>

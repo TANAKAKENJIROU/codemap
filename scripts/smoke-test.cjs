@@ -146,7 +146,7 @@ async function main() {
   for (const [file, expected] of formatCases) {
     const content = fs.readFileSync(path.join(fixtures, file), 'utf-8');
     const got = detectFormat(content, file);
-    assert(got === expected, `${file} Å® ${expected} (got ${got})`);
+    assert(got === expected, `${file} -> ${expected} (got ${got})`);
   }
 
   console.log('\n=== Parse Smoke ===');
@@ -175,14 +175,14 @@ async function main() {
   console.log('\n=== Encoding Detection ===');
   {
     const utf8 = fs.readFileSync(path.join(fixtures, 'data.json'));
-    assert(detectEncoding(new Uint8Array(utf8), 'data.json') === 'UTF-8', 'data.json Å® UTF-8');
+    assert(detectEncoding(new Uint8Array(utf8), 'data.json') === 'UTF-8', 'data.json -> UTF-8');
   }
   {
     const sjisPath = path.join(fixtures, 'japanese_sjis.txt');
     if (fs.existsSync(sjisPath)) {
       const buf = fs.readFileSync(sjisPath);
       const enc = detectEncoding(new Uint8Array(buf), 'japanese_sjis.txt');
-      assert(enc === 'CP932', `japanese_sjis.txt (no charset) Å® CP932 (got ${enc})`);
+      assert(enc === 'CP932', `japanese_sjis.txt (no charset) -> CP932 (got ${enc})`);
       const text = iconv.decode(buf, 'cp932');
       const hasJP =
         text.includes('\u30c6\u30b9\u30c8') ||
@@ -198,7 +198,7 @@ async function main() {
     if (fs.existsSync(utf16Path)) {
       const buf = fs.readFileSync(utf16Path);
       const enc = detectEncoding(new Uint8Array(buf), 'utf16_test.txt');
-      assert(enc === 'UTF-16', `utf16_test.txt Å® UTF-16 (got ${enc})`);
+      assert(enc === 'UTF-16', `utf16_test.txt -> UTF-16 (got ${enc})`);
     } else {
       assert(false, 'utf16_test.txt missing');
     }
@@ -208,16 +208,16 @@ async function main() {
     if (fs.existsSync(aspxPath)) {
       const buf = fs.readFileSync(aspxPath);
       const enc = detectEncoding(new Uint8Array(buf), aspxPath);
-      assert(enc === 'CP932', `4204 aspx (no charset) Å® CP932 (got ${enc})`);
+      assert(enc === 'CP932', `4204 aspx (no charset) -> CP932 (got ${enc})`);
       const text = iconv.decode(buf, enc === 'CP932' ? 'cp932' : 'utf8');
-      assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx decoded text contains ÉtÉäÅ[');
+      assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx decoded text contains freegana');
     } else {
       assert(false, '4204/product_left_result.aspx missing');
     }
   }
   {
     const declared = Buffer.from('<?xml version="1.0" encoding="Shift_JIS"?><root/>', 'utf8');
-    assert(detectEncoding(new Uint8Array(declared), 'x.xml') === 'CP932', 'declared Shift_JIS Å® CP932');
+    assert(detectEncoding(new Uint8Array(declared), 'x.xml') === 'CP932', 'declared Shift_JIS -> CP932');
   }
 
   console.log(`\n=== Result: ${passed} passed, ${failed} failed ===\n`);

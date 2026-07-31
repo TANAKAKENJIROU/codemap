@@ -47,10 +47,10 @@ function section(title: string) {
 section('Encoding detect / roundtrip');
 {
   const utf8 = fs.readFileSync(path.join(fixtures, 'data.json'));
-  assert(detectEncoding(new Uint8Array(utf8)) === 'UTF-8', 'data.json → UTF-8');
+  assert(detectEncoding(new Uint8Array(utf8)) === 'UTF-8', 'data.json -> UTF-8');
 
   const declared = Buffer.from('<?xml version="1.0" encoding="Shift_JIS"?><a/>', 'utf8');
-  assert(detectEncoding(new Uint8Array(declared)) === 'CP932', 'declared Shift_JIS → CP932');
+  assert(detectEncoding(new Uint8Array(declared)) === 'CP932', 'declared Shift_JIS -> CP932');
 
   const bomUtf8 = Buffer.from([0xef, 0xbb, 0xbf, 0x41]);
   assert(detectEncoding(new Uint8Array(bomUtf8)) === 'UTF-8', 'UTF-8 BOM');
@@ -59,7 +59,7 @@ section('Encoding detect / roundtrip');
   assert(detectEncoding(new Uint8Array(bomUtf16)) === 'UTF-16', 'UTF-16 LE BOM');
 
   const noDecl = Buffer.from('hello world', 'utf8');
-  assert(detectEncoding(new Uint8Array(noDecl)) === 'UTF-8', 'no charset → UTF-8');
+  assert(detectEncoding(new Uint8Array(noDecl)) === 'UTF-8', 'no charset -> UTF-8');
 
   const jp = '\u65e5\u672c\u8a9e\u30c6\u30b9\u30c8';
   for (const enc of ['UTF-8', 'CP932', 'Shift_JIS'] as const) {
@@ -71,7 +71,7 @@ section('Encoding detect / roundtrip');
   const sjisPath = path.join(fixtures, 'japanese_sjis.txt');
   if (fs.existsSync(sjisPath)) {
     const buf = fs.readFileSync(sjisPath);
-    assert(detectEncoding(new Uint8Array(buf)) === 'CP932', 'sjis fixture without charset → CP932 heuristic');
+    assert(detectEncoding(new Uint8Array(buf)) === 'CP932', 'sjis fixture without charset -> CP932 heuristic');
     const text = decodeBytes(new Uint8Array(buf), 'CP932');
     assert(text.length > 0 && !text.includes('\uFFFD') && text.includes('\u30c6\u30b9\u30c8'), 'auto CP932 decode sjis fixture');
   }
@@ -79,9 +79,9 @@ section('Encoding detect / roundtrip');
   const aspxPath = path.join(fixtures, '4204', 'product_left_result.aspx');
   if (fs.existsSync(aspxPath)) {
     const buf = fs.readFileSync(aspxPath);
-    assert(detectEncoding(new Uint8Array(buf)) === 'CP932', '4204 aspx without charset → CP932 heuristic');
+    assert(detectEncoding(new Uint8Array(buf)) === 'CP932', '4204 aspx without charset -> CP932 heuristic');
     const text = decodeBytes(new Uint8Array(buf), 'CP932');
-    assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx shows フリー');
+    assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx shows freegana');
   }
 }
 
@@ -106,7 +106,7 @@ section('Cross-file strict path links');
 
   assert(
     deps.some((d) => d.from === a && d.to === b && d.type === 'import'),
-    'a.ts → b.ts via import path',
+    'a.ts -> b.ts via import path',
   );
   assert(
     deps.some(
@@ -117,7 +117,7 @@ section('Cross-file strict path links');
         d.functionName === 'foo' &&
         d.fromFunction === 'use',
     ),
-    'a.ts use() → b.ts foo() call link when import exists',
+    'a.ts use() -> b.ts foo() call link when import exists',
   );
   assert(
     !deps.some((d) => d.from === a && d.to === c),
@@ -154,7 +154,7 @@ section('Cross-file strict path links');
   fs.mkdirSync(path.dirname(other), { recursive: true });
   fs.writeFileSync(other, `export function foo(){}\n`);
   const loose = resolvePathReference('b.ts', path.join(dir, 'x', 'y.ts'), [a, b, other]);
-  // from x/y.ts bare b.ts → x/b.ts which does not exist; must not match sub/b.ts or root b.ts by basename alone
+  // from x/y.ts bare b.ts -> x/b.ts which does not exist; must not match sub/b.ts or root b.ts by basename alone
   assert(loose === null, 'bare basename does not fuzzy-match distant files');
 
   const sameDir = resolvePathReference('./b', a, [a, b, c]);

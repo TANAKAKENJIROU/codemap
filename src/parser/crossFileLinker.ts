@@ -71,7 +71,7 @@ export function resolvePathReference(
     add(resolveRelative(fromDir, ref));
     add(ref);
   } else {
-    // Bare filename ¨ only same-directory neighbor
+    // Bare filename -> only same-directory neighbor
     add(fromDir ? `${fromDir}/${ref}` : ref);
   }
 
@@ -98,7 +98,7 @@ export function resolvePathReference(
   return null;
 }
 
-/** Collect file-path references from source (imports, includes, CodeBehind, Src, c). */
+/** Collect file-path references from source (imports, includes, CodeBehind, Src, ...). */
 function collectPathRefs(content: string): { ref: string; index: number }[] {
   const refs: { ref: string; index: number }[] = [];
   const patterns: RegExp[] = [
@@ -127,8 +127,8 @@ function collectPathRefs(content: string): { ref: string; index: number }[] {
 
 /**
  * Cross-file links:
- * 1) Path refs (import/require/INCLUDE/c) ¨ type 'import'
- * 2) If A¨B path link exists AND A calls a function exported by B ¨ type 'call'
+ * 1) Path refs (import/require/INCLUDE/...) -> type 'import'
+ * 2) If A->B path link exists AND A calls a function exported by B -> type 'call'
  */
 export function analyzeCrossFileDependencies(
   files: Array<{ path: string; content: string }>,

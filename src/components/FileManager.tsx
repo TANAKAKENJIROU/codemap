@@ -5,7 +5,7 @@ import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.20';
+const APP_VERSION = '3.2.21';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -156,7 +156,7 @@ const FileManager: React.FC = () => {
           <img
             src={appLogo}
             alt="CodeMap"
-            className="w-14 h-14 object-contain shrink-0 drop-shadow-md"
+            className="w-16 h-16 object-contain shrink-0 drop-shadow-md"
             draggable={false}
           />
           <div>

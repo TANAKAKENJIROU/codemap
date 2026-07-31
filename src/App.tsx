@@ -21,7 +21,7 @@ const App: React.FC = () => {
     left.setWidth(Math.min(Math.max(left.min, left.width + delta), Math.max(left.min, maxLeft)));
   };
   const resizeRight = (delta: number) => {
-    // Handle sits on the left edge of the right panel: drag right ¨ shrink
+    // Handle sits on the left edge of the right panel: drag right -> shrink
     const maxRight = window.innerWidth - (left.collapsed ? 32 : left.width) - HANDLE * 2 - MIN_CENTER;
     right.setWidth(Math.min(Math.max(right.min, right.width - delta), Math.max(right.min, maxRight)));
   };

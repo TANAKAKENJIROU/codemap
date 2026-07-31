@@ -44,7 +44,7 @@ function searchInFile(file: CodeFile, query: string): SearchMatch[] {
   const structure = file.codeStructure || [];
   const blocks = collectBlocks(structure);
 
-  // Prefer line-order hits from source (top ¨ bottom), then fill from structure names
+  // Prefer line-order hits from source (top -> bottom), then fill from structure names
   const lines = file.content.split(/\r?\n/);
   lines.forEach((line, i) => {
     const lineNo = i + 1;
@@ -90,7 +90,7 @@ interface SearchBoxProps {
   onClose: () => void;
 }
 
-/** Bottom-docked search: click result ¨ jump + highlight immediately */
+/** Bottom-docked search: click result -> jump + highlight immediately */
 export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
   const [localQuery, setLocalQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -187,7 +187,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
               jump(e.shiftKey ? currentMatchIndex - 1 : currentMatchIndex + 1);
             }
           }}
-          placeholder="Search functions / textc Enter = next"
+          placeholder="Search functions / text... Enter = next"
           className="flex-1 min-w-0 px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
           style={{ fontFamily: FONT }}
         />
