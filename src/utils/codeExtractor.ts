@@ -31,17 +31,32 @@ export interface CodeBlock {
   externalCall?: boolean;
 }
 
-export type ExtractLanguage = 'typescript' | 'javascript' | 'python' | 'csharp' | 'aspx';
+export type ExtractLanguage =
+  | 'typescript'
+  | 'javascript'
+  | 'python'
+  | 'csharp'
+  | 'aspx'
+  | 'java'
+  | 'html'
+  | 'css';
 
 export function detectExtractLanguage(filePath: string, formatHint?: string): ExtractLanguage {
   if (formatHint === 'py' || formatHint === 'python') return 'python';
   if (formatHint === 'cs' || formatHint === 'csharp' || formatHint === 'aspx') return 'csharp';
+  if (formatHint === 'java') return 'java';
+  if (formatHint === 'html' || formatHint === 'htm') return 'html';
+  if (formatHint === 'css') return 'css';
   if (formatHint === 'ts' || formatHint === 'tsx' || formatHint === 'typescript') return 'typescript';
   if (formatHint === 'js' || formatHint === 'jsx' || formatHint === 'javascript') return 'javascript';
-  const p = filePath.toLowerCase();
+  const p = filePath.toLowerCase().replace(/^untitled:\/\//i, '');
   if (p.endsWith('.py')) return 'python';
-  if (p.endsWith('.cs') || p.endsWith('.aspx')) return 'csharp';
+  if (p.endsWith('.cs') || p.endsWith('.aspx') || p.endsWith('.ascx')) return 'csharp';
+  if (p.endsWith('.java')) return 'java';
+  if (p.endsWith('.html') || p.endsWith('.htm')) return 'html';
+  if (p.endsWith('.css')) return 'css';
   if (p.endsWith('.ts') || p.endsWith('.tsx')) return 'typescript';
+  if (p.endsWith('.js') || p.endsWith('.jsx') || p.endsWith('.mjs') || p.endsWith('.cjs')) return 'javascript';
   return 'javascript';
 }
 
@@ -54,12 +69,21 @@ export function extractCodeStructure(content: string, filePath: string, formatHi
     blocks = extractPythonStructure(content, lines, filePath);
   } else if (lang === 'csharp') {
     blocks = extractCSharpStructure(content, lines, filePath);
+  } else if (lang === 'java') {
+    blocks = extractJavaStructure(content, lines, filePath);
+  } else if (lang === 'html') {
+    blocks = extractHtmlStructure(content, lines, filePath);
+  } else if (lang === 'css') {
+    blocks = extractCssStructure(content, lines, filePath);
   } else {
     blocks = extractJSStructure(content, lines, filePath, lang);
   }
 
   // Capture orphan comments/code between structural nodes (attach below or new nodes)
-  blocks = fillStructureGaps(blocks, lines, filePath, lang);
+  // HTML/CSS already form a complete outline ? skip gap merge
+  if (lang !== 'html' && lang !== 'css') {
+    blocks = fillStructureGaps(blocks, lines, filePath, lang);
+  }
 
   // Always expose a file root with FULL body so detail panel never truncates
   if (!blocks.length) {
@@ -1198,6 +1222,221 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
       file: filePath,
       language: 'csharp',
       body: content,
+    },
+  ];
+}
+
+/** Java: classes / methods (brace language, similar to C#). */
+function extractJavaStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+  const blocks: CodeBlock[] = [];
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
+
+  const classRe =
+    /(?:public|protected|private)?\s*(?:static\s+|final\s+|abstract\s+|sealed\s+)*(?:class|interface|enum)\s+(\w+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = classRe.exec(content)) !== null) {
+    const name = match[1];
+    const startLine = lineAt(content, match.index);
+    const bracePos = findOpeningBrace(content, match.index + match[0].length);
+    if (bracePos < 0) continue;
+    const endLine = findBlockEnd(content, bracePos + 1);
+    const id = `class-${name}-${startLine}`;
+    const body = extractBlockCode(lines, startLine, endLine);
+
+    const methodRe =
+      /(?:(?:public|private|protected)\s+)?(?:static\s+|final\s+|synchronized\s+|abstract\s+|native\s+)*(?:[\w.<>\[\]]+\s+)+(\w+)\s*\(([^)]*)\)\s*(?:throws\s+[^{]+)?\{/g;
+    const methods: CodeBlock[] = [];
+    const regionStart = offsetAtLineStart(content, startLine);
+    const regionEnd = offsetAfterLine(content, endLine);
+    const region = content.slice(regionStart, regionEnd);
+    let m: RegExpExecArray | null;
+    methodRe.lastIndex = 0;
+    while ((m = methodRe.exec(region)) !== null) {
+      if (m[1] === name) continue;
+      const absIndex = regionStart + m.index;
+      const mStart = lineAt(content, absIndex);
+      if (mStart <= startLine || mStart >= endLine) continue;
+      const mBrace = findOpeningBrace(content, absIndex + m[0].length);
+      if (mBrace < 0 || mBrace > regionEnd) continue;
+      const mEnd = findBlockEnd(content, mBrace + 1);
+      const mid = `method-${name}.${m[1]}-${mStart}`;
+      const mBody = extractBlockCode(lines, mStart, mEnd);
+      methods.push({
+        id: mid,
+        type: 'method',
+        name: `${name}.${m[1]}`,
+        startLine: mStart,
+        endLine: mEnd,
+        signature: `${m[1]}(${m[2]})`,
+        body: mBody,
+        children: extractControlFlow(content, lines, mStart, mEnd, mid),
+        calls: extractCalls(mBody),
+        file: filePath,
+        language: 'java',
+        comment: extractCommentAbove(lines, mStart),
+      });
+    }
+
+    blocks.push({
+      id,
+      type: 'class',
+      name,
+      startLine,
+      endLine,
+      signature: `class ${name}`,
+      body,
+      children: methods,
+      calls: extractCalls(body),
+      file: filePath,
+      language: 'java',
+      comment: extractCommentAbove(lines, startLine),
+    });
+  }
+
+  if (!blocks.length) return [];
+  return [
+    {
+      id: `file-${fileName}`,
+      type: 'file',
+      name: fileName,
+      startLine: 1,
+      endLine: lines.length,
+      children: blocks,
+      file: filePath,
+      language: 'java',
+      body: content,
+    },
+  ];
+}
+
+const HTML_VOID = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
+]);
+
+/** HTML / markup: nested element outline. */
+function extractHtmlStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
+  type Frame = { tag: string; startLine: number; children: CodeBlock[]; id: string };
+  const rootChildren: CodeBlock[] = [];
+  const stack: Frame[] = [];
+  const re = /<!--[\s\S]*?-->|<\/?([A-Za-z][\w:-]*)\b[^>]*>/g;
+  let m: RegExpExecArray | null;
+
+  const attach = (block: CodeBlock) => {
+    if (stack.length) stack[stack.length - 1].children.push(block);
+    else rootChildren.push(block);
+  };
+
+  const closeFrame = (frame: Frame, endLine: number) => {
+    attach({
+      id: frame.id,
+      type: 'code',
+      name: `<${frame.tag}>`,
+      startLine: frame.startLine,
+      endLine,
+      signature: `<${frame.tag}>`,
+      body: extractBlockCode(lines, frame.startLine, endLine),
+      children: frame.children,
+      file: filePath,
+      language: 'html',
+    });
+  };
+
+  while ((m = re.exec(content)) !== null) {
+    if (m[0].startsWith('<!--')) continue;
+    const raw = m[0];
+    const tag = (m[1] || '').toLowerCase();
+    const startLine = lineAt(content, m.index);
+    if (raw.startsWith('</')) {
+      while (stack.length) {
+        const frame = stack.pop()!;
+        closeFrame(frame, startLine);
+        if (frame.tag === tag) break;
+      }
+      continue;
+    }
+    const selfClosing = /\/>$/.test(raw) || HTML_VOID.has(tag);
+    const id = `tag-${tag}-${startLine}-${m.index}`;
+    if (selfClosing) {
+      attach({
+        id,
+        type: 'code',
+        name: `<${tag}/>`,
+        startLine,
+        endLine: startLine,
+        signature: raw.slice(0, 60),
+        body: lines[startLine - 1] || raw,
+        children: [],
+        file: filePath,
+        language: 'html',
+      });
+      continue;
+    }
+    stack.push({ tag, startLine, children: [], id });
+  }
+
+  while (stack.length) {
+    const frame = stack.pop()!;
+    closeFrame(frame, lines.length);
+  }
+
+  return [
+    {
+      id: `file-${fileName}`,
+      type: 'file',
+      name: fileName,
+      startLine: 1,
+      endLine: Math.max(1, lines.length),
+      body: content,
+      children: rootChildren,
+      file: filePath,
+      language: 'html',
+    },
+  ];
+}
+
+/** CSS: rule / at-rule blocks. */
+function extractCssStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+  const fileName = filePath.split(/[\\/]/).pop() || filePath;
+  const blocks: CodeBlock[] = [];
+  const re = /\/\*[\s\S]*?\*\/|([^{}@/][^{]*)\{/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    if (m[0].startsWith('/*') || !m[1]) continue;
+    const selector = m[1].trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (!selector) continue;
+    const startLine = lineAt(content, m.index);
+    const bracePos = m.index + m[0].length - 1;
+    if (content[bracePos] !== '{') continue;
+    const endLine = findBlockEnd(content, bracePos + 1);
+    const id = `rule-${startLine}-${m.index}`;
+    const body = extractBlockCode(lines, startLine, endLine);
+    blocks.push({
+      id,
+      type: 'code',
+      name: selector,
+      startLine,
+      endLine,
+      signature: selector,
+      body,
+      children: [],
+      file: filePath,
+      language: 'css',
+      comment: extractCommentAbove(lines, startLine),
+    });
+  }
+
+  return [
+    {
+      id: `file-${fileName}`,
+      type: 'file',
+      name: fileName,
+      startLine: 1,
+      endLine: Math.max(1, lines.length),
+      body: content,
+      children: nestBlocksByRange(blocks),
+      file: filePath,
+      language: 'css',
     },
   ];
 }

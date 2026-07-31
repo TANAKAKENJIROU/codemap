@@ -13,6 +13,11 @@ function createMenu() {
       label: 'File',
       submenu: [
         {
+          label: 'New File',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => mainWindow?.webContents.send('menu-new-file'),
+        },
+        {
           label: 'Open File',
           accelerator: 'CmdOrCtrl+O',
           click: () => mainWindow?.webContents.send('menu-load-file'),
@@ -257,14 +262,33 @@ ipcMain.handle('open-file-dialog', async () => {
   const result = await dialog.showOpenDialog({
     properties: ['openFile'],
     filters: [
-      { name: 'All Supported', extensions: ['ts', 'tsx', 'js', 'jsx', 'py', 'cs', 'aspx', 'json', 'yml', 'yaml', 'xml', 'csv', 'mmd', 'html', 'htm', 'txt'] },
-      { name: 'Code', extensions: ['ts', 'tsx', 'js', 'jsx', 'py', 'cs', 'aspx'] },
+      {
+        name: 'All Supported',
+        extensions: [
+          'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'java', 'cs', 'aspx', 'ascx',
+          'json', 'yml', 'yaml', 'xml', 'csv', 'mmd', 'html', 'htm', 'css', 'txt',
+        ],
+      },
+      { name: 'Code', extensions: ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'java', 'cs', 'aspx'] },
+      { name: 'Web', extensions: ['html', 'htm', 'css', 'js', 'ts'] },
       { name: 'Data', extensions: ['json', 'yml', 'yaml', 'xml', 'csv'] },
       { name: 'All Files', extensions: ['*'] },
     ],
   });
   if (result.canceled) return { success: false, error: 'canceled' };
   return { success: true, filePaths: result.filePaths };
+});
+
+ipcMain.handle('save-file-dialog', async (_event, defaultName?: string) => {
+  const result = await dialog.showSaveDialog({
+    defaultPath: defaultName || 'untitled.txt',
+    filters: [
+      { name: 'All Supported', extensions: ['txt', 'json', 'js', 'ts', 'py', 'java', 'cs', 'aspx', 'html', 'css', 'xml', 'yaml'] },
+      { name: 'All Files', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled || !result.filePath) return { success: false, error: 'canceled' };
+  return { success: true, filePath: result.filePath };
 });
 
 ipcMain.handle('open-folder-dialog', async () => {
@@ -277,8 +301,8 @@ ipcMain.handle('open-folder-dialog', async () => {
 
 ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
   const codeExts = new Set([
-    '.js', '.ts', '.tsx', '.jsx', '.py', '.cs', '.aspx', '.mjs', '.cjs',
-    '.json', '.yml', '.yaml', '.xml', '.csv', '.mmd', '.html', '.htm', '.txt', '.asp',
+    '.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs', '.py', '.java', '.cs', '.aspx', '.ascx',
+    '.json', '.yml', '.yaml', '.xml', '.csv', '.mmd', '.html', '.htm', '.css', '.txt', '.asp',
   ]);
   const results: { path: string; content: string; encoding: string }[] = [];
   const walk = (dir: string) => {

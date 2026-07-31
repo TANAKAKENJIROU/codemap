@@ -1,11 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { useAnalysisStore } from '../store/analysisStore';
 import { Plus, Folder, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.24';
+const APP_VERSION = '3.2.25';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -17,6 +17,7 @@ function formatBytes(bytes: number): string {
 
 function parentDir(filePath: string): string {
   const norm = filePath.replace(/\\/g, '/');
+  if (norm.startsWith('untitled://')) return '(untitled)';
   const idx = norm.lastIndexOf('/');
   if (idx <= 0) return '/';
   return norm.slice(0, idx);
@@ -24,6 +25,7 @@ function parentDir(filePath: string): string {
 
 function displayDir(dir: string): string {
   if (!dir || dir === '/') return '(root)';
+  if (dir === '(untitled)') return '(untitled)';
   return dir.replace(/\//g, '\\');
 }
 
@@ -32,10 +34,13 @@ function getBadge(format?: DataFormat): { label: string; color: string } {
     json: { label: 'JSON', color: 'bg-amber-600' },
     yaml: { label: 'YML', color: 'bg-rose-600' },
     xml: { label: 'XML', color: 'bg-cyan-600' },
+    html: { label: 'HTML', color: 'bg-orange-600' },
+    css: { label: 'CSS', color: 'bg-sky-600' },
     csv: { label: 'CSV', color: 'bg-lime-600' },
     mermaid: { label: 'MMD', color: 'bg-teal-600' },
     aspx: { label: 'ASPX', color: 'bg-violet-600' },
     cs: { label: 'C#', color: 'bg-violet-700' },
+    java: { label: 'JAVA', color: 'bg-red-700' },
     js: { label: 'JS', color: 'bg-yellow-600' },
     ts: { label: 'TS', color: 'bg-blue-600' },
     py: { label: 'PY', color: 'bg-green-600' },
@@ -52,6 +57,7 @@ const FileManager: React.FC = () => {
     files,
     selectedFile,
     addFile,
+    createUntitledFile,
     removeFile,
     toggleFileActive,
     setFolderActive,
@@ -111,6 +117,14 @@ const FileManager: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.onMenuNewFile) return;
+    api.onMenuNewFile(() => {
+      void createUntitledFile();
+    });
+  }, [createUntitledFile]);
+
   const handleEncodingChange = async (index: number, encoding: Encoding) => {
     const file = files[index];
     const api = window.electronAPI;
@@ -165,7 +179,17 @@ const FileManager: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            onClick={() => void createUntitledFile()}
+            disabled={loading}
+            data-action="new-file"
+            className="flex items-center justify-center gap-1 px-2 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition"
+            title="New file (Ctrl+N)"
+          >
+            <Plus size={14} />
+            New
+          </button>
           <button
             onClick={handleAddFile}
             disabled={loading}
@@ -173,7 +197,7 @@ const FileManager: React.FC = () => {
             className="flex items-center justify-center gap-1 px-2 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition"
           >
             <Plus size={14} />
-            Add File
+            Open
           </button>
           <button
             onClick={handleAddFolder}
@@ -181,7 +205,7 @@ const FileManager: React.FC = () => {
             className="flex items-center justify-center gap-1 px-2 py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition"
           >
             <Folder size={14} />
-            Add Folder
+            Folder
           </button>
         </div>
       </div>
@@ -190,7 +214,7 @@ const FileManager: React.FC = () => {
         {files.length === 0 ? (
           <div className="text-center py-10 text-gray-500">
             <p className="text-sm">No files added</p>
-            <p className="text-xs mt-1">JSON | YAML | XML | CSV | Code</p>
+            <p className="text-xs mt-1">Ctrl+N new | JSON HTML CSS JS PY Java ASPX ...</p>
           </div>
         ) : (
           <div className="space-y-3">

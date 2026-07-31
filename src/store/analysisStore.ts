@@ -36,6 +36,8 @@ interface AnalysisState {
   crossFileDependencies: FileDependency[];
 
   addFile: (path: string, content: string, encoding?: Encoding) => Promise<void>;
+  createUntitledFile: () => Promise<void>;
+  replaceFileContent: (path: string, content: string, redetectFormat?: boolean) => Promise<void>;
   removeFile: (index: number) => void;
   toggleFileActive: (index: number) => void;
   setAllActive: (active: boolean) => void;
@@ -121,8 +123,8 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       analysis,
       codeStructure,
     };
-    // Persist pretty-printed content when it changed
-    if (nextContent !== content && window.electronAPI?.writeFile) {
+    // Persist pretty-printed content when it changed (skip untitled buffers)
+    if (nextContent !== content && !path.startsWith('untitled://') && window.electronAPI?.writeFile) {
       try {
         await window.electronAPI.writeFile(path, nextContent, encoding);
       } catch {
@@ -141,6 +143,75 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       selectedFile: { ...newFile, codeStructure: annotated },
       selectedData: data,
       selectedNode: null,
+      codeStructure: annotated || [],
+      crossFileDependencies: deps,
+    });
+  },
+
+  createUntitledFile: async () => {
+    const state = get();
+    const n =
+      state.files.filter((f) => f.path.startsWith('untitled://')).length + 1;
+    const path = `untitled://${n}`;
+    await get().addFile(path, '', 'UTF-8');
+  },
+
+  replaceFileContent: async (path, content, redetectFormat = true) => {
+    const state = get();
+    const index = state.files.findIndex((f) => f.path === path);
+    if (index < 0) return;
+    const file = state.files[index];
+    const formatHint = redetectFormat ? undefined : file.format;
+    const { data, analysis, format, codeStructure, content: nextContent } = await buildSelectedData(
+      path,
+      content,
+      file.encoding,
+      formatHint,
+    );
+    // If content sniff found a better format for untitled, rename path with extension
+    let nextPath = path;
+    if (path.startsWith('untitled://') && redetectFormat && format !== 'custom') {
+      const extMap: Partial<Record<DataFormat, string>> = {
+        json: 'json',
+        yaml: 'yaml',
+        xml: 'xml',
+        html: 'html',
+        css: 'css',
+        csv: 'csv',
+        js: 'js',
+        ts: 'ts',
+        py: 'py',
+        java: 'java',
+        cs: 'cs',
+        aspx: 'aspx',
+        mermaid: 'mmd',
+        code: 'txt',
+      };
+      const ext = extMap[format];
+      if (ext) {
+        const id = path.replace(/^untitled:\/\//, '');
+        nextPath = `untitled://${id}.${ext}`;
+      }
+    }
+    const updated: CodeFile = {
+      ...file,
+      path: nextPath,
+      content: nextContent,
+      format,
+      analysis,
+      codeStructure,
+    };
+    const files = state.files.map((f, i) => (i === index ? updated : f));
+    const deps = rebuildDeps(files);
+    const annotated = codeStructure
+      ? annotateExternalCalls(codeStructure, deps, nextPath)
+      : undefined;
+    const withAnnot = annotated ? { ...updated, codeStructure: annotated } : updated;
+    set({
+      files: files.map((f, i) => (i === index ? withAnnot : f)),
+      selectedFile: state.selectedFile?.path === path || state.selectedFile?.path === nextPath ? withAnnot : state.selectedFile,
+      selectedData: data,
+      selectedNode: annotated?.[0] || null,
       codeStructure: annotated || [],
       crossFileDependencies: deps,
     });
@@ -448,7 +519,29 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       : nextContent;
 
     let writeOk = true;
-    if (window.electronAPI?.writeFile) {
+    let nextPath = file.path;
+    if (file.path.startsWith('untitled://')) {
+      // Untitled buffers stay in memory until Save As
+      if (window.electronAPI?.saveFileDialog) {
+        const suggested =
+          file.path.replace(/^untitled:\/\//, 'untitled-') || 'untitled.txt';
+        const save = await window.electronAPI.saveFileDialog(suggested);
+        if (save?.success && save.filePath) {
+          nextPath = save.filePath;
+          try {
+            const result = await window.electronAPI.writeFile(
+              nextPath,
+              diskContent,
+              file.encoding || 'UTF-8',
+            );
+            writeOk = !!result?.success;
+          } catch (err) {
+            console.error('writeFile error:', err);
+            writeOk = false;
+          }
+        }
+      }
+    } else if (window.electronAPI?.writeFile) {
       try {
         const result = await window.electronAPI.writeFile(
           file.path,
@@ -464,7 +557,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     }
 
     const { data, analysis, codeStructure } = await buildSelectedData(
-      file.path,
+      nextPath,
       nextContent,
       file.encoding,
       file.format,
@@ -473,12 +566,12 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     let finalContent = nextContent;
     if (isDataFmt && data?.raw && typeof data.raw === 'string') {
       finalContent = data.raw;
-      if (finalContent !== nextContent && window.electronAPI?.writeFile) {
+      if (finalContent !== nextContent && !nextPath.startsWith('untitled://') && window.electronAPI?.writeFile) {
         try {
           const again = file.content.includes('\r\n')
             ? finalContent.replace(/\n/g, '\r\n')
             : finalContent;
-          const r2 = await window.electronAPI.writeFile(file.path, again, file.encoding || 'UTF-8');
+          const r2 = await window.electronAPI.writeFile(nextPath, again, file.encoding || 'UTF-8');
           writeOk = writeOk && !!r2?.success;
         } catch {
           /* ignore */
@@ -491,10 +584,10 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     }
 
     const deps = rebuildDeps(
-      state.files.map((f, i) => (i === index ? { ...f, content: finalContent } : f)),
+      state.files.map((f, i) => (i === index ? { ...f, path: nextPath, content: finalContent } : f)),
     );
     const annotated = codeStructure
-      ? annotateExternalCalls(codeStructure, deps, file.path)
+      ? annotateExternalCalls(codeStructure, deps, nextPath)
       : [];
 
     const findUpdated = (blocks: CodeBlock[]): CodeBlock | null => {
@@ -514,6 +607,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const lineDelta = treatedAsFullFile ? 0 : newLines.length - (end - start);
     const updated: CodeFile = {
       ...file,
+      path: nextPath,
       content: finalContent,
       analysis,
       codeStructure: annotated,
@@ -526,21 +620,29 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
             body: newBody,
             endLine: (endLine || selected.endLine) + lineDelta,
             startLine: startLine || selected.startLine,
-            file: file.path,
+            file: nextPath,
           }
         : null;
 
     set({
       files: state.files.map((f, i) => (i === index ? updated : f)),
-      selectedFile: state.selectedFile?.path === file.path ? updated : state.selectedFile,
+      selectedFile:
+        state.selectedFile?.path === file.path || state.selectedFile?.path === nextPath
+          ? updated
+          : state.selectedFile,
       selectedData:
-        state.selectedFile?.path === file.path ? { ...data, raw: finalContent } : state.selectedData,
-      codeStructure: state.selectedFile?.path === file.path ? annotated : state.codeStructure,
+        state.selectedFile?.path === file.path || state.selectedFile?.path === nextPath
+          ? { ...data, raw: finalContent }
+          : state.selectedData,
+      codeStructure:
+        state.selectedFile?.path === file.path || state.selectedFile?.path === nextPath
+          ? annotated
+          : state.codeStructure,
       selectedNode: updatedNode
         ? {
             ...updatedNode,
-            id: `${file.path}::${updatedNode.id}`,
-            file: file.path,
+            id: `${nextPath}::${updatedNode.id}`,
+            file: nextPath,
           }
         : fallbackSelected,
       crossFileDependencies: deps,

@@ -1,0 +1,239 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
+
+const CODE_FONT = 'var(--font-code)';
+const UI_FONT = 'var(--font-ui)';
+const GUTTER_PAD = '3.5rem';
+
+function wordAt(text: string, index: number): { start: number; end: number; word: string } | null {
+  if (index < 0 || index > text.length) return null;
+  const isWord = (ch: string) => /[A-Za-z0-9_$]/.test(ch);
+  let start = index;
+  if (start > 0 && !isWord(text[start] || '') && isWord(text[start - 1] || '')) start -= 1;
+  if (!isWord(text[start] || '')) return null;
+  while (start > 0 && isWord(text[start - 1] || '')) start -= 1;
+  let end = start;
+  while (end < text.length && isWord(text[end] || '')) end += 1;
+  const word = text.slice(start, end);
+  return word ? { start, end, word } : null;
+}
+
+/** Yellow underlays for all occurrences of the same token (transparent text). */
+function TokenMarkPre({ text, token }: { text: string; token: string | null }) {
+  const display = text.endsWith('\n') ? text : `${text}\n`;
+  const style: React.CSSProperties = {
+    margin: 0,
+    padding: `10px 12px 10px ${GUTTER_PAD}`,
+    fontSize: '13px',
+    lineHeight: '1.55',
+    fontFamily: CODE_FONT,
+    color: 'transparent',
+    tabSize: 2,
+    whiteSpace: 'pre',
+    background: 'transparent',
+  };
+  if (!token) {
+    return <pre style={style}>{display}</pre>;
+  }
+  const esc = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = display.split(new RegExp(`(${esc})`, 'g'));
+  return (
+    <pre style={style}>
+      {parts.map((p, i) =>
+        p === token ? (
+          <mark key={i} style={{ background: 'rgba(250, 204, 21, 0.42)', color: 'transparent', borderRadius: 2 }}>
+            {p}
+          </mark>
+        ) : (
+          <span key={i}>{p}</span>
+        ),
+      )}
+    </pre>
+  );
+}
+
+export interface CodeEditorSurfaceProps {
+  value: string;
+  language: string;
+  startingLineNumber?: number;
+  isLight?: boolean;
+  minHeight?: number;
+  onChange: (next: string) => void;
+  onSave?: () => void;
+}
+
+/**
+ * Editable surface: Prism colors underneath a transparent textarea.
+ * Double-click a word to highlight all same occurrences.
+ */
+export const CodeEditorSurface: React.FC<CodeEditorSurfaceProps> = ({
+  value,
+  language,
+  startingLineNumber = 1,
+  isLight = false,
+  minHeight = 220,
+  onChange,
+  onSave,
+}) => {
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const hiRef = useRef<HTMLDivElement>(null);
+  const markRef = useRef<HTMLDivElement>(null);
+  const [sameToken, setSameToken] = useState<string | null>(null);
+
+  const syncScroll = useCallback(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    if (hiRef.current) {
+      hiRef.current.scrollTop = ta.scrollTop;
+      hiRef.current.scrollLeft = ta.scrollLeft;
+    }
+    if (markRef.current) {
+      markRef.current.scrollTop = ta.scrollTop;
+      markRef.current.scrollLeft = ta.scrollLeft;
+    }
+  }, []);
+
+  useEffect(() => {
+    syncScroll();
+  }, [value, sameToken, syncScroll]);
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const ta = e.currentTarget;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      if (e.shiftKey) {
+        const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+        const before = value.slice(0, lineStart);
+        const after = value.slice(lineStart);
+        if (after.startsWith('  ')) {
+          onChange(before + after.slice(2));
+          requestAnimationFrame(() => {
+            ta.selectionStart = ta.selectionEnd = Math.max(lineStart, start - 2);
+          });
+        } else if (after.startsWith('\t')) {
+          onChange(before + after.slice(1));
+          requestAnimationFrame(() => {
+            ta.selectionStart = ta.selectionEnd = Math.max(lineStart, start - 1);
+          });
+        }
+        return;
+      }
+      onChange(value.slice(0, start) + '  ' + value.slice(end));
+      requestAnimationFrame(() => {
+        ta.selectionStart = ta.selectionEnd = start + 2;
+      });
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+      e.preventDefault();
+      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      const lineEnd = value.indexOf('\n', end);
+      const endIdx = lineEnd < 0 ? value.length : lineEnd;
+      const block = value.slice(lineStart, endIdx);
+      const lines = block.split('\n');
+      const allCommented = lines.every((l) => !l.trim() || l.trimStart().startsWith('//'));
+      const nextLines = lines.map((l) => {
+        if (!l.trim()) return l;
+        if (allCommented) return l.replace(/^(\s*)\/\/\s?/, '$1');
+        return l.replace(/^(\s*)/, '$1// ');
+      });
+      onChange(value.slice(0, lineStart) + nextLines.join('\n') + value.slice(endIdx));
+      return;
+    }
+    if (e.key === 's' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      onSave?.();
+    }
+    if (e.key === 'Escape') setSameToken(null);
+  };
+
+  const onDoubleClick = () => {
+    const ta = taRef.current;
+    if (!ta) return;
+    const hit = wordAt(value, ta.selectionStart);
+    if (!hit) {
+      setSameToken(null);
+      return;
+    }
+    setSameToken(hit.word);
+    ta.selectionStart = hit.start;
+    ta.selectionEnd = hit.end;
+  };
+
+  const displayValue = value.endsWith('\n') ? value : `${value}\n`;
+
+  const layerBase: React.CSSProperties = {
+    position: 'absolute',
+    inset: 0,
+    overflow: 'auto',
+    pointerEvents: 'none',
+  };
+
+  return (
+    <div className="relative w-full" style={{ minHeight, background: 'var(--cm-code-bg)' }}>
+      <div ref={hiRef} style={layerBase} aria-hidden>
+        <SyntaxHighlighter
+          language={language}
+          style={isLight ? oneLight : oneDark}
+          showLineNumbers
+          startingLineNumber={startingLineNumber}
+          customStyle={{
+            margin: 0,
+            padding: '10px 0',
+            fontSize: '13px',
+            lineHeight: '1.55',
+            fontFamily: UI_FONT,
+            backgroundColor: 'transparent',
+            overflow: 'visible',
+            minHeight,
+          }}
+          codeTagProps={{ style: { fontFamily: CODE_FONT } }}
+        >
+          {displayValue}
+        </SyntaxHighlighter>
+      </div>
+      <div ref={markRef} style={{ ...layerBase, zIndex: 1 }} aria-hidden>
+        <TokenMarkPre text={value} token={sameToken} />
+      </div>
+      <textarea
+        ref={taRef}
+        value={value}
+        onChange={(e) => {
+          setSameToken(null);
+          onChange(e.target.value);
+        }}
+        onScroll={syncScroll}
+        onKeyDown={onKeyDown}
+        onDoubleClick={onDoubleClick}
+        spellCheck={false}
+        className="absolute inset-0 w-full h-full resize-none focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-surface"
+        style={{
+          zIndex: 2,
+          minHeight,
+          padding: `10px 12px 10px ${GUTTER_PAD}`,
+          fontSize: '13px',
+          lineHeight: '1.55',
+          fontFamily: CODE_FONT,
+          tabSize: 2,
+          background: 'transparent',
+          color: 'transparent',
+          caretColor: isLight ? '#15202b' : '#eef3f9',
+          WebkitTextFillColor: 'transparent',
+          overflow: 'auto',
+          whiteSpace: 'pre',
+        }}
+      />
+      {sameToken && (
+        <div className="absolute right-2 top-2 z-10 px-2 py-0.5 rounded text-[10px] bg-amber-500/90 text-black pointer-events-none">
+          Same: {sameToken}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default CodeEditorSurface;

@@ -295,6 +295,31 @@ section('Format detect + pretty print');
   assert(detectFormat(fs.readFileSync(path.join(fixtures, 'feed.xml'), 'utf8'), 'feed.xml') === 'xml', 'detect xml');
   assert(detectFormat(fs.readFileSync(path.join(fixtures, 'data.csv'), 'utf8'), 'data.csv') === 'csv', 'detect csv');
   assert(detectFormat(fs.readFileSync(path.join(fixtures, 'script.js'), 'utf8'), 'script.js') === 'code' || detectFormat('function a(){}', 'script.js') === 'code' || ['js','ts','code'].includes(detectFormat('function a(){}', 'a.js') as string), 'detect js/code');
+  assert(detectFormat('<!DOCTYPE html><html><body><div>x</div></body></html>', 'page.html') === 'html', 'detect html by ext');
+  assert(detectFormat('body { color: red; }\n.h1 { font-size: 12px; }', 'app.css') === 'css', 'detect css by ext');
+  assert(detectFormat('package com.demo;\npublic class Hello { public void run() {} }', 'Hello.java') === 'java', 'detect java by ext');
+  {
+    const htmlBlocks = extractCodeStructure('<html><body><div id="a">hi</div></body></html>', 'p.html', 'html');
+    assert(htmlBlocks[0]?.type === 'file', 'html file root');
+    assert((htmlBlocks[0].children || []).length > 0, 'html has tag children');
+  }
+  {
+    const cssBlocks = extractCodeStructure('.btn { color: #fff; }\n#main { margin: 0; }', 'a.css', 'css');
+    assert(cssBlocks[0]?.type === 'file', 'css file root');
+    assert((cssBlocks[0].children || []).some((c) => c.name.includes('.btn') || c.name.includes('#main')), 'css has rules');
+  }
+  {
+    const javaBlocks = extractCodeStructure(
+      'public class Hello {\n  public void run() {\n    int x = 1;\n  }\n}\n',
+      'Hello.java',
+      'java',
+    );
+    assert(javaBlocks[0]?.type === 'file', 'java file root');
+    assert(
+      (javaBlocks[0].children || []).some((c) => c.type === 'class' && c.name === 'Hello'),
+      'java class Hello',
+    );
+  }
 
   const ugly = '{"a":1,"b":[2,3]}';
   const pretty = prettyPrintContent(ugly, 'json');

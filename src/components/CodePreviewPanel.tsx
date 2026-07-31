@@ -11,6 +11,7 @@ import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { ResizeHandle } from '../shared/hooks/useResizable';
 import { getStoredTheme } from '../shared/hooks/useTheme';
+import { CodeEditorSurface } from './CodeEditorSurface';
 
 const FONT = 'var(--font-ui)';
 
@@ -23,15 +24,23 @@ function detectLanguage(filePath: string, format?: string): string {
   if (format === 'js') return 'javascript';
   if (format === 'py') return 'python';
   if (format === 'cs' || format === 'aspx') return 'csharp';
+  if (format === 'java') return 'java';
+  if (format === 'html') return 'markup';
+  if (format === 'css') return 'css';
   if (format === 'json') return 'json';
   if (format === 'xml') return 'markup';
   if (format === 'yaml') return 'yaml';
-  const path = (filePath || '').toLowerCase();
+  const path = (filePath || '').toLowerCase().replace(/^untitled:\/\//i, '');
   if (path.endsWith('.ts') || path.endsWith('.tsx')) return 'typescript';
-  if (path.endsWith('.js') || path.endsWith('.jsx')) return 'javascript';
+  if (path.endsWith('.js') || path.endsWith('.jsx') || path.endsWith('.mjs')) return 'javascript';
   if (path.endsWith('.py')) return 'python';
   if (path.endsWith('.cs') || path.endsWith('.aspx')) return 'csharp';
+  if (path.endsWith('.java')) return 'java';
+  if (path.endsWith('.html') || path.endsWith('.htm')) return 'markup';
+  if (path.endsWith('.css')) return 'css';
   if (path.endsWith('.json')) return 'json';
+  if (path.endsWith('.xml')) return 'markup';
+  if (path.endsWith('.yaml') || path.endsWith('.yml')) return 'yaml';
   return 'text';
 }
 
@@ -69,7 +78,7 @@ function markQuery(text: string, query: string): React.ReactNode {
 }
 
 const CodePreviewPanel: React.FC = () => {
-  const { selectedNode, selectedFile, selectedData, setSelectedNode, crossFileDependencies, updateNodeBody } =
+  const { selectedNode, selectedFile, selectedData, setSelectedNode, crossFileDependencies, updateNodeBody, replaceFileContent } =
     useAnalysisStore();
   const { clear, query, matches, currentMatchIndex } = useSearchStore();
   const [searchOpen, setSearchOpen] = useState(true);
@@ -236,7 +245,7 @@ const CodePreviewPanel: React.FC = () => {
       <div className="px-3 py-2 border-b border-gray-700 shrink-0 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-white">Function detail</h2>
-          <p className="text-[10px] text-gray-500 mt-0.5">Edit: Tab indent | Ctrl+/ comment | Ctrl+S save</p>
+          <p className="text-[10px] text-gray-500 mt-0.5">Edit: Tab indent | Ctrl+/ comment | Ctrl+S save | Double-click word = same highlight</p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {!!prettyJsonText && (
@@ -267,7 +276,33 @@ const CodePreviewPanel: React.FC = () => {
           </div>
         )}
 
-        {!selectedNode && selectedFile && !selectedFile.active && (
+        {!selectedNode && selectedFile && !selectedFile.content.trim() && (
+          <div className="p-3 space-y-2">
+            <p className="text-xs text-emerald-300 font-semibold">New file ? paste code</p>
+            <p className="text-[10px] text-gray-500">
+              Paste JSON / ASPX / HTML / CSS / JS / Python / Java / ... Format is detected immediately.
+            </p>
+            <textarea
+              autoFocus
+              placeholder="Paste code here (Ctrl+V)..."
+              className="w-full min-h-[240px] px-3 py-2 text-[13px] font-mono leading-relaxed resize-y rounded border border-emerald-700/50 focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-surface"
+              style={{ fontFamily: FONT, tabSize: 2, background: 'var(--cm-code-bg)', color: 'var(--cm-text)' }}
+              onPaste={(e) => {
+                const text = e.clipboardData.getData('text');
+                if (!text.trim() || !selectedFile) return;
+                e.preventDefault();
+                void replaceFileContent(selectedFile.path, text, true);
+              }}
+              onChange={(e) => {
+                const text = e.target.value;
+                if (!text.trim() || !selectedFile) return;
+                void replaceFileContent(selectedFile.path, text, true);
+              }}
+            />
+          </div>
+        )}
+
+        {!selectedNode && selectedFile && !selectedFile.active && selectedFile.content.trim() && (
           <div className="p-3 text-xs text-amber-200/90">
             Preview mode: check the file to show it on the diagram. Full content is in the center panel.
           </div>
@@ -418,66 +453,14 @@ const CodePreviewPanel: React.FC = () => {
                   </pre>
                 )}
                 {editing ? (
-                  <textarea
+                  <CodeEditorSurface
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      const ta = e.currentTarget;
-                      const start = ta.selectionStart;
-                      const end = ta.selectionEnd;
-                      if (e.key === 'Tab') {
-                        e.preventDefault();
-                        if (e.shiftKey) {
-                          const lineStart = draft.lastIndexOf('\n', start - 1) + 1;
-                          const before = draft.slice(0, lineStart);
-                          const after = draft.slice(lineStart);
-                          if (after.startsWith('  ')) {
-                            setDraft(before + after.slice(2));
-                            requestAnimationFrame(() => {
-                              ta.selectionStart = ta.selectionEnd = Math.max(lineStart, start - 2);
-                            });
-                          } else if (after.startsWith('\t')) {
-                            setDraft(before + after.slice(1));
-                            requestAnimationFrame(() => {
-                              ta.selectionStart = ta.selectionEnd = Math.max(lineStart, start - 1);
-                            });
-                          }
-                        } else {
-                          const next = draft.slice(0, start) + '  ' + draft.slice(end);
-                          setDraft(next);
-                          requestAnimationFrame(() => {
-                            ta.selectionStart = ta.selectionEnd = start + 2;
-                          });
-                        }
-                        return;
-                      }
-                      if ((e.ctrlKey || e.metaKey) && e.key === '/') {
-                        e.preventDefault();
-                        const lineStart = draft.lastIndexOf('\n', start - 1) + 1;
-                        const lineEnd = draft.indexOf('\n', end);
-                        const endIdx = lineEnd < 0 ? draft.length : lineEnd;
-                        const block = draft.slice(lineStart, endIdx);
-                        const lines = block.split('\n');
-                        const allCommented = lines.every((l) => !l.trim() || l.trimStart().startsWith('//'));
-                        const nextLines = lines.map((l) => {
-                          if (!l.trim()) return l;
-                          if (allCommented) {
-                            return l.replace(/^(\s*)\/\/\s?/, '$1');
-                          }
-                          return l.replace(/^(\s*)/, '$1// ');
-                        });
-                        const next = draft.slice(0, lineStart) + nextLines.join('\n') + draft.slice(endIdx);
-                        setDraft(next);
-                        return;
-                      }
-                      if (e.key === 's' && (e.ctrlKey || e.metaKey)) {
-                        e.preventDefault();
-                        void saveEdit();
-                      }
-                    }}
-                    spellCheck={false}
-                    className="w-full min-h-[220px] px-3 py-2 text-[13px] font-mono leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-surface"
-                    style={{ fontFamily: FONT, tabSize: 2, background: 'var(--cm-code-bg)', color: 'var(--cm-text)' }}
+                    onChange={setDraft}
+                    onSave={() => void saveEdit()}
+                    language={detectLanguage(selectedFile?.path || String(block.file || ''), selectedFile?.format)}
+                    startingLineNumber={block.startLine}
+                    isLight={isLight}
+                    minHeight={220}
                   />
                 ) : (
                   <SyntaxHighlighter

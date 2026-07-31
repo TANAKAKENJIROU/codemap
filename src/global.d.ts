@@ -30,12 +30,14 @@ interface ElectronAPI {
   ) => Promise<{ success: boolean; error?: string }>;
   readDirectory: (dirPath: string) => Promise<{ success: boolean; files?: string[]; error?: string }>;
   openFileDialog: () => Promise<{ success: boolean; filePaths?: string[]; error?: string }>;
+  saveFileDialog: (defaultName?: string) => Promise<{ success: boolean; filePath?: string; error?: string }>;
   openFolderDialog: () => Promise<{ success: boolean; filePaths?: string[]; error?: string }>;
   scanFolder: (
     dirPath: string,
   ) => Promise<{ success: boolean; files?: { path: string; content: string; encoding?: string }[] }>;
   exportSvg: (svgContent: string) => Promise<{ success: boolean; path?: string }>;
   setWindowTheme: (mode: 'dark' | 'light') => Promise<{ success: boolean }>;
+  onMenuNewFile: (callback: () => void) => void;
   onMenuLoadFile: (callback: () => void) => void;
   onMenuPasteCode: (callback: () => void) => void;
   onMenuExport: (callback: () => void) => void;

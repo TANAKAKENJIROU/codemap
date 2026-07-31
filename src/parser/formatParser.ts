@@ -6,12 +6,15 @@ export type DataFormat =
   | 'json'
   | 'yaml'
   | 'xml'
+  | 'html'
+  | 'css'
   | 'csv'
   | 'code'
   | 'js'
   | 'ts'
   | 'py'
   | 'cs'
+  | 'java'
   | 'aspx'
   | 'mermaid'
   | 'custom';
@@ -20,10 +23,13 @@ export const FORMAT_OPTIONS: { value: DataFormat; label: string }[] = [
   { value: 'json', label: 'JSON' },
   { value: 'yaml', label: 'YAML' },
   { value: 'xml', label: 'XML' },
+  { value: 'html', label: 'HTML' },
+  { value: 'css', label: 'CSS' },
   { value: 'csv', label: 'CSV' },
   { value: 'js', label: 'JS' },
   { value: 'ts', label: 'TS' },
   { value: 'py', label: 'PY' },
+  { value: 'java', label: 'JAVA' },
   { value: 'cs', label: 'C#' },
   { value: 'aspx', label: 'ASPX' },
   { value: 'code', label: 'Code' },
@@ -31,8 +37,19 @@ export const FORMAT_OPTIONS: { value: DataFormat; label: string }[] = [
   { value: 'custom', label: 'Text' },
 ];
 
+/** Formats that build code-structure diagrams (fishbone / tree). */
 export function isCodeDataFormat(fmt: DataFormat): boolean {
-  return fmt === 'code' || fmt === 'js' || fmt === 'ts' || fmt === 'py' || fmt === 'cs' || fmt === 'aspx';
+  return (
+    fmt === 'code' ||
+    fmt === 'js' ||
+    fmt === 'ts' ||
+    fmt === 'py' ||
+    fmt === 'cs' ||
+    fmt === 'java' ||
+    fmt === 'aspx' ||
+    fmt === 'html' ||
+    fmt === 'css'
+  );
 }
 
 export interface ParsedData {
@@ -43,19 +60,26 @@ export interface ParsedData {
 }
 
 export function detectFormat(content: string, filePath = ''): DataFormat {
-  const ext = filePath.split('.').pop()?.toLowerCase() || '';
-  if (ext === 'aspx') return 'aspx';
+  const base = filePath.replace(/^untitled:\/\//i, '').split(/[\\/]/).pop() || filePath;
+  const ext = base.includes('.') ? base.split('.').pop()?.toLowerCase() || '' : '';
+
+  if (ext === 'aspx' || ext === 'ascx' || ext === 'ashx') return 'aspx';
   if (ext === 'cs') return 'cs';
+  if (ext === 'java') return 'java';
   if (['js', 'jsx', 'mjs', 'cjs'].includes(ext)) return 'js';
   if (['ts', 'tsx'].includes(ext)) return 'ts';
   if (ext === 'py') return 'py';
-  if (['json'].includes(ext)) return 'json';
+  if (ext === 'css') return 'css';
+  if (['html', 'htm'].includes(ext)) return 'html';
+  if (ext === 'json') return 'json';
   if (['yml', 'yaml'].includes(ext)) return 'yaml';
-  if (['xml', 'html', 'htm'].includes(ext)) return 'xml';
+  if (ext === 'xml') return 'xml';
   if (['csv', 'tsv'].includes(ext)) return 'csv';
   if (['mmd', 'mermaid'].includes(ext)) return 'mermaid';
 
   const trimmed = content.trim();
+  if (!trimmed) return 'custom';
+
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
       JSON.parse(trimmed);
@@ -65,9 +89,46 @@ export function detectFormat(content: string, filePath = ''): DataFormat {
     }
   }
   if (trimmed.startsWith('<%') || /runat\s*=\s*["']server["']/i.test(trimmed)) return 'aspx';
-  if (trimmed.startsWith('<?xml') || (trimmed.startsWith('<') && trimmed.includes('>'))) return 'xml';
+  if (/^<!DOCTYPE\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)) return 'html';
+  if (/^<\?xml/i.test(trimmed)) return 'xml';
+  // CSS before generic markup: property: value; blocks
+  if (
+    /(?:^|\n)\s*(?:@media|@keyframes|@import|@font-face|[.#]?[\w-]+\s*(?:,\s*[.#]?[\w-]+\s*)*\{)/.test(trimmed) &&
+    /[\w-]+\s*:\s*[^;{]+;/.test(trimmed) &&
+    !trimmed.includes('<')
+  ) {
+    return 'css';
+  }
+  if (trimmed.startsWith('<') && trimmed.includes('>')) {
+    // Prefer HTML when common tags present
+    if (/<\/?(?:div|span|p|body|head|script|style|a|img|table|ul|li|form|input)\b/i.test(trimmed)) {
+      return 'html';
+    }
+    return 'xml';
+  }
   if (trimmed.startsWith('---') || /^\w+:\s/m.test(trimmed)) return 'yaml';
   if (/^(graph|flowchart|sequenceDiagram|classDiagram|erDiagram)/m.test(trimmed)) return 'mermaid';
+
+  if (
+    /\b(?:public|private|protected)\s+(?:static\s+|final\s+|abstract\s+)*(?:class|interface|enum)\s+\w+/.test(
+      trimmed,
+    ) ||
+    /\bpackage\s+[\w.]+;/.test(trimmed) ||
+    /\bimport\s+[\w.*]+;/.test(trimmed)
+  ) {
+    return 'java';
+  }
+  if (/\bdef\s+\w+\s*\(|\bclass\s+\w+\s*[:\(]/.test(trimmed)) return 'py';
+  if (
+    /\b(?:export\s+)?(?:default\s+)?(?:async\s+)?function\b|\bconst\s+\w+\s*=\s*(?:async\s*)?\(|\bimport\s+.+from\s+['"]/.test(
+      trimmed,
+    )
+  ) {
+    return 'js';
+  }
+  if (/\b(?:public|private|protected|internal)\s+(?:static\s+|partial\s+)*class\s+\w+/.test(trimmed)) {
+    return 'cs';
+  }
   if (/function\s|class\s|def\s|async\s|public\s|import\s|export\s/.test(trimmed)) {
     return 'code';
   }
@@ -149,6 +210,37 @@ function xmlToObject(content: string): unknown {
   return { [doc.documentElement.tagName]: convert(doc.documentElement) };
 }
 
+function htmlToOutline(content: string): unknown {
+  const tags: { tag: string; line: number }[] = [];
+  const re = /<\/?([A-Za-z][\w:-]*)\b[^>]*>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    if (m[0].startsWith('</')) continue;
+    tags.push({ tag: m[1].toLowerCase(), line: content.slice(0, m.index).split(/\n/).length });
+  }
+  return {
+    type: 'HtmlDocument',
+    tags: tags.slice(0, 200),
+    stats: { openTags: tags.length },
+  };
+}
+
+function cssToOutline(content: string): unknown {
+  const rules: { selector: string; line: number }[] = [];
+  const re = /([^{}@/]+)\{/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    const sel = m[1].trim().replace(/\s+/g, ' ');
+    if (!sel || sel.startsWith('/*')) continue;
+    rules.push({ selector: sel.slice(0, 80), line: content.slice(0, m.index).split(/\n/).length });
+  }
+  return {
+    type: 'CssStylesheet',
+    rules: rules.slice(0, 200),
+    stats: { rules: rules.length },
+  };
+}
+
 export async function parseData(
   content: string,
   format: DataFormat,
@@ -162,6 +254,10 @@ export async function parseData(
         return yamlLoad(content);
       case 'xml':
         return xmlToObject(content);
+      case 'html':
+        return htmlToOutline(content);
+      case 'css':
+        return cssToOutline(content);
       case 'csv': {
         const result = Papa.parse(content, { header: true, skipEmptyLines: true });
         return result.data;
@@ -171,6 +267,7 @@ export async function parseData(
       case 'ts':
       case 'py':
       case 'cs':
+      case 'java':
       case 'aspx':
         return codeToDiagramData(content, filePath);
       case 'mermaid':

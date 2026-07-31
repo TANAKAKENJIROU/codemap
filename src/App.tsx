@@ -36,6 +36,10 @@ const App: React.FC = () => {
         return;
       }
       switch (e.key.toLowerCase()) {
+        case 'n':
+          e.preventDefault();
+          (document.querySelector('[data-action="new-file"]') as HTMLElement)?.click();
+          break;
         case 'o':
           e.preventDefault();
           (document.querySelector('[data-action="open-file"]') as HTMLElement)?.click();
@@ -142,7 +146,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.11 | Drag edges to resize | Ctrl+B hide left</span>
+        <span className="ml-auto">v3.2.25 | Ctrl+N new | Ctrl+B hide left</span>
       </footer>
     </div>
   );
