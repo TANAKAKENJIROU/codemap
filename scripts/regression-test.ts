@@ -71,9 +71,17 @@ section('Encoding detect / roundtrip');
   const sjisPath = path.join(fixtures, 'japanese_sjis.txt');
   if (fs.existsSync(sjisPath)) {
     const buf = fs.readFileSync(sjisPath);
-    assert(detectEncoding(new Uint8Array(buf)) === 'UTF-8', 'sjis fixture without charset Å® UTF-8 default');
-    const text = iconv.decode(buf, 'cp932');
-    assert(text.length > 0 && !text.includes('\uFFFD'), 'CP932 manual decode sjis fixture');
+    assert(detectEncoding(new Uint8Array(buf)) === 'CP932', 'sjis fixture without charset Å® CP932 heuristic');
+    const text = decodeBytes(new Uint8Array(buf), 'CP932');
+    assert(text.length > 0 && !text.includes('\uFFFD') && text.includes('\u30c6\u30b9\u30c8'), 'auto CP932 decode sjis fixture');
+  }
+
+  const aspxPath = path.join(fixtures, '4204', 'product_left_result.aspx');
+  if (fs.existsSync(aspxPath)) {
+    const buf = fs.readFileSync(aspxPath);
+    assert(detectEncoding(new Uint8Array(buf)) === 'CP932', '4204 aspx without charset Å® CP932 heuristic');
+    const text = decodeBytes(new Uint8Array(buf), 'CP932');
+    assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx shows ÉtÉäÅ[');
   }
 }
 

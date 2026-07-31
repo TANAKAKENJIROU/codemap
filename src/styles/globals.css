@@ -82,6 +82,12 @@ html, body, #root {
 .codemap-diagram text,
 .codemap-diagram tspan {
   font-family: var(--font-ui) !important;
+  font-stretch: normal !important;
+  letter-spacing: normal !important;
+  font-kerning: normal;
+  font-variant-east-asian: normal;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
   user-select: none !important;
   -webkit-user-select: none !important;
 }

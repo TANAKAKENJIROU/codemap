@@ -21,8 +21,8 @@ const NODE_W = NODE_W_MIN;
 const NODE_H = 64;
 /** Wide gap between file groups so regions stay distinct */
 const COL_GAP = 160;
-/** Natural international UI stack - no SVG textLength stretch */
-const FONT = 'system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Noto Sans JP", sans-serif';
+/** Use shared CSS stack ? never SVG textLength (that stretches glyphs) */
+const FONT = 'var(--font-ui)';
 const FILE_COLORS = ['#3b82f6', '#a855f7', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
 function estimateNodeWidth(label: string): number {

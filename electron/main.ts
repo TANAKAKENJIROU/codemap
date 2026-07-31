@@ -199,8 +199,11 @@ app.on('activate', () => {
 
 ipcMain.handle('read-file', async (_event, filePath: string) => {
   try {
-    const content = fs.readFileSync(filePath, 'utf-8');
-    return { success: true, content, encoding: 'UTF-8' };
+    const buffer = fs.readFileSync(filePath);
+    const bytes = new Uint8Array(buffer);
+    const encoding = detectEncoding(bytes, filePath);
+    const content = decodeBytes(bytes, encoding);
+    return { success: true, content, encoding };
   } catch (err: any) {
     return { success: false, error: err.message };
   }

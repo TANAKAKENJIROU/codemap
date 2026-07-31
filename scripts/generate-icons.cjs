@@ -1,6 +1,6 @@
 /**
- * Generate CodeMap app icon: Google Maps-style pin + diamond-white "C".
- * Writes assets/icon.png and assets/icon.ico (transparent background).
+ * Generate CodeMap app icon: Google Maps?style pin (bright, large) + diamond-white "C".
+ * Writes assets/icon.png, assets/icon.ico, assets/icon.svg (transparent background).
  */
 const fs = require('fs');
 const path = require('path');
@@ -8,12 +8,14 @@ const pngToIco = require('png-to-ico').default;
 const { PNG } = require('pngjs');
 
 const SIZE = 512;
-const PIN = { r: 26, g: 115, b: 232, a: 255 }; // Google Maps blue
-const PIN_DARK = { r: 18, g: 84, b: 190, a: 255 };
-const PIN_EDGE = { r: 12, g: 60, b: 150, a: 255 };
+
+// Google Maps brand-inspired quadrant colors (brighter)
+const BLUE = { r: 66, g: 133, b: 244, a: 255 }; // #4285F4
+const RED = { r: 234, g: 67, b: 53, a: 255 }; // #EA4335
+const YELLOW = { r: 251, g: 188, b: 5, a: 255 }; // #FBBC05
+const GREEN = { r: 52, g: 168, b: 83, a: 255 }; // #34A853
 const WHITE = { r: 255, g: 255, b: 255, a: 255 };
-const DIAMOND = { r: 248, g: 252, b: 255, a: 255 };
-const DIAMOND_HI = { r: 255, g: 255, b: 255, a: 255 };
+const DIAMOND = { r: 255, g: 255, b: 255, a: 255 };
 
 function setPx(data, w, x, y, c, alpha = 1) {
   if (x < 0 || y < 0 || x >= w || y >= w) return;
@@ -34,7 +36,6 @@ function dist(x, y, cx, cy) {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
-/** Coverage of pixel (x+0.5,y+0.5) inside circle ? soft AA */
 function circleCover(px, py, cx, cy, r) {
   const d = dist(px + 0.5, py + 0.5, cx, cy);
   if (d <= r - 0.7) return 1;
@@ -55,28 +56,27 @@ function drawFilledCircle(data, w, cx, cy, r, color) {
   }
 }
 
-function drawRing(data, w, cx, cy, rOuter, rInner, color) {
-  const x0 = Math.max(0, Math.floor(cx - rOuter - 2));
-  const x1 = Math.min(w - 1, Math.ceil(cx + rOuter + 2));
-  const y0 = Math.max(0, Math.floor(cy - rOuter - 2));
-  const y1 = Math.min(w - 1, Math.ceil(cy + rOuter + 2));
-  for (let y = y0; y <= y1; y++) {
-    for (let x = x0; x <= x1; x++) {
-      const d = dist(x + 0.5, y + 0.5, cx, cy);
-      let cov = 0;
-      if (d <= rOuter && d >= rInner) {
-        const outer = d > rOuter - 0.8 ? (rOuter + 0.2 - d) / 1.0 : 1;
-        const inner = d < rInner + 0.8 ? (d - (rInner - 0.2)) / 1.0 : 1;
-        cov = Math.max(0, Math.min(1, Math.min(outer, inner)));
-      }
-      if (cov > 0) setPx(data, w, x, y, color, cov);
-    }
-  }
+/** Quadrant color like Google Maps pin icon (NW blue, NE red, SE yellow, SW green). */
+function mapsQuadColor(px, py, cx, cy) {
+  const dx = px - cx;
+  const dy = py - cy;
+  if (dx < 0 && dy < 0) return BLUE;
+  if (dx >= 0 && dy < 0) return RED;
+  if (dx >= 0 && dy >= 0) return YELLOW;
+  return GREEN;
+}
+
+function brighten(c, factor) {
+  return {
+    r: Math.min(255, Math.round(c.r * factor + (255 - 255 * factor) * 0.15)),
+    g: Math.min(255, Math.round(c.g * factor + (255 - 255 * factor) * 0.15)),
+    b: Math.min(255, Math.round(c.b * factor + (255 - 255 * factor) * 0.15)),
+    a: c.a,
+  };
 }
 
 /**
- * Classic map pin: circle head + tapered point.
- * Inside: bright diamond-white "C".
+ * Large Google Maps?style pin filling the canvas + diamond-white "C".
  */
 function drawLogo(size) {
   const png = new PNG({ width: size, height: size });
@@ -84,123 +84,122 @@ function drawLogo(size) {
   const data = png.data;
   const w = size;
 
+  // Fill most of the canvas (larger than before)
   const cx = size / 2;
-  const headCy = size * 0.40;
-  const headR = size * 0.28;
-  const tipY = size * 0.92;
-  const tipWidth = size * 0.095;
+  const headCy = size * 0.38;
+  const headR = size * 0.34;
+  const tipY = size * 0.97;
+  const tipWidth = size * 0.07;
 
-  // Pin body (teardrop): circle + triangle to tip
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const px = x + 0.5;
       const py = y + 0.5;
-      let inside = 0;
+      let inside = false;
 
-      // Circle head
       const dHead = dist(px, py, cx, headCy);
-      if (dHead <= headR) inside = 1;
+      if (dHead <= headR) inside = true;
 
-      // Taper from circle bottom to tip
       if (py >= headCy && py <= tipY) {
         const t = (py - headCy) / (tipY - headCy);
-        const half = tipWidth + (headR * 0.92 - tipWidth) * (1 - t) * (1 - t);
-        if (Math.abs(px - cx) <= half) inside = Math.max(inside, 1);
+        // Smooth taper: stay wide near head, sharp tip (Maps pin silhouette)
+        const half = tipWidth + (headR * 0.98 - tipWidth) * Math.pow(1 - t, 1.65);
+        if (Math.abs(px - cx) <= half) inside = true;
       }
 
       if (!inside) continue;
 
-      // Soft edge AA for tip sides
       let cov = 1;
-      if (py >= headCy && py <= tipY) {
+      if (py >= headCy && py <= tipY && dHead > headR * 0.55) {
         const t = (py - headCy) / (tipY - headCy);
-        const half = tipWidth + (headR * 0.92 - tipWidth) * (1 - t) * (1 - t);
+        const half = tipWidth + (headR * 0.98 - tipWidth) * Math.pow(1 - t, 1.65);
         const edge = half - Math.abs(px - cx);
-        if (edge < 1.2) cov = Math.max(0, edge / 1.2);
-      } else if (dHead > headR - 1.2) {
-        cov = Math.max(0, (headR + 0.3 - dHead) / 1.5);
+        if (edge < 1.4) cov = Math.max(0, edge / 1.4);
+      } else if (dHead > headR - 1.3) {
+        cov = Math.max(0, (headR + 0.35 - dHead) / 1.65);
       }
 
-      // Subtle vertical shading
-      const shade = 0.88 + 0.12 * (1 - (py / size));
-      const leftHi = 1 + 0.08 * Math.max(0, (cx - px) / headR);
-      const c = {
-        r: Math.min(255, Math.round(PIN.r * shade * leftHi)),
-        g: Math.min(255, Math.round(PIN.g * shade * leftHi)),
-        b: Math.min(255, Math.round(PIN.b * shade * leftHi)),
-        a: 255,
-      };
-      // Darker near tip
-      if (py > headCy + headR * 0.55) {
-        const tipT = Math.min(1, (py - (headCy + headR * 0.55)) / (tipY - headCy - headR * 0.55));
-        c.r = Math.round(c.r * (1 - 0.25 * tipT) + PIN_DARK.r * 0.25 * tipT);
-        c.g = Math.round(c.g * (1 - 0.25 * tipT) + PIN_DARK.g * 0.25 * tipT);
-        c.b = Math.round(c.b * (1 - 0.25 * tipT) + PIN_DARK.b * 0.25 * tipT);
+      let c = mapsQuadColor(px, py, cx, headCy);
+      // Tip region blends toward red (classic Maps marker tip)
+      if (py > headCy + headR * 0.35) {
+        const tipT = Math.min(1, (py - (headCy + headR * 0.35)) / (tipY - headCy - headR * 0.35));
+        c = {
+          r: Math.round(c.r * (1 - tipT) + RED.r * tipT),
+          g: Math.round(c.g * (1 - tipT) + RED.g * tipT),
+          b: Math.round(c.b * (1 - tipT) + RED.b * tipT),
+          a: 255,
+        };
       }
+      // Soft top highlight
+      const hi = 1.08 + 0.1 * Math.max(0, (headCy - py) / headR);
+      c = brighten(c, Math.min(1.18, hi));
       setPx(data, w, x, y, c, cov);
     }
   }
 
-  // Outer rim highlight on head
-  drawRing(data, w, cx, headCy, headR * 0.98, headR * 0.90, PIN_EDGE);
+  // Bright inner well (dark enough so diamond-white C pops ? Maps pin center)
+  const discR = headR * 0.50;
+  drawFilledCircle(data, w, cx, headCy, discR + 4, { r: 255, g: 255, b: 255, a: 55 });
+  drawFilledCircle(data, w, cx, headCy, discR, { r: 26, g: 115, b: 232, a: 255 }); // Maps blue well
+  drawFilledCircle(data, w, cx, headCy, discR * 0.92, { r: 18, g: 90, b: 200, a: 255 });
 
-  // Inner disc (slightly darker blue well)
-  drawFilledCircle(data, w, cx, headCy, headR * 0.62, PIN_DARK);
-  drawFilledCircle(data, w, cx, headCy, headR * 0.55, { r: 20, g: 70, b: 170, a: 255 });
+  // Soft rim highlight
+  for (let y = Math.floor(headCy - discR - 2); y <= Math.ceil(headCy + discR + 2); y++) {
+    for (let x = Math.floor(cx - discR - 2); x <= Math.ceil(cx + discR + 2); x++) {
+      const d = dist(x + 0.5, y + 0.5, cx, headCy);
+      if (d > discR - 5 && d <= discR) {
+        const a = ((d - (discR - 5)) / 5) * 0.35;
+        setPx(data, w, x, y, { r: 255, g: 255, b: 255, a: 255 }, a);
+      }
+    }
+  }
 
-  // Diamond-white "C" as thick open ring (arc from ~40‹ to ~320‹)
-  const cR = headR * 0.38;
-  const cThick = headR * 0.13;
-  const openStart = (-50 * Math.PI) / 180; // radians, open on the right
-  const openEnd = (50 * Math.PI) / 180;
+  // Large diamond-white "C"
+  const cR = headR * 0.28;
+  const cThick = headR * 0.155;
+  const openStart = (-48 * Math.PI) / 180;
+  const openEnd = (48 * Math.PI) / 180;
 
-  for (let y = Math.floor(headCy - cR - cThick - 2); y <= Math.ceil(headCy + cR + cThick + 2); y++) {
-    for (let x = Math.floor(cx - cR - cThick - 2); x <= Math.ceil(cx + cR + cThick + 2); x++) {
+  for (let y = Math.floor(headCy - cR - cThick - 3); y <= Math.ceil(headCy + cR + cThick + 3); y++) {
+    for (let x = Math.floor(cx - cR - cThick - 3); x <= Math.ceil(cx + cR + cThick + 3); x++) {
       const dx = x + 0.5 - cx;
       const dy = y + 0.5 - headCy;
       const d = Math.sqrt(dx * dx + dy * dy);
       if (d < cR - cThick * 0.55 || d > cR + cThick * 0.55) continue;
-      let ang = Math.atan2(dy, dx); // -PI..PI, 0 = right
-      // Open gap on the right side of C
+      const ang = Math.atan2(dy, dx);
       if (ang > openStart && ang < openEnd) continue;
 
-      // Soft edges
       const radial = 1 - Math.abs(d - cR) / (cThick * 0.55);
       const angEdge =
-        ang > openStart - 0.12 && ang < openStart
-          ? (openStart - ang) / 0.12
-          : ang < openEnd + 0.12 && ang > openEnd
-            ? (ang - openEnd) / 0.12
+        ang > openStart - 0.14 && ang < openStart
+          ? (openStart - ang) / 0.14
+          : ang < openEnd + 0.14 && ang > openEnd
+            ? (ang - openEnd) / 0.14
             : 1;
       const cov = Math.max(0, Math.min(1, radial * angEdge));
 
-      // Diamond sparkle: brighter on upper-left of stroke
-      const sparkle = 0.82 + 0.18 * Math.max(0, (-dx * 0.4 - dy * 0.6) / cR + 0.5);
+      const facet = 0.9 + 0.1 * Math.max(0, (-dx * 0.35 - dy * 0.7) / cR + 0.55);
       const col = {
-        r: Math.min(255, Math.round(DIAMOND.r * sparkle + 20)),
-        g: Math.min(255, Math.round(DIAMOND.g * sparkle + 15)),
-        b: Math.min(255, Math.round(DIAMOND.b * sparkle + 10)),
+        r: Math.min(255, Math.round(245 * facet + 10)),
+        g: Math.min(255, Math.round(250 * facet + 5)),
+        b: 255,
         a: 255,
       };
-      setPx(data, w, x, y, col, cov);
+      const core = Math.abs(d - cR) < cThick * 0.28;
+      setPx(data, w, x, y, core ? DIAMOND : col, cov);
     }
   }
 
-  // Cap ends of C (rounded terminals)
-  const termR = cThick * 0.48;
-  const t1x = cx + Math.cos(openStart) * cR;
-  const t1y = headCy + Math.sin(openStart) * cR;
-  const t2x = cx + Math.cos(openEnd) * cR;
-  const t2y = headCy + Math.sin(openEnd) * cR;
-  drawFilledCircle(data, w, t1x, t1y, termR, DIAMOND_HI);
-  drawFilledCircle(data, w, t2x, t2y, termR, DIAMOND_HI);
+  const termR = cThick * 0.55;
+  drawFilledCircle(data, w, cx + Math.cos(openStart) * cR, headCy + Math.sin(openStart) * cR, termR, DIAMOND);
+  drawFilledCircle(data, w, cx + Math.cos(openEnd) * cR, headCy + Math.sin(openEnd) * cR, termR, DIAMOND);
 
   // Specular glint on pin head
-  drawFilledCircle(data, w, cx - headR * 0.28, headCy - headR * 0.32, headR * 0.08, {
-    r: 180,
-    g: 210,
+  drawFilledCircle(data, w, cx - headR * 0.22, headCy - headR * 0.28, headR * 0.09, {
+    r: 255,
+    g: 255,
     b: 255,
-    a: 90,
+    a: 120,
   });
 
   return png;
@@ -214,31 +213,32 @@ async function main() {
 
   const png = drawLogo(SIZE);
   fs.writeFileSync(outPng, PNG.sync.write(png));
-  console.log('Wrote assets/icon.png (map-pin + diamond C)');
+  console.log('Wrote assets/icon.png (Maps-style pin + diamond C)');
 
-  // Matching SVG source for reference / future edits
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="pin" x1="20%" y1="0%" x2="80%" y2="100%">
-      <stop offset="0%" stop-color="#4C8BF5"/>
-      <stop offset="55%" stop-color="#1A73E8"/>
-      <stop offset="100%" stop-color="#1254BE"/>
+    <linearGradient id="tip" x1="50%" y1="40%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#EA4335" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#EA4335"/>
     </linearGradient>
-    <radialGradient id="well" cx="50%" cy="42%" r="45%">
-      <stop offset="0%" stop-color="#1450C0"/>
-      <stop offset="100%" stop-color="#0B3A96"/>
-    </radialGradient>
-    <linearGradient id="diamond" x1="20%" y1="15%" x2="80%" y2="90%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="45%" stop-color="#F4F8FF"/>
-      <stop offset="100%" stop-color="#D7E6FF"/>
-    </linearGradient>
+    <clipPath id="pin">
+      <path d="M256 18c-98 0-178 80-178 178 0 128 178 298 178 298s178-170 178-298C434 98 354 18 256 18z"/>
+    </clipPath>
   </defs>
-  <path fill="url(#pin)" d="M256 36c-86 0-156 70-156 156 0 114 156 284 156 284s156-170 156-284C412 106 342 36 256 36z"/>
-  <circle cx="256" cy="192" r="92" fill="url(#well)"/>
-  <path fill="none" stroke="url(#diamond)" stroke-width="38" stroke-linecap="round"
-        d="M318 140c-34-34-90-34-124 0s-34 90 0 124 90 34 124 0" />
+  <g clip-path="url(#pin)">
+    <rect x="78" y="18" width="178" height="178" fill="#4285F4"/>
+    <rect x="256" y="18" width="178" height="178" fill="#EA4335"/>
+    <rect x="78" y="196" width="178" height="300" fill="#34A853"/>
+    <rect x="256" y="196" width="178" height="300" fill="#FBBC05"/>
+    <rect x="78" y="280" width="356" height="250" fill="url(#tip)"/>
+  </g>
+  <path fill="none" stroke="#ffffff" stroke-opacity=".25" stroke-width="6"
+        d="M256 18c-98 0-178 80-178 178 0 128 178 298 178 298s178-170 178-298C434 98 354 18 256 18z"/>
+  <circle cx="256" cy="196" r="92" fill="#1A73E8"/>
+  <circle cx="256" cy="196" r="84" fill="#1254BE"/>
+  <path fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round"
+        d="M318 140c-34-34-90-34-124 0s-34 90 0 124 90 34 124 0"/>
 </svg>
 `;
   fs.writeFileSync(outSvg, svg);

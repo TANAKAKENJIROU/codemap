@@ -12,7 +12,7 @@ import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { ResizeHandle } from '../shared/hooks/useResizable';
 import { getStoredTheme } from '../shared/hooks/useTheme';
 
-const FONT = 'system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif';
+const FONT = 'var(--font-ui)';
 
 function isCodeBlock(node: unknown): node is CodeBlock {
   return !!node && typeof node === 'object' && 'startLine' in (node as object);

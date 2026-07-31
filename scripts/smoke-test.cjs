@@ -28,6 +28,46 @@ function countRepl(text) {
   return (text.match(/\uFFFD/g) || []).length;
 }
 
+function countReplChars(text) {
+  return (text.match(/\uFFFD/g) || []).length;
+}
+
+function scoreReadable(text) {
+  let score = 0;
+  const sample = text.length > 8000 ? text.slice(0, 8000) : text;
+  for (let i = 0; i < sample.length; i++) {
+    const c = sample.charCodeAt(i);
+    if (c === 0xfffd) score -= 8;
+    else if (c >= 0x3040 && c <= 0x30ff) score += 4;
+    else if (c >= 0xff66 && c <= 0xff9f) score += 3;
+    else if (c >= 0x3400 && c <= 0x9fff) score += 2;
+    else if (c >= 0x00c0 && c <= 0x024f) score += 1;
+  }
+  return score;
+}
+
+function isWellFormedUtf8(bytes) {
+  let i = 0;
+  while (i < bytes.length) {
+    const b = bytes[i];
+    if (b <= 0x7f) {
+      i++;
+      continue;
+    }
+    let need = 0;
+    if (b >= 0xc2 && b <= 0xdf) need = 1;
+    else if (b >= 0xe0 && b <= 0xef) need = 2;
+    else if (b >= 0xf0 && b <= 0xf4) need = 3;
+    else return false;
+    if (i + need >= bytes.length) return false;
+    for (let j = 1; j <= need; j++) {
+      if ((bytes[i + j] & 0xc0) !== 0x80) return false;
+    }
+    i += need + 1;
+  }
+  return true;
+}
+
 function detectEncoding(bytes, filePathHint = '') {
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return 'UTF-8';
   if (bytes.length >= 2) {
@@ -52,8 +92,19 @@ function detectEncoding(bytes, filePathHint = '') {
       return 'CP932';
     }
   }
-  // No declaration → UTF-8 (user can override in UI)
   void filePathHint;
+  const utf8Text = iconv.decode(Buffer.from(bytes), 'utf8');
+  const utf8Repl = countReplChars(utf8Text);
+  const utf8Ok = isWellFormedUtf8(bytes) && utf8Repl === 0;
+  const utf8Score = scoreReadable(utf8Text);
+  if (!utf8Ok || utf8Repl > 0) {
+    const cpText = iconv.decode(Buffer.from(bytes), 'cp932');
+    if (scoreReadable(cpText) > utf8Score + 2) return 'CP932';
+  } else {
+    const cpText = iconv.decode(Buffer.from(bytes), 'cp932');
+    const cpScore = scoreReadable(cpText);
+    if (cpScore >= 8 && cpScore > utf8Score * 2 + 4) return 'CP932';
+  }
   return 'UTF-8';
 }
 
@@ -131,13 +182,13 @@ async function main() {
     if (fs.existsSync(sjisPath)) {
       const buf = fs.readFileSync(sjisPath);
       const enc = detectEncoding(new Uint8Array(buf), 'japanese_sjis.txt');
-      assert(enc === 'UTF-8', `japanese_sjis.txt (no charset) → UTF-8 (got ${enc})`);
+      assert(enc === 'CP932', `japanese_sjis.txt (no charset) → CP932 (got ${enc})`);
       const text = iconv.decode(buf, 'cp932');
       const hasJP =
         text.includes('\u30c6\u30b9\u30c8') ||
         text.includes('\u65e5\u672c\u8a9e') ||
         text.includes('\u7530\u4e2d');
-      assert(hasJP, `CP932 decode still works for japanese_sjis.txt (len=${text.length})`);
+      assert(hasJP, `CP932 decode shows Japanese for japanese_sjis.txt (len=${text.length})`);
     } else {
       assert(false, 'japanese_sjis.txt missing');
     }
@@ -157,9 +208,9 @@ async function main() {
     if (fs.existsSync(aspxPath)) {
       const buf = fs.readFileSync(aspxPath);
       const enc = detectEncoding(new Uint8Array(buf), aspxPath);
-      assert(enc === 'UTF-8', `4204 aspx (no charset) → UTF-8 (got ${enc})`);
-      const text = iconv.decode(buf, 'cp932');
-      assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx CP932-decode contains フリー');
+      assert(enc === 'CP932', `4204 aspx (no charset) → CP932 (got ${enc})`);
+      const text = iconv.decode(buf, enc === 'CP932' ? 'cp932' : 'utf8');
+      assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx decoded text contains フリー');
     } else {
       assert(false, '4204/product_left_result.aspx missing');
     }
