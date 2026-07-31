@@ -58,6 +58,9 @@ export function extractCodeStructure(content: string, filePath: string, formatHi
     blocks = extractJSStructure(content, lines, filePath, lang);
   }
 
+  // Capture orphan comments/code between structural nodes (attach below or new nodes)
+  blocks = fillStructureGaps(blocks, lines, filePath, lang);
+
   // Always expose a file root with FULL body so detail panel never truncates
   if (!blocks.length) {
     const fileName = filePath.split(/[\\/]/).pop() || filePath;
@@ -412,6 +415,228 @@ function isIgnorableLineBetween(lines: string[], fromLine: number, toLine: numbe
     return false;
   }
   return true;
+}
+
+/** Blank lines or parent-closing braces/tokens that may be skipped in inter-node gaps. */
+function isSkippableGapLine(raw: string, lang: ExtractLanguage): boolean {
+  const line = raw.trim();
+  if (!line) return true;
+  if (/^[}\])]+;?$/.test(line)) return true;
+  if (/^};?$/.test(line) || /^\)\s*;?$/.test(line) || /^\]\s*;?$/.test(line)) return true;
+  if (lang === 'python' && (line === 'pass' || line === '...')) return true;
+  if (line === 'end' || line === 'End' || line === 'END') return true;
+  return false;
+}
+
+function isCommentGapLine(raw: string): boolean {
+  const line = raw.trim();
+  if (!line) return false;
+  if (line.startsWith('//') || line.startsWith('///') || line.startsWith('#')) return true;
+  if (line.startsWith('/*') || line.startsWith('*') || line.startsWith('*/')) return true;
+  if (line.startsWith('<%--') || line.endsWith('--%>') || line.includes('<%--')) return true;
+  return false;
+}
+
+function stripCommentMarkers(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^\/\/\/?\s?/, '')
+    .replace(/^#\s?/, '')
+    .replace(/^\/\*+|\*+\/$/g, '')
+    .replace(/^\*\s?/, '')
+    .replace(/<%--+|--%>/g, '')
+    .trim();
+}
+
+function looksLikeDeclaration(line: string): boolean {
+  const t = line.trim();
+  return /^(?:export\s+)?(?:const|let|var|import|export|using|type|interface|enum|namespace|from|#include|#define|public|private|protected|internal|static|readonly)\b/.test(
+    t,
+  );
+}
+
+function gapNodeName(lines: string[], startLine: number, endLine: number): string {
+  for (let i = startLine; i <= endLine; i++) {
+    const t = (lines[i - 1] || '').trim();
+    if (!t || isCommentGapLine(t) || isSkippableGapLine(t, 'javascript')) continue;
+    const decl =
+      t.match(/^(?:export\s+)?(?:const|let|var)\s+(\w+)/) ||
+      t.match(/^import\s+.*?from\s+['"]([^'"]+)['"]/) ||
+      t.match(/^(?:public|private|protected|internal|static)?\s*(?:async\s+)?(?:[\w.<>,\[\]?]+\s+)?(\w+)\s*[=;(]/) ||
+      t.match(/^(\w+)\s*=/);
+    if (decl?.[1]) return decl[1].slice(0, 48);
+    return t.replace(/\s+/g, ' ').slice(0, 42);
+  }
+  return `L${startLine}`;
+}
+
+function mergeComment(existing: string | undefined, extra: string): string | undefined {
+  const a = (existing || '').trim();
+  const b = extra.trim();
+  if (!a) return b || undefined;
+  if (!b) return a || undefined;
+  if (a.includes(b)) return a;
+  return `${a}\n${b}`;
+}
+
+function refreshBlockBody(block: CodeBlock, lines: string[]): void {
+  block.body = extractBlockCode(lines, block.startLine, block.endLine);
+  block.calls = extractCalls(block.body || '');
+  block.signature = block.signature || `L${block.startLine}-${block.endLine}`;
+}
+
+/**
+ * Fill gaps between sibling nodes so no real code/comment lines are dropped.
+ * - Blank / parent-closing braces: skip (same as before)
+ * - Comment-only preamble: attach to the node below as Details comment (no range widen)
+ * - Code (defs, statements, ...): new variable/code node so lines are never dropped
+ */
+function fillChildrenGaps(
+  children: CodeBlock[],
+  lines: string[],
+  rangeStart: number,
+  rangeEnd: number,
+  filePath: string,
+  lang: ExtractLanguage,
+  idPrefix: string,
+): CodeBlock[] {
+  const sorted = [...children]
+    .map((c) => ({
+      ...c,
+      children: c.children
+        ? fillChildrenGaps(
+            c.children,
+            lines,
+            Math.min(c.endLine, c.startLine + 1),
+            c.endLine,
+            filePath,
+            lang,
+            c.id,
+          )
+        : c.children,
+    }))
+    .sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
+
+  if (rangeEnd < rangeStart) return sorted;
+
+  type Span = { start: number; end: number };
+  const covered: Span[] = sorted.map((c) => ({ start: c.startLine, end: c.endLine }));
+
+  const gaps: { from: number; to: number; nextIdx: number | null }[] = [];
+  let cursor = rangeStart;
+  for (let i = 0; i < sorted.length; i++) {
+    const c = sorted[i];
+    if (cursor <= c.startLine - 1) {
+      gaps.push({ from: cursor, to: c.startLine - 1, nextIdx: i });
+    }
+    cursor = Math.max(cursor, c.endLine + 1);
+  }
+  if (cursor <= rangeEnd) {
+    gaps.push({ from: cursor, to: rangeEnd, nextIdx: null });
+  }
+
+  const created: CodeBlock[] = [];
+  let gapSeq = 0;
+
+  for (const gap of gaps) {
+    if (gap.from > gap.to) continue;
+
+    // Trim skippable edges (blanks / closing braces)
+    let from = gap.from;
+    let to = gap.to;
+    while (from <= to && isSkippableGapLine(lines[from - 1] || '', lang)) from++;
+    while (to >= from && isSkippableGapLine(lines[to - 1] || '', lang)) to--;
+    if (from > to) continue;
+
+    // Classify lines in [from,to]
+    const commentLines: string[] = [];
+    let hasCode = false;
+    for (let ln = from; ln <= to; ln++) {
+      const raw = lines[ln - 1] || '';
+      if (isSkippableGapLine(raw, lang)) continue;
+      if (isCommentGapLine(raw)) {
+        const text = stripCommentMarkers(raw);
+        if (text) commentLines.push(text);
+      } else {
+        hasCode = true;
+      }
+    }
+
+    const next = gap.nextIdx != null ? sorted[gap.nextIdx] : null;
+
+    if (!hasCode) {
+      // Comment-only: Details on node below (no diagram comment node; do not widen save range)
+      if (next) {
+        next.comment = mergeComment(next.comment, commentLines.join('\n'));
+      } else if (commentLines.length) {
+        // Trailing comments with no node below - keep as code so lines remain visible
+        const body = extractBlockCode(lines, from, to);
+        created.push({
+          id: `${idPrefix}::gap-comment-${from}-${gapSeq++}`,
+          type: 'code',
+          name: commentLines[0].slice(0, 42) || `L${from}`,
+          startLine: from,
+          endLine: to,
+          body,
+          comment: commentLines.join('\n'),
+          file: filePath,
+          language: lang,
+          signature: `L${from}-${to}`,
+        });
+      }
+      continue;
+    }
+
+    // Has code: create a visible node (variable/code). Comments in the same gap go on that node.
+    // If the code is a tiny single-line preamble glued to next (rare), still create a node so nothing is hidden.
+    const name = gapNodeName(lines, from, to);
+    const body = extractBlockCode(lines, from, to);
+    const type: CodeBlockType = looksLikeDeclaration(body.split(/\r?\n/).find((l) => l.trim() && !isCommentGapLine(l)) || '')
+      ? 'variable'
+      : 'code';
+    created.push({
+      id: `${idPrefix}::gap-${type}-${from}-${gapSeq++}`,
+      type,
+      name,
+      startLine: from,
+      endLine: to,
+      body,
+      comment: commentLines.length ? commentLines.join('\n') : undefined,
+      calls: extractCalls(body),
+      file: filePath,
+      language: lang,
+      signature: `L${from}-${to}`,
+    });
+    void covered;
+  }
+
+  return [...sorted, ...created].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
+}
+
+function fillStructureGaps(
+  blocks: CodeBlock[],
+  lines: string[],
+  filePath: string,
+  lang: ExtractLanguage,
+): CodeBlock[] {
+  if (!blocks.length) return blocks;
+
+  // Language extractors may already return a file root
+  if (blocks.length === 1 && blocks[0].type === 'file') {
+    const root = blocks[0];
+    const kids = fillChildrenGaps(
+      root.children || [],
+      lines,
+      1,
+      lines.length,
+      filePath,
+      lang,
+      root.id,
+    );
+    return [{ ...root, children: kids, endLine: Math.max(root.endLine, lines.length) }];
+  }
+
+  return fillChildrenGaps(blocks, lines, 1, lines.length, filePath, lang, 'root');
 }
 
 function expandControlFlowChains(blocks: CodeBlock[], lines: string[]): CodeBlock[] {

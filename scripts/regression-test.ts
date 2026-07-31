@@ -210,6 +210,20 @@ function gamma(v) {
   assert(names.some((n) => n.includes('function:alpha')), 'has function alpha');
   assert(names.some((n) => n.includes('function:beta')), 'has function beta');
   assert(!names.some((n) => n.startsWith('comment:')), 'no comment nodes on diagram');
+  // Orphan code between functions must become a visible node (not dropped)
+  assert(
+    names.some((n) => n.includes('variable:ignored') || n.includes('code:ignored') || n.includes(':ignored')),
+    'gap const ignored = 42 becomes a node',
+  );
+  let ignoredNode: CodeBlock | null = null;
+  walkBlocks(blocks, (b) => {
+    if (b.name === 'ignored' || (b.body || '').includes('const ignored = 42')) ignoredNode = b;
+  });
+  assert(!!ignoredNode, 'ignored gap node found');
+  assert(
+    !!(ignoredNode!.comment && /middle comment/i.test(ignoredNode!.comment)),
+    'gap comment attaches to node below / gap node Details',
+  );
 
   // Brace: beta end must include closing of function, string braces ignored
   let beta: CodeBlock | null = null;
