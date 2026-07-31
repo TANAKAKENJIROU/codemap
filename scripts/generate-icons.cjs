@@ -112,11 +112,11 @@ function drawLogo(size) {
   const w = size;
 
   const cx = size / 2;
-  // Slightly larger balloon in frame
-  const headCy = size * 0.30;
-  const headR = size * 0.33;
-  const tipY = size * 0.64;
-  const tipW = size * 0.038;
+  // Smaller overall composition with padding so nothing clips in .exe / taskbar icons
+  const headCy = size * 0.28;
+  const headR = size * 0.26;
+  const tipY = size * 0.58;
+  const tipW = size * 0.032;
 
   // Balloon / map-pin
   for (let y = 0; y < size; y++) {
@@ -136,7 +136,6 @@ function drawLogo(size) {
       }
       const hi = Math.max(0, 1 - dist(px, py, cx - headR * 0.32, headCy - headR * 0.32) / (headR * 0.5));
       if (hi > 0) c = lerpColor(c, WHITE, hi * 0.35);
-      // Brighten overall
       c = { r: Math.min(255, c.r + 12), g: Math.min(255, c.g + 10), b: Math.min(255, c.b + 8), a: 255 };
       setPx(data, w, x, y, c, cov);
       if (edge >= -0.4 && edge < 3.0) {
@@ -180,11 +179,11 @@ function drawLogo(size) {
   drawFilledCircle(data, w, cx + Math.cos(openEnd) * cR, headCy + Math.sin(openEnd) * cR, cThick * 0.55, WHITE);
   drawFilledCircle(data, w, cx - headR * 0.25, headCy - headR * 0.28, headR * 0.09, { r: 255, g: 255, b: 255, a: 150 });
 
-  // Suspension cords
-  const basketTop = size * 0.685;
-  const basketBot = size * 0.955;
-  const basketW = headR * 2 * 0.62;
-  const wall = Math.max(10, size * 0.028); // high walls = box feel
+  // Suspension cords + compact basket (fits with margin)
+  const basketTop = size * 0.63;
+  const basketBot = size * 0.86;
+  const basketW = headR * 2 * 0.58;
+  const wall = Math.max(9, size * 0.024);
   const bx0 = cx - basketW / 2;
   const bx1 = cx + basketW / 2;
 
@@ -210,7 +209,7 @@ function drawLogo(size) {
 
       const onWall = edgeX < wall || py <= basketTop + wall || py >= basketBot - wall * 0.7;
       let c = onWall ? BASKET_WALL : BASKET_FILL;
-      if (py <= basketTop + wall * 0.55) c = GOLD; // top rim
+      if (py <= basketTop + wall * 0.55) c = GOLD;
       if (edgeX < 2.2 || edgeY < 2.2) {
         setPx(data, w, x, y, WHITE, 0.55 * cov);
       }
@@ -218,24 +217,26 @@ function drawLogo(size) {
     }
   }
 
-  // Horizontal </> inside basket (laid flat across)
-  const gy = (basketTop + basketBot) / 2 + 2;
-  const gh = (basketBot - basketTop) * 0.28;
-  const left = cx - basketW * 0.30;
-  const right = cx + basketW * 0.30;
+  // Bold horizontal </> inside basket
+  const gy = (basketTop + basketBot) / 2 + 1;
+  const gh = (basketBot - basketTop) * 0.26;
+  const left = cx - basketW * 0.28;
+  const right = cx + basketW * 0.28;
+  const bold = 4.2;
+  const core = 2.0;
   // <
-  drawThickStroke(data, w, left + 16, gy - gh, left, gy, 2.6, CYAN);
-  drawThickStroke(data, w, left, gy, left + 16, gy + gh, 2.6, CYAN);
-  drawThickStroke(data, w, left + 16, gy - gh, left, gy, 1.2, WHITE);
-  drawThickStroke(data, w, left, gy, left + 16, gy + gh, 1.2, WHITE);
+  drawThickStroke(data, w, left + 14, gy - gh, left - 2, gy, bold, CYAN);
+  drawThickStroke(data, w, left - 2, gy, left + 14, gy + gh, bold, CYAN);
+  drawThickStroke(data, w, left + 14, gy - gh, left - 2, gy, core, WHITE);
+  drawThickStroke(data, w, left - 2, gy, left + 14, gy + gh, core, WHITE);
   // /
-  drawThickStroke(data, w, cx - 8, gy + gh, cx + 8, gy - gh, 2.8, GOLD);
-  drawThickStroke(data, w, cx - 8, gy + gh, cx + 8, gy - gh, 1.2, WHITE);
+  drawThickStroke(data, w, cx - 9, gy + gh, cx + 9, gy - gh, bold + 0.4, GOLD);
+  drawThickStroke(data, w, cx - 9, gy + gh, cx + 9, gy - gh, core, WHITE);
   // >
-  drawThickStroke(data, w, right - 16, gy - gh, right, gy, 2.6, CYAN);
-  drawThickStroke(data, w, right, gy, right - 16, gy + gh, 2.6, CYAN);
-  drawThickStroke(data, w, right - 16, gy - gh, right, gy, 1.2, WHITE);
-  drawThickStroke(data, w, right, gy, right - 16, gy + gh, 1.2, WHITE);
+  drawThickStroke(data, w, right - 14, gy - gh, right + 2, gy, bold, CYAN);
+  drawThickStroke(data, w, right + 2, gy, right - 14, gy + gh, bold, CYAN);
+  drawThickStroke(data, w, right - 14, gy - gh, right + 2, gy, core, WHITE);
+  drawThickStroke(data, w, right + 2, gy, right - 14, gy + gh, core, WHITE);
 
   return png;
 }
@@ -247,30 +248,30 @@ async function main() {
   const outSvg = path.join(root, 'assets', 'icon.svg');
 
   fs.writeFileSync(outPng, PNG.sync.write(drawLogo(SIZE)));
-  console.log('Wrote assets/icon.png (brighter Maps balloon + boxed </>)');
+  console.log('Wrote assets/icon.png (compact balloon + bold </>)');
 
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <clipPath id="pin"><path d="M256 12c-96 0-174 78-174 174 0 128 174 286 174 286s174-158 174-286C430 90 352 12 256 12z"/></clipPath>
+    <clipPath id="pin"><path d="M256 40c-78 0-142 64-142 142 0 104 142 232 142 232s142-128 142-232C398 104 334 40 256 40z"/></clipPath>
   </defs>
   <g clip-path="url(#pin)">
-    <rect x="82" y="12" width="174" height="174" fill="#4285F4"/>
-    <rect x="256" y="12" width="174" height="174" fill="#EA4335"/>
-    <rect x="82" y="186" width="174" height="300" fill="#34A853"/>
-    <rect x="256" y="186" width="174" height="300" fill="#FBBC05"/>
-    <rect x="82" y="280" width="348" height="220" fill="#EA4335" opacity=".9"/>
+    <rect x="114" y="40" width="142" height="142" fill="#4285F4"/>
+    <rect x="256" y="40" width="142" height="142" fill="#EA4335"/>
+    <rect x="114" y="182" width="142" height="250" fill="#34A853"/>
+    <rect x="256" y="182" width="142" height="250" fill="#FBBC05"/>
+    <rect x="114" y="260" width="284" height="180" fill="#EA4335" opacity=".9"/>
   </g>
   <path fill="none" stroke="#FFFFFF" stroke-width="10"
-        d="M256 12c-96 0-174 78-174 174 0 128 174 286 174 286s174-158 174-286C430 90 352 12 256 12z"/>
-  <circle cx="256" cy="154" r="88" fill="#1254BE"/>
-  <path fill="none" stroke="#78F0FF" stroke-width="36" stroke-linecap="round"
-        d="M322 104c-36-36-96-36-132 0s-36 96 0 132 96 36 132 0"/>
-  <line x1="220" y1="320" x2="200" y2="352" stroke="#E6ECF5" stroke-width="5"/>
-  <line x1="292" y1="320" x2="312" y2="352" stroke="#E6ECF5" stroke-width="5"/>
-  <rect x="148" y="350" width="216" height="130" rx="12" fill="#1E4696" stroke="#FFFFFF" stroke-width="8"/>
-  <rect x="148" y="350" width="216" height="28" fill="#FFC83C"/>
-  <text x="256" y="430" text-anchor="middle" font-family="Consolas,monospace" font-size="48" font-weight="700" fill="#FFFFFF">&lt;/&gt;</text>
+        d="M256 40c-78 0-142 64-142 142 0 104 142 232 142 232s142-128 142-232C398 104 334 40 256 40z"/>
+  <circle cx="256" cy="168" r="70" fill="#1254BE"/>
+  <path fill="none" stroke="#78F0FF" stroke-width="32" stroke-linecap="round"
+        d="M310 126c-30-30-78-30-108 0s-30 78 0 108 78 30 108 0"/>
+  <line x1="228" y1="300" x2="210" y2="324" stroke="#E6ECF5" stroke-width="5"/>
+  <line x1="284" y1="300" x2="302" y2="324" stroke="#E6ECF5" stroke-width="5"/>
+  <rect x="168" y="322" width="176" height="110" rx="12" fill="#1E4696" stroke="#FFFFFF" stroke-width="8"/>
+  <rect x="168" y="322" width="176" height="24" fill="#FFC83C"/>
+  <text x="256" y="396" text-anchor="middle" font-family="Consolas,monospace" font-size="52" font-weight="900" fill="#FFFFFF">&lt;/&gt;</text>
 </svg>
 `;
   fs.writeFileSync(outSvg, svg);

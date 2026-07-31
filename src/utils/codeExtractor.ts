@@ -448,28 +448,6 @@ function stripCommentMarkers(raw: string): string {
     .trim();
 }
 
-function looksLikeDeclaration(line: string): boolean {
-  const t = line.trim();
-  return /^(?:export\s+)?(?:const|let|var|import|export|using|type|interface|enum|namespace|from|#include|#define|public|private|protected|internal|static|readonly)\b/.test(
-    t,
-  );
-}
-
-function gapNodeName(lines: string[], startLine: number, endLine: number): string {
-  for (let i = startLine; i <= endLine; i++) {
-    const t = (lines[i - 1] || '').trim();
-    if (!t || isCommentGapLine(t) || isSkippableGapLine(t, 'javascript')) continue;
-    const decl =
-      t.match(/^(?:export\s+)?(?:const|let|var)\s+(\w+)/) ||
-      t.match(/^import\s+.*?from\s+['"]([^'"]+)['"]/) ||
-      t.match(/^(?:public|private|protected|internal|static)?\s*(?:async\s+)?(?:[\w.<>,\[\]?]+\s+)?(\w+)\s*[=;(]/) ||
-      t.match(/^(\w+)\s*=/);
-    if (decl?.[1]) return decl[1].slice(0, 48);
-    return t.replace(/\s+/g, ' ').slice(0, 42);
-  }
-  return `L${startLine}`;
-}
-
 function mergeComment(existing: string | undefined, extra: string): string | undefined {
   const a = (existing || '').trim();
   const b = extra.trim();
@@ -486,18 +464,18 @@ function refreshBlockBody(block: CodeBlock, lines: string[]): void {
 }
 
 /**
- * Fill gaps between sibling nodes so no real code/comment lines are dropped.
+ * Fill gaps between sibling nodes so no real code/comment lines are dropped mid-file.
  * - Blank / parent-closing braces: skip
  * - Content immediately above a node: merge into that node (extend range + Details comment)
  * - File-header comment-only (starts at line 1): Details only (keep save range clean)
- * - Trailing gap with no node below: create variable/code node
+ * - Trailing gap after the last sibling: ignore (no synthetic end node)
  */
 function fillChildrenGaps(
   children: CodeBlock[],
   lines: string[],
   rangeStart: number,
   rangeEnd: number,
-  filePath: string,
+  _filePath: string,
   lang: ExtractLanguage,
   idPrefix: string,
 ): CodeBlock[] {
@@ -510,9 +488,9 @@ function fillChildrenGaps(
             lines,
             Math.min(c.endLine, c.startLine + 1),
             c.endLine,
-            filePath,
+            _filePath,
             lang,
-            c.id,
+            c.id || idPrefix,
           )
         : c.children,
     }))
@@ -520,7 +498,7 @@ function fillChildrenGaps(
 
   if (rangeEnd < rangeStart) return sorted;
 
-  const gaps: { from: number; to: number; nextIdx: number | null }[] = [];
+  const gaps: { from: number; to: number; nextIdx: number }[] = [];
   let cursor = rangeStart;
   for (let i = 0; i < sorted.length; i++) {
     const c = sorted[i];
@@ -529,12 +507,7 @@ function fillChildrenGaps(
     }
     cursor = Math.max(cursor, c.endLine + 1);
   }
-  if (cursor <= rangeEnd) {
-    gaps.push({ from: cursor, to: rangeEnd, nextIdx: null });
-  }
-
-  const created: CodeBlock[] = [];
-  let gapSeq = 0;
+  // Do not invent a trailing synthetic node after the last sibling
 
   for (const gap of gaps) {
     if (gap.from > gap.to) continue;
@@ -558,50 +531,21 @@ function fillChildrenGaps(
       }
     }
 
-    const next = gap.nextIdx != null ? sorted[gap.nextIdx] : null;
+    const next = sorted[gap.nextIdx];
+    if (!next) continue;
 
     // Merge into the node immediately below (comment and/or code/decls/helpers)
-    if (next) {
-      const fileHeaderCommentOnly = !hasCode && from === 1 && rangeStart === 1;
-      if (commentLines.length) {
-        next.comment = mergeComment(next.comment, commentLines.join('\n'));
-      }
-      if (!fileHeaderCommentOnly) {
-        if (from < next.startLine) {
-          next.startLine = from;
-          refreshBlockBody(next, lines);
-        }
-      }
-      continue;
+    const fileHeaderCommentOnly = !hasCode && from === 1 && rangeStart === 1;
+    if (commentLines.length) {
+      next.comment = mergeComment(next.comment, commentLines.join('\n'));
     }
-
-    // No node below: keep visible via a synthetic node
-    if (!hasCode && !commentLines.length) continue;
-    const name = hasCode
-      ? gapNodeName(lines, from, to)
-      : commentLines[0].slice(0, 42) || `L${from}`;
-    const body = extractBlockCode(lines, from, to);
-    const type: CodeBlockType = hasCode
-      ? looksLikeDeclaration(body.split(/\r?\n/).find((l) => l.trim() && !isCommentGapLine(l)) || '')
-        ? 'variable'
-        : 'code'
-      : 'code';
-    created.push({
-      id: `${idPrefix}::gap-${type}-${from}-${gapSeq++}`,
-      type,
-      name,
-      startLine: from,
-      endLine: to,
-      body,
-      comment: commentLines.length ? commentLines.join('\n') : undefined,
-      calls: hasCode ? extractCalls(body) : undefined,
-      file: filePath,
-      language: lang,
-      signature: `L${from}-${to}`,
-    });
+    if (!fileHeaderCommentOnly && from < next.startLine) {
+      next.startLine = from;
+      refreshBlockBody(next, lines);
+    }
   }
 
-  return [...sorted, ...created].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
+  return sorted;
 }
 
 function fillStructureGaps(
