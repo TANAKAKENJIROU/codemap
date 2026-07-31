@@ -11,6 +11,11 @@ release/
 assets/icon-original.png
 assets/icon-build.png
 assets/icon-*.png
+assets/icon new.png
 !assets/icon.png
 !assets/icon.ico
 !assets/icon.svg
+!assets/Logo.jpg
+!assets/logo.jpg
+release-local/
+release-*.tmp/

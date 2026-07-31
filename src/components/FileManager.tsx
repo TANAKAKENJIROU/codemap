@@ -3,6 +3,9 @@ import { useAnalysisStore } from '../store/analysisStore';
 import { Plus, Folder, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
+import appLogo from '../../assets/icon.png';
+
+const APP_VERSION = '3.2.18';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -149,13 +152,16 @@ const FileManager: React.FC = () => {
   return (
     <div className="flex flex-col h-full bg-gray-900 overflow-hidden">
       <div className="px-4 py-4 border-b border-gray-700 space-y-3 shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-emerald-500 rounded-lg flex items-center justify-center text-white font-bold text-xs">
-            CM
-          </div>
+        <div className="flex items-center gap-2.5">
+          <img
+            src={appLogo}
+            alt="CodeMap"
+            className="w-9 h-9 object-contain shrink-0"
+            draggable={false}
+          />
           <div>
-            <h1 className="text-base font-bold text-white leading-tight">CodeMap</h1>
-            <p className="text-[10px] text-gray-400">v3.2.8 | Code Structure + Cross-file</p>
+            <h1 className="text-[15px] font-bold text-white leading-tight">CodeMap</h1>
+            <p className="text-[11px] text-gray-400">v{APP_VERSION} | Code Structure + Cross-file</p>
           </div>
         </div>
 

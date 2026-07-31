@@ -12,7 +12,7 @@ import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { ResizeHandle } from '../shared/hooks/useResizable';
 import { getStoredTheme } from '../shared/hooks/useTheme';
 
-const FONT = '"Noto Sans JP", "Noto Sans", "Yu Gothic UI", Meiryo, "MS Gothic", sans-serif';
+const FONT = 'var(--font-ui)';
 
 function isCodeBlock(node: unknown): node is CodeBlock {
   return !!node && typeof node === 'object' && 'startLine' in (node as object);
@@ -402,7 +402,7 @@ const CodePreviewPanel: React.FC = () => {
                       }
                     }}
                     spellCheck={false}
-                    className="w-full min-h-[220px] px-3 py-2 text-[11px] font-mono leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-surface"
+                    className="w-full min-h-[220px] px-3 py-2 text-[13px] font-mono leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-surface"
                     style={{ fontFamily: FONT, tabSize: 2, background: 'var(--cm-code-bg)', color: 'var(--cm-text)' }}
                   />
                 ) : (
@@ -414,12 +414,12 @@ const CodePreviewPanel: React.FC = () => {
                     customStyle={{
                       margin: 0,
                       padding: '10px 0',
-                      fontSize: '11px',
-                      lineHeight: '1.5',
+                      fontSize: '13px',
+                      lineHeight: '1.55',
                       fontFamily: FONT,
                       backgroundColor: 'var(--cm-code-bg)',
                     }}
-                    codeTagProps={{ style: { fontFamily: FONT } }}
+                    codeTagProps={{ style: { fontFamily: 'var(--font-code)' } }}
                   >
                     {block.body || ''}
                   </SyntaxHighlighter>

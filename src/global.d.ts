@@ -1,4 +1,20 @@
 declare module '*.css';
+declare module '*.png' {
+  const src: string;
+  export default src;
+}
+declare module '*.jpg' {
+  const src: string;
+  export default src;
+}
+declare module '*.jpeg' {
+  const src: string;
+  export default src;
+}
+declare module '*.ico' {
+  const src: string;
+  export default src;
+}
 
 interface ElectronAPI {
   readFile: (filePath: string) => Promise<{ success: boolean; content?: string; encoding?: string; error?: string }>;

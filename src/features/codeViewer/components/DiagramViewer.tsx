@@ -14,20 +14,20 @@ import { useDiagramState } from '../hooks/useDiagramState';
 import { useSearchStore } from '../../../store/searchStore';
 import { Download, ZoomIn, ZoomOut, Maximize2, Eye } from 'lucide-react';
 
-const NODE_W_MIN = 200;
-const NODE_W_MAX = 900;
+const NODE_W_MIN = 220;
+const NODE_W_MAX = 920;
 /** Default width for data-mode / empty regions */
 const NODE_W = NODE_W_MIN;
-const NODE_H = 58;
+const NODE_H = 68;
 /** Wide gap between file groups so regions stay distinct */
 const COL_GAP = 160;
-const FONT = '"Noto Sans JP", "Noto Sans", "Yu Gothic UI", Meiryo, "MS Gothic", sans-serif';
+const FONT = 'var(--font-ui)';
 const FILE_COLORS = ['#3b82f6', '#a855f7', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
 function estimateNodeWidth(label: string): number {
   const len = (label || '').length;
-  // Tighter horizontal padding while still reserving space for controls.
-  return Math.min(NODE_W_MAX, Math.max(NODE_W_MIN, Math.ceil(len * 7.15 + 36)));
+  // Wider chars for 13px UI font + padding for +/- button
+  return Math.min(NODE_W_MAX, Math.max(NODE_W_MIN, Math.ceil(len * 8.1 + 44)));
 }
 
 interface LaidOutBlock extends CodeBlock {
@@ -824,7 +824,7 @@ const DiagramViewer: React.FC = () => {
                 {regions.map((r) => (
                   <g key={r.filePath}>
                     <rect x={r.x} y={r.y} width={r.w} height={r.h} rx={10} fill={`${r.color}18`} stroke={r.color} strokeWidth={1.5} strokeDasharray="5 3" />
-                    <text x={r.x + 12} y={r.y + 20} fill={r.color} fontSize={13} fontWeight="700" fontFamily={FONT}>
+                    <text x={r.x + 12} y={r.y + 22} fill={r.color} fontSize={14} fontWeight="700" fontFamily={FONT}>
                       {r.label}
                     </text>
                   </g>
@@ -865,7 +865,7 @@ const DiagramViewer: React.FC = () => {
                         textAnchor="middle"
                         fill={isCall ? '#fde68a' : '#fbbf24'}
                         fillOpacity={isCall ? 0.7 : 1}
-                        fontSize={isCall ? 9 : 10}
+                        fontSize={isCall ? 10 : 11}
                         fontFamily={FONT}
                       >
                         {l.label}
@@ -914,13 +914,13 @@ const DiagramViewer: React.FC = () => {
                       {renderBtns(node)}
                       <text
                         x={nw / 2}
-                        y={22}
+                        y={26}
                         textAnchor="middle"
                         fill="var(--cm-node-text)"
-                        fontSize={11}
+                        fontSize={13}
                         fontFamily={FONT}
                         fontWeight="600"
-                        textLength={Math.max(24, nw - 24)}
+                        textLength={Math.max(24, nw - 28)}
                         lengthAdjust="spacingAndGlyphs"
                         style={{ pointerEvents: 'none', userSelect: 'none' }}
                       >
@@ -928,10 +928,10 @@ const DiagramViewer: React.FC = () => {
                       </text>
                       <text
                         x={nw / 2}
-                        y={42}
+                        y={48}
                         textAnchor="middle"
                         fill="var(--cm-node-sub)"
-                        fontSize={9}
+                        fontSize={11}
                         fontFamily={FONT}
                         style={{ pointerEvents: 'none', userSelect: 'none' }}
                       >
@@ -969,7 +969,7 @@ const DiagramViewer: React.FC = () => {
                   >
                     <title>{String(node.label)}</title>
                     <rect width={nw} height={NODE_H} rx={6} fill={selectedId === node.id ? node.color || '#3b82f6' : '#1f2937'} stroke={node.color || '#3b82f6'} strokeWidth={selectedId === node.id ? 2.5 : 1.5} />
-                    <text x={nw / 2} y={NODE_H / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill="#e5e7eb" fontSize={11} fontFamily={FONT} textLength={Math.max(24, nw - 24)} lengthAdjust="spacingAndGlyphs" style={{ pointerEvents: 'none' }}>
+                    <text x={nw / 2} y={NODE_H / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill="#e5e7eb" fontSize={13} fontFamily={FONT} textLength={Math.max(24, nw - 28)} lengthAdjust="spacingAndGlyphs" style={{ pointerEvents: 'none' }}>
                       {String(node.label).replace(/\s+/g, ' ').trim()}
                     </text>
                   </g>

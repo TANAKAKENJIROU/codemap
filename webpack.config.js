@@ -22,6 +22,10 @@ const rendererConfig = {
   module: {
     rules: [
       {
+        test: /\.(png|jpe?g|gif|ico|svg)$/i,
+        type: 'asset/resource',
+      },
+      {
         test: /\.tsx?$/,
         use: 'ts-loader',
         exclude: /node_modules/,

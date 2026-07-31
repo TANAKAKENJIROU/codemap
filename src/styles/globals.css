@@ -1,9 +1,12 @@
 /* Offline fonts: Latin + Vietnamese + Japanese only (not full unicode dump) */
 @import '@fontsource/noto-sans/latin-400.css';
 @import '@fontsource/noto-sans/latin-600.css';
+@import '@fontsource/noto-sans/latin-700.css';
 @import '@fontsource/noto-sans/latin-ext-400.css';
+@import '@fontsource/noto-sans/latin-ext-600.css';
 @import '@fontsource/noto-sans/vietnamese-400.css';
 @import '@fontsource/noto-sans/vietnamese-600.css';
+@import '@fontsource/noto-sans/vietnamese-700.css';
 @import '@fontsource/noto-sans-jp/japanese-400.css';
 @import '@fontsource/noto-sans-jp/japanese-700.css';
 @import '@fontsource/noto-sans-jp/latin-400.css';
@@ -16,8 +19,12 @@
 :root,
 html.theme-dark,
 html[data-theme='dark'] {
-  --font-ui: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "Meiryo UI", Meiryo, "Segoe UI", sans-serif;
-  --font-code: "Noto Sans JP", "Noto Sans", "Yu Gothic UI", "MS Gothic", "Cascadia Code", Consolas, monospace;
+  --font-ui: "Noto Sans", "Noto Sans JP", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+  --font-code: "Cascadia Code", "Consolas", "Noto Sans Mono", "MS Gothic", "Noto Sans JP", monospace;
+  --font-size-ui: 13px;
+  --font-size-code: 13px;
+  --font-size-diagram: 13px;
+  --font-size-diagram-sub: 11px;
   /* Dark: soft charcoal panels, bright readable text */
   --cm-bg: #12181f;
   --cm-panel: #1a222d;
@@ -57,6 +64,8 @@ html, body, #root {
   margin: 0;
   padding: 0;
   font-family: var(--font-ui);
+  font-size: var(--font-size-ui);
+  line-height: 1.45;
   font-feature-settings: "palt" 0;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -64,13 +73,15 @@ html, body, #root {
   color: var(--cm-text);
 }
 
-.font-code, code, pre, .codemap-diagram text, textarea, input, select, button {
+.font-code, code, pre, textarea.cm-code-surface {
   font-family: var(--font-code) !important;
+  font-size: var(--font-size-code);
 }
 
 .codemap-diagram,
 .codemap-diagram text,
 .codemap-diagram tspan {
+  font-family: var(--font-ui) !important;
   user-select: none !important;
   -webkit-user-select: none !important;
 }

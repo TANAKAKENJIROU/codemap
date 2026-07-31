@@ -1,20 +1,20 @@
 const fs = require('fs');
 const path = require('path');
+const jpeg = require('jpeg-js');
 const pngToIco = require('png-to-ico').default;
 const { PNG } = require('pngjs');
 
-function isLightNeutral(r, g, b, a) {
+function isBackgroundPixel(r, g, b, a) {
   if (a === 0) return false;
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const brightness = (r + g + b) / 3;
   const saturation = max - min;
-  return brightness >= 232 && saturation <= 18;
+  // Logo.jpg sits on light grey / off-white; also clear soft floor shadow.
+  return brightness >= 175 && saturation <= 28;
 }
 
-function makeBackgroundTransparent(pngPath) {
-  const input = fs.readFileSync(pngPath);
-  const png = PNG.sync.read(input);
+function removeBackground(png) {
   const { width, height, data } = png;
   const visited = new Uint8Array(width * height);
   const queue = [];
@@ -25,7 +25,7 @@ function makeBackgroundTransparent(pngPath) {
     if (visited[idx]) return;
     visited[idx] = 1;
     const off = idx * 4;
-    if (!isLightNeutral(data[off], data[off + 1], data[off + 2], data[off + 3])) return;
+    if (!isBackgroundPixel(data[off], data[off + 1], data[off + 2], data[off + 3])) return;
     queue.push(idx);
   };
 
@@ -38,7 +38,7 @@ function makeBackgroundTransparent(pngPath) {
     push(width - 1, y);
   }
 
-  let changed = false;
+  let changed = 0;
   for (let i = 0; i < queue.length; i++) {
     const idx = queue[i];
     const x = idx % width;
@@ -46,43 +46,60 @@ function makeBackgroundTransparent(pngPath) {
     const off = idx * 4;
     if (data[off + 3] !== 0) {
       data[off + 3] = 0;
-      changed = true;
+      changed++;
     }
     push(x - 1, y);
     push(x + 1, y);
     push(x, y - 1);
     push(x, y + 1);
   }
+  return changed;
+}
 
-  if (changed) {
-    fs.writeFileSync(pngPath, PNG.sync.write(png));
-    console.log('Removed light background from assets/icon.png');
-  } else {
-    console.log('icon.png background already looks transparent');
-  }
+function jpgToPng(jpgPath) {
+  const raw = fs.readFileSync(jpgPath);
+  const decoded = jpeg.decode(raw, { useTArray: true, formatAsRGBA: true });
+  const png = new PNG({ width: decoded.width, height: decoded.height });
+  png.data = Buffer.from(decoded.data);
+  return png;
+}
+
+function loadSourcePng(pngPath) {
+  return PNG.sync.read(fs.readFileSync(pngPath));
+}
+
+function resolveLogoSource(root) {
+  const candidates = [
+    path.join(root, 'assets', 'Logo.jpg'),
+    path.join(root, 'assets', 'logo.jpg'),
+    path.join(root, 'assets', 'LOGO.jpg'),
+    path.join(root, 'assets', 'icon.png'),
+    path.join(root, 'assets', 'Icon.png'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
 async function main() {
   const root = path.resolve(__dirname, '..');
-  const pngPath = path.join(root, 'assets', 'icon.png');
-  const icoPath = path.join(root, 'assets', 'icon.ico');
-
-  if (!fs.existsSync(pngPath)) {
-    throw new Error(`Missing source icon: ${pngPath}`);
+  const outPng = path.join(root, 'assets', 'icon.png');
+  const outIco = path.join(root, 'assets', 'icon.ico');
+  const source = resolveLogoSource(root);
+  if (!source) {
+    throw new Error('Missing logo source (expected assets/Logo.jpg)');
   }
 
-  makeBackgroundTransparent(pngPath);
+  const ext = path.extname(source).toLowerCase();
+  let png = ext === '.jpg' || ext === '.jpeg' ? jpgToPng(source) : loadSourcePng(source);
+  const cleared = removeBackground(png);
+  fs.writeFileSync(outPng, PNG.sync.write(png));
+  console.log(
+    `Wrote assets/icon.png from ${path.relative(root, source)}` +
+      (cleared ? ` (cleared ${cleared} background pixels)` : ' (background already clean)'),
+  );
 
-  const pngStat = fs.statSync(pngPath);
-  const icoStat = fs.existsSync(icoPath) ? fs.statSync(icoPath) : null;
-  if (icoStat && icoStat.mtimeMs >= pngStat.mtimeMs) {
-    console.log('icon.ico is already up to date');
-    return;
-  }
-
-  const buffer = await pngToIco(pngPath);
-  fs.writeFileSync(icoPath, buffer);
-  console.log(`Generated ${path.relative(root, icoPath)} from assets/icon.png`);
+  const buffer = await pngToIco(outPng);
+  fs.writeFileSync(outIco, buffer);
+  console.log('Generated assets/icon.ico');
 }
 
 main().catch((err) => {
