@@ -1,24 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="pin" x1="30%" y1="0%" x2="70%" y2="100%">
-      <stop offset="0%" stop-color="#1E3C82"/>
-      <stop offset="100%" stop-color="#0F285F"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="50%" cy="40%" r="40%">
-      <stop offset="0%" stop-color="#50E6FF" stop-opacity=".55"/>
-      <stop offset="100%" stop-color="#0F285F" stop-opacity="0"/>
-    </radialGradient>
+    <clipPath id="pin"><path d="M256 12c-96 0-174 78-174 174 0 128 174 286 174 286s174-158 174-286C430 90 352 12 256 12z"/></clipPath>
   </defs>
-  <path fill="url(#pin)" stroke="#FFFFFF" stroke-width="10"
-        d="M256 20c-90 0-164 74-164 164 0 118 164 268 164 268s164-150 164-268C420 94 346 20 256 20z"/>
-  <circle cx="256" cy="164" r="78" fill="url(#glow)"/>
-  <circle cx="256" cy="164" r="58" fill="#193C82"/>
-  <path fill="none" stroke="#50E6FF" stroke-width="28" stroke-linecap="round"
-        d="M310 118c-30-30-78-30-108 0s-30 78 0 108 78 30 108 0"/>
-  <line x1="220" y1="340" x2="200" y2="370" stroke="#C8D2E1" stroke-width="4"/>
-  <line x1="292" y1="340" x2="312" y2="370" stroke="#C8D2E1" stroke-width="4"/>
-  <rect x="160" y="368" width="192" height="100" rx="10" fill="#23376C" stroke="#FFFFFF" stroke-width="6"/>
-  <rect x="160" y="368" width="192" height="28" fill="#DABF46"/>
-  <text x="256" y="430" text-anchor="middle" font-family="Consolas,monospace" font-size="42" font-weight="700" fill="#FFFFFF">&lt;/&gt;</text>
+  <g clip-path="url(#pin)">
+    <rect x="82" y="12" width="174" height="174" fill="#4285F4"/>
+    <rect x="256" y="12" width="174" height="174" fill="#EA4335"/>
+    <rect x="82" y="186" width="174" height="300" fill="#34A853"/>
+    <rect x="256" y="186" width="174" height="300" fill="#FBBC05"/>
+    <rect x="82" y="280" width="348" height="220" fill="#EA4335" opacity=".9"/>
+  </g>
+  <path fill="none" stroke="#FFFFFF" stroke-width="10"
+        d="M256 12c-96 0-174 78-174 174 0 128 174 286 174 286s174-158 174-286C430 90 352 12 256 12z"/>
+  <circle cx="256" cy="154" r="88" fill="#1254BE"/>
+  <path fill="none" stroke="#78F0FF" stroke-width="36" stroke-linecap="round"
+        d="M322 104c-36-36-96-36-132 0s-36 96 0 132 96 36 132 0"/>
+  <line x1="220" y1="320" x2="200" y2="352" stroke="#E6ECF5" stroke-width="5"/>
+  <line x1="292" y1="320" x2="312" y2="352" stroke="#E6ECF5" stroke-width="5"/>
+  <rect x="148" y="350" width="216" height="130" rx="12" fill="#1E4696" stroke="#FFFFFF" stroke-width="8"/>
+  <rect x="148" y="350" width="216" height="28" fill="#FFC83C"/>
+  <text x="256" y="430" text-anchor="middle" font-family="Consolas,monospace" font-size="48" font-weight="700" fill="#FFFFFF">&lt;/&gt;</text>
 </svg>

@@ -210,27 +210,24 @@ function gamma(v) {
   assert(names.some((n) => n.includes('function:alpha')), 'has function alpha');
   assert(names.some((n) => n.includes('function:beta')), 'has function beta');
   assert(!names.some((n) => n.startsWith('comment:')), 'no comment nodes on diagram');
-  // Orphan code between functions must become a visible node (not dropped)
+  // Orphan comment + code above beta merges into beta (node below)
   assert(
-    names.some((n) => n.includes('variable:ignored') || n.includes('code:ignored') || n.includes(':ignored')),
-    'gap const ignored = 42 becomes a node',
+    !names.some((n) => n.includes('variable:ignored') || n.includes('code:ignored')),
+    'gap const ignored is NOT a separate node',
   );
-  let ignoredNode: CodeBlock | null = null;
-  walkBlocks(blocks, (b) => {
-    if (b.name === 'ignored' || (b.body || '').includes('const ignored = 42')) ignoredNode = b;
-  });
-  assert(!!ignoredNode, 'ignored gap node found');
-  assert(
-    !!(ignoredNode!.comment && /middle comment/i.test(ignoredNode!.comment)),
-    'gap comment attaches to node below / gap node Details',
-  );
-
-  // Brace: beta end must include closing of function, string braces ignored
   let beta: CodeBlock | null = null;
   walkBlocks(blocks, (b) => {
     if (b.type === 'function' && b.name === 'beta') beta = b;
   });
   assert(!!beta, 'beta found');
+  assert(!!(beta!.body && beta!.body.includes('const ignored = 42')), 'ignored merges into beta body');
+  assert(
+    !!(beta!.comment && /middle comment/i.test(beta!.comment)) ||
+      !!(beta!.body && /middle comment/i.test(beta!.body)),
+    'gap comment merges into node below',
+  );
+
+  // Brace: beta end must include closing of function, string braces ignored
   assert(beta!.body!.includes('should not end'), 'beta body intact despite string braces');
   assert(beta!.endLine > beta!.startLine, 'beta has multi-line range');
 

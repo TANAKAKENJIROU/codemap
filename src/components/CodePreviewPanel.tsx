@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { Search, Copy, Save, Pencil } from 'lucide-react';
 import { useAnalysisStore } from '../store/analysisStore';
 import { CodeBlock, getBlockColor } from '../utils/codeExtractor';
@@ -41,14 +41,42 @@ function resolveFilePath(blockFile: string | undefined, selectedPath: string | u
   return blockFile.includes('::') ? blockFile.split('::')[0] : blockFile;
 }
 
+function nodeMatchesSearch(block: CodeBlock, nodeId: string, filePath: string): boolean {
+  if (!nodeId) return false;
+  const raw = nodeId.includes('::') ? nodeId.split('::').slice(1).join('::') : nodeId;
+  const blockFile = resolveFilePath(block.file, filePath);
+  if (block.id === nodeId || block.id === raw || block.id.endsWith(`::${raw}`)) return true;
+  if (nodeId === `${blockFile}::${block.id}` || nodeId.endsWith(`::${block.id}`)) return true;
+  return false;
+}
+
+/** Highlight first case-insensitive occurrence of query in a plain string (React nodes). */
+function markQuery(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q || !text) return text;
+  const lower = text.toLowerCase();
+  const qi = lower.indexOf(q.toLowerCase());
+  if (qi < 0) return text;
+  return (
+    <>
+      {text.slice(0, qi)}
+      <mark className="cm-search-hit rounded-sm px-0.5" style={{ background: 'rgba(250, 204, 21, 0.55)', color: 'inherit' }}>
+        {text.slice(qi, qi + q.length)}
+      </mark>
+      {text.slice(qi + q.length)}
+    </>
+  );
+}
+
 const CodePreviewPanel: React.FC = () => {
   const { selectedNode, selectedFile, selectedData, setSelectedNode, crossFileDependencies, updateNodeBody } =
     useAnalysisStore();
-  const { clear } = useSearchStore();
+  const { clear, query, matches, currentMatchIndex } = useSearchStore();
   const [searchOpen, setSearchOpen] = useState(true);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
+  const sourceScrollRef = useRef<HTMLDivElement>(null);
   const [searchH, setSearchH] = useState(() => {
     try {
       return Math.min(480, Math.max(120, Number(localStorage.getItem('codemap-search-h')) || 200));
@@ -78,10 +106,43 @@ const CodePreviewPanel: React.FC = () => {
   const block = isCodeBlock(selectedNode) ? selectedNode : null;
   const diagramNode = !block && selectedNode ? (selectedNode as DiagramNode) : null;
 
+  const currentMatch = matches[currentMatchIndex] || null;
+  const searchHit = useMemo(() => {
+    if (!block || !currentMatch || !query.trim()) return null;
+    const filePath = selectedFile?.path || '';
+    if (currentMatch.filePath && filePath && currentMatch.filePath !== filePath) {
+      // still allow if block.file matches
+      if (resolveFilePath(block.file, filePath) !== currentMatch.filePath) return null;
+    }
+    const inNode = nodeMatchesSearch(block, currentMatch.nodeId, filePath);
+    const inRange =
+      currentMatch.lineNumber >= block.startLine && currentMatch.lineNumber <= block.endLine;
+    if (!inNode && !inRange) return null;
+    return {
+      lineNumber: currentMatch.lineNumber,
+      column: currentMatch.column || 0,
+      query: query.trim(),
+    };
+  }, [block, currentMatch, query, selectedFile?.path]);
+
   useEffect(() => {
     setEditing(false);
     setDraft(block?.body || '');
   }, [block?.id, block?.body, block?.startLine, block?.endLine]);
+
+  // Scroll Details SOURCE to the search-hit line
+  useEffect(() => {
+    if (!searchHit || editing) return;
+    const root = sourceScrollRef.current;
+    if (!root) return;
+    const t = window.setTimeout(() => {
+      const el =
+        root.querySelector<HTMLElement>('[data-search-hit="1"]') ||
+        root.querySelector<HTMLElement>('.cm-search-hit');
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [searchHit?.lineNumber, searchHit?.query, block?.id, editing, currentMatchIndex]);
 
   const relatedDeps = block
     ? crossFileDependencies.filter((d) => {
@@ -276,7 +337,7 @@ const CodePreviewPanel: React.FC = () => {
             )}
 
             {(block.body != null || editing) && (
-              <div className="rounded-lg border border-gray-700 overflow-hidden">
+              <div className="rounded-lg border border-gray-700 overflow-hidden" ref={sourceScrollRef}>
                 <div className="px-3 py-1.5 bg-gray-800 flex items-center justify-between gap-2">
                   <span className="text-[10px] text-gray-300 font-semibold">SOURCE</span>
                   <div className="flex items-center gap-2">
@@ -339,8 +400,21 @@ const CodePreviewPanel: React.FC = () => {
                   </div>
                 </div>
                 {block.comment && !editing && (
-                  <pre className="px-3 py-2 bg-violet-950/30 text-[11px] text-violet-200 whitespace-pre-wrap border-b border-gray-800">
-                    {block.comment.split('\n').map((l) => `// ${l}`).join('\n')}
+                  <pre
+                    className="px-3 py-2 bg-violet-950/30 text-[11px] text-violet-200 whitespace-pre-wrap border-b border-gray-800"
+                    data-search-hit={
+                      searchHit && block.comment.toLowerCase().includes(searchHit.query.toLowerCase())
+                        ? '1'
+                        : undefined
+                    }
+                  >
+                    {block.comment.split('\n').map((l, i) => (
+                      <React.Fragment key={i}>
+                        {i > 0 ? '\n' : ''}
+                        {'// '}
+                        {searchHit ? markQuery(l, searchHit.query) : l}
+                      </React.Fragment>
+                    ))}
                   </pre>
                 )}
                 {editing ? (
@@ -411,6 +485,18 @@ const CodePreviewPanel: React.FC = () => {
                     style={isLight ? oneLight : oneDark}
                     showLineNumbers
                     startingLineNumber={block.startLine}
+                    wrapLines
+                    lineProps={(lineNumber: number) => {
+                      const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
+                      return {
+                        'data-search-hit': isHit ? '1' : undefined,
+                        style: {
+                          display: 'block',
+                          backgroundColor: isHit ? 'rgba(250, 204, 21, 0.28)' : undefined,
+                          boxShadow: isHit ? 'inset 3px 0 0 #fbbf24' : undefined,
+                        },
+                      };
+                    }}
                     customStyle={{
                       margin: 0,
                       padding: '10px 0',

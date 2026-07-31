@@ -487,9 +487,10 @@ function refreshBlockBody(block: CodeBlock, lines: string[]): void {
 
 /**
  * Fill gaps between sibling nodes so no real code/comment lines are dropped.
- * - Blank / parent-closing braces: skip (same as before)
- * - Comment-only preamble: attach to the node below as Details comment (no range widen)
- * - Code (defs, statements, ...): new variable/code node so lines are never dropped
+ * - Blank / parent-closing braces: skip
+ * - Content immediately above a node: merge into that node (extend range + Details comment)
+ * - File-header comment-only (starts at line 1): Details only (keep save range clean)
+ * - Trailing gap with no node below: create variable/code node
  */
 function fillChildrenGaps(
   children: CodeBlock[],
@@ -519,9 +520,6 @@ function fillChildrenGaps(
 
   if (rangeEnd < rangeStart) return sorted;
 
-  type Span = { start: number; end: number };
-  const covered: Span[] = sorted.map((c) => ({ start: c.startLine, end: c.endLine }));
-
   const gaps: { from: number; to: number; nextIdx: number | null }[] = [];
   let cursor = rangeStart;
   for (let i = 0; i < sorted.length; i++) {
@@ -541,14 +539,12 @@ function fillChildrenGaps(
   for (const gap of gaps) {
     if (gap.from > gap.to) continue;
 
-    // Trim skippable edges (blanks / closing braces)
     let from = gap.from;
     let to = gap.to;
     while (from <= to && isSkippableGapLine(lines[from - 1] || '', lang)) from++;
     while (to >= from && isSkippableGapLine(lines[to - 1] || '', lang)) to--;
     if (from > to) continue;
 
-    // Classify lines in [from,to]
     const commentLines: string[] = [];
     let hasCode = false;
     for (let ln = from; ln <= to; ln++) {
@@ -564,35 +560,31 @@ function fillChildrenGaps(
 
     const next = gap.nextIdx != null ? sorted[gap.nextIdx] : null;
 
-    if (!hasCode) {
-      // Comment-only: Details on node below (no diagram comment node; do not widen save range)
-      if (next) {
+    // Merge into the node immediately below (comment and/or code/decls/helpers)
+    if (next) {
+      const fileHeaderCommentOnly = !hasCode && from === 1 && rangeStart === 1;
+      if (commentLines.length) {
         next.comment = mergeComment(next.comment, commentLines.join('\n'));
-      } else if (commentLines.length) {
-        // Trailing comments with no node below - keep as code so lines remain visible
-        const body = extractBlockCode(lines, from, to);
-        created.push({
-          id: `${idPrefix}::gap-comment-${from}-${gapSeq++}`,
-          type: 'code',
-          name: commentLines[0].slice(0, 42) || `L${from}`,
-          startLine: from,
-          endLine: to,
-          body,
-          comment: commentLines.join('\n'),
-          file: filePath,
-          language: lang,
-          signature: `L${from}-${to}`,
-        });
+      }
+      if (!fileHeaderCommentOnly) {
+        if (from < next.startLine) {
+          next.startLine = from;
+          refreshBlockBody(next, lines);
+        }
       }
       continue;
     }
 
-    // Has code: create a visible node (variable/code). Comments in the same gap go on that node.
-    // If the code is a tiny single-line preamble glued to next (rare), still create a node so nothing is hidden.
-    const name = gapNodeName(lines, from, to);
+    // No node below: keep visible via a synthetic node
+    if (!hasCode && !commentLines.length) continue;
+    const name = hasCode
+      ? gapNodeName(lines, from, to)
+      : commentLines[0].slice(0, 42) || `L${from}`;
     const body = extractBlockCode(lines, from, to);
-    const type: CodeBlockType = looksLikeDeclaration(body.split(/\r?\n/).find((l) => l.trim() && !isCommentGapLine(l)) || '')
-      ? 'variable'
+    const type: CodeBlockType = hasCode
+      ? looksLikeDeclaration(body.split(/\r?\n/).find((l) => l.trim() && !isCommentGapLine(l)) || '')
+        ? 'variable'
+        : 'code'
       : 'code';
     created.push({
       id: `${idPrefix}::gap-${type}-${from}-${gapSeq++}`,
@@ -602,12 +594,11 @@ function fillChildrenGaps(
       endLine: to,
       body,
       comment: commentLines.length ? commentLines.join('\n') : undefined,
-      calls: extractCalls(body),
+      calls: hasCode ? extractCalls(body) : undefined,
       file: filePath,
       language: lang,
       signature: `L${from}-${to}`,
     });
-    void covered;
   }
 
   return [...sorted, ...created].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
