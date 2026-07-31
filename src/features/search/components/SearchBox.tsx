@@ -6,7 +6,7 @@ import { useAnalysisStore, CodeFile } from '../../../store/analysisStore';
 import { CodeBlock } from '../../../utils/codeExtractor';
 import type { SearchMatch } from '../../../shared/types';
 
-const FONT = 'var(--font-ui)';
+const FONT = 'system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif';
 
 function collectBlocks(blocks: CodeBlock[]): CodeBlock[] {
   const out: CodeBlock[] = [];

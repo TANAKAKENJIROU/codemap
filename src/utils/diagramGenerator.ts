@@ -123,8 +123,8 @@ export function generateFishboneDiagram(data: unknown, maxDepth = 4): DiagramNod
 }
 
 function estimateDataNodeWidth(label: string): number {
-  const len = (label || '').length;
-  return Math.min(760, Math.max(180, Math.ceil(len * 8.0 + 32)));
+  const len = Math.min(40, (label || '').length);
+  return Math.min(420, Math.max(160, Math.ceil(len * 8.2 + 36)));
 }
 
 /** Assign x/y for horizontal fishbone: spine leftright, branches alternate up/down */

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="pin" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#4C8BF5"/>
+      <stop offset="55%" stop-color="#1A73E8"/>
+      <stop offset="100%" stop-color="#1254BE"/>
+    </linearGradient>
+    <radialGradient id="well" cx="50%" cy="42%" r="45%">
+      <stop offset="0%" stop-color="#1450C0"/>
+      <stop offset="100%" stop-color="#0B3A96"/>
+    </radialGradient>
+    <linearGradient id="diamond" x1="20%" y1="15%" x2="80%" y2="90%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="45%" stop-color="#F4F8FF"/>
+      <stop offset="100%" stop-color="#D7E6FF"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#pin)" d="M256 36c-86 0-156 70-156 156 0 114 156 284 156 284s156-170 156-284C412 106 342 36 256 36z"/>
+  <circle cx="256" cy="192" r="92" fill="url(#well)"/>
+  <path fill="none" stroke="url(#diamond)" stroke-width="38" stroke-linecap="round"
+        d="M318 140c-34-34-90-34-124 0s-34 90 0 124 90 34 124 0" />
+</svg>

@@ -14,20 +14,20 @@ import { useDiagramState } from '../hooks/useDiagramState';
 import { useSearchStore } from '../../../store/searchStore';
 import { Download, ZoomIn, ZoomOut, Maximize2, Eye } from 'lucide-react';
 
-const NODE_W_MIN = 220;
-const NODE_W_MAX = 920;
+const NODE_W_MIN = 180;
+const NODE_W_MAX = 420;
 /** Default width for data-mode / empty regions */
 const NODE_W = NODE_W_MIN;
-const NODE_H = 68;
+const NODE_H = 64;
 /** Wide gap between file groups so regions stay distinct */
 const COL_GAP = 160;
-const FONT = 'var(--font-ui)';
+/** Natural international UI stack - no SVG textLength stretch */
+const FONT = 'system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Noto Sans JP", sans-serif';
 const FILE_COLORS = ['#3b82f6', '#a855f7', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
 
 function estimateNodeWidth(label: string): number {
-  const len = (label || '').length;
-  // Wider chars for 13px UI font + padding for +/- button
-  return Math.min(NODE_W_MAX, Math.max(NODE_W_MIN, Math.ceil(len * 8.1 + 44)));
+  const len = Math.min(48, (label || '').length);
+  return Math.min(NODE_W_MAX, Math.max(NODE_W_MIN, Math.ceil(len * 8.4 + 48)));
 }
 
 interface LaidOutBlock extends CodeBlock {
@@ -210,10 +210,13 @@ function treeDepth(n: CodeBlock): number {
 }
 
 function codeNodeLabel(node: CodeBlock): string {
-  return String(node.name || node.id)
+  const raw = String(node.name || node.id)
     .replace(/\s+/g, ' ')
     .replace(/\s+\)/g, ')')
     .trim();
+  // Keep diagram labels readable; full name stays in <title> / Details
+  if (raw.length <= 42) return raw;
+  return `${raw.slice(0, 41)}Åc`;
 }
 
 function stubFileRoot(path: string, content: string, formatHint?: string): CodeBlock {
@@ -895,7 +898,7 @@ const DiagramViewer: React.FC = () => {
                         setSelectedNode(node);
                       }}
                     >
-                      <title>{label}</title>
+                      <title>{node.name || node.id}</title>
                       <rect
                         width={nw}
                         height={NODE_H}
@@ -920,15 +923,13 @@ const DiagramViewer: React.FC = () => {
                         fontSize={13}
                         fontFamily={FONT}
                         fontWeight="600"
-                        textLength={Math.max(24, nw - 28)}
-                        lengthAdjust="spacingAndGlyphs"
                         style={{ pointerEvents: 'none', userSelect: 'none' }}
                       >
                         {label}
                       </text>
                       <text
                         x={nw / 2}
-                        y={48}
+                        y={46}
                         textAnchor="middle"
                         fill="var(--cm-node-sub)"
                         fontSize={11}
@@ -969,8 +970,11 @@ const DiagramViewer: React.FC = () => {
                   >
                     <title>{String(node.label)}</title>
                     <rect width={nw} height={NODE_H} rx={6} fill={selectedId === node.id ? node.color || '#3b82f6' : '#1f2937'} stroke={node.color || '#3b82f6'} strokeWidth={selectedId === node.id ? 2.5 : 1.5} />
-                    <text x={nw / 2} y={NODE_H / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill="#e5e7eb" fontSize={13} fontFamily={FONT} textLength={Math.max(24, nw - 28)} lengthAdjust="spacingAndGlyphs" style={{ pointerEvents: 'none' }}>
-                      {String(node.label).replace(/\s+/g, ' ').trim()}
+                    <text x={nw / 2} y={NODE_H / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill="#e5e7eb" fontSize={13} fontFamily={FONT} style={{ pointerEvents: 'none' }}>
+                      {(() => {
+                        const raw = String(node.label).replace(/\s+/g, ' ').trim();
+                        return raw.length > 36 ? `${raw.slice(0, 35)}Åc` : raw;
+                      })()}
                     </text>
                   </g>
                   );

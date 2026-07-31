@@ -19,8 +19,8 @@
 :root,
 html.theme-dark,
 html[data-theme='dark'] {
-  --font-ui: "Noto Sans", "Noto Sans JP", "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
-  --font-code: "Cascadia Code", "Consolas", "Noto Sans Mono", "MS Gothic", "Noto Sans JP", monospace;
+  --font-ui: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Noto Sans JP", sans-serif;
+  --font-code: "Cascadia Code", Consolas, "Courier New", "Noto Sans Mono", monospace;
   --font-size-ui: 13px;
   --font-size-code: 13px;
   --font-size-diagram: 13px;
