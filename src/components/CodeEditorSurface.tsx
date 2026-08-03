@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { useDebounce } from '../shared/hooks/useDebounce';
 
 const CODE_FONT = 'var(--font-code)';
+const HIGHLIGHT_DEBOUNCE_MS = 120;
 
 function wordAt(text: string, index: number): { start: number; end: number; word: string } | null {
   if (index < 0 || index > text.length) return null;
@@ -61,7 +63,7 @@ export interface CodeEditorSurfaceProps {
 
 /**
  * Editable surface with dedicated line gutter + Prism colors under a transparent textarea.
- * Line numbers shift live as lines are inserted/deleted.
+ * Line numbers / caret stay live; Prism highlight is debounced to avoid UI jank.
  */
 export const CodeEditorSurface: React.FC<CodeEditorSurfaceProps> = ({
   value,
@@ -77,6 +79,7 @@ export const CodeEditorSurface: React.FC<CodeEditorSurfaceProps> = ({
   const markRef = useRef<HTMLDivElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const [sameToken, setSameToken] = useState<string | null>(null);
+  const highlightValue = useDebounce(value, HIGHLIGHT_DEBOUNCE_MS);
 
   const lineCount = useMemo(() => Math.max(1, value.split(/\n/).length), [value]);
   const lineNumbers = useMemo(
@@ -102,7 +105,7 @@ export const CodeEditorSurface: React.FC<CodeEditorSurfaceProps> = ({
 
   useEffect(() => {
     syncScroll();
-  }, [value, sameToken, lineCount, syncScroll]);
+  }, [value, highlightValue, sameToken, lineCount, syncScroll]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const ta = e.currentTarget;
@@ -169,7 +172,7 @@ export const CodeEditorSurface: React.FC<CodeEditorSurfaceProps> = ({
     ta.selectionEnd = hit.end;
   };
 
-  const displayValue = value.endsWith('\n') ? value : `${value}\n`;
+  const displayHighlight = highlightValue.endsWith('\n') ? highlightValue : `${highlightValue}\n`;
 
   return (
     <div className="relative w-full flex cm-code-editor" style={{ minHeight, background: 'var(--cm-code-bg)' }}>
@@ -216,11 +219,11 @@ export const CodeEditorSurface: React.FC<CodeEditorSurfaceProps> = ({
             }}
             codeTagProps={{ style: { fontFamily: CODE_FONT } }}
           >
-            {displayValue}
+            {displayHighlight}
           </SyntaxHighlighter>
         </div>
         <div ref={markRef} className="absolute inset-0 overflow-auto pointer-events-none" style={{ zIndex: 1 }} aria-hidden>
-          <TokenMarkPre text={value} token={sameToken} />
+          <TokenMarkPre text={highlightValue} token={sameToken} />
         </div>
         <textarea
           ref={taRef}

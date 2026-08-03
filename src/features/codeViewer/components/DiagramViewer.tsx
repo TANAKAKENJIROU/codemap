@@ -8,8 +8,9 @@ import {
   DiagramNode,
   estimateDataNodeWidth,
 } from '../../../utils/diagramGenerator';
-import { CodeBlock, getBlockColor, extractCodeStructure } from '../../../utils/codeExtractor';
+import { CodeBlock, getBlockColor } from '../../../utils/codeExtractor';
 import { buildFileStructure } from '../../../utils/fileStructure';
+import { isCodeDataFormat } from '../../../parser/formatParser';
 import { useDiagramState } from '../hooks/useDiagramState';
 import { useSearchStore } from '../../../store/searchStore';
 import { Download, ZoomIn, ZoomOut, Maximize2, Eye } from 'lucide-react';
@@ -219,24 +220,39 @@ function codeNodeLabel(node: CodeBlock): string {
   return `${raw.slice(0, 41)}...`;
 }
 
-function stubFileRoot(path: string, content: string, formatHint?: string): CodeBlock {
+function stubFileRoot(path: string, content: string): CodeBlock {
   const name = path.split(/[\\/]/).pop() || path;
-  try {
-    const extracted = extractCodeStructure(content, path, formatHint);
-    if (extracted.length) return wrapFileRoot(path, extracted, content);
-  } catch {
-    /* ignore */
-  }
+  // Lightweight placeholder only ? never extract during render
   return {
     id: `file-${name}`,
     type: 'file',
     name,
     startLine: 1,
-    endLine: content.split(/\r?\n/).length,
+    endLine: Math.max(1, content.split(/\r?\n/).length),
     file: path,
     body: content,
     children: [],
   };
+}
+
+/** Empty root while structureMap is still loading (no sync extract). */
+function placeholderFileRoot(path: string): CodeBlock {
+  const name = path.split(/[\\/]/).pop() || path;
+  return {
+    id: `file-${name}`,
+    type: 'file',
+    name,
+    startLine: 1,
+    endLine: 1,
+    file: path,
+    body: '',
+    children: [],
+  };
+}
+
+function structureFingerprint(f: { path: string; format: string; encoding: string; content: string; codeStructure?: CodeBlock[] }): string {
+  const root = f.codeStructure?.[0];
+  return `${f.path}|${f.format}|${f.encoding}|${f.content.length}|${root?.endLine ?? 0}|${root?.children?.length ?? 0}`;
 }
 
 /** One root per file so ALL top-level blocks stay visible */
@@ -297,7 +313,7 @@ const DiagramViewer: React.FC = () => {
 
   /** EVERY checked file becomes a diagram region */
   const activeFiles = useMemo(() => files.filter((f) => f.active), [files]);
-  const activeKey = activeFiles.map((f) => `${f.path}|${f.format}|${f.content.length}|${f.encoding}`).join(';');
+  const activeKey = activeFiles.map((f) => structureFingerprint(f)).join(';');
 
   useEffect(() => {
     let cancelled = false;
@@ -306,9 +322,14 @@ const DiagramViewer: React.FC = () => {
       await Promise.all(
         activeFiles.map(async (f) => {
           try {
+            // Reuse store structure for code formats ? avoid second full extract after Save/Open
+            if (isCodeDataFormat(f.format) && f.codeStructure?.length) {
+              map.set(f.path, wrapFileRoot(f.path, f.codeStructure, f.content));
+              return;
+            }
             map.set(f.path, await buildFileStructure(f.path, f.content, f.format));
           } catch {
-            map.set(f.path, stubFileRoot(f.path, f.content, f.format));
+            map.set(f.path, stubFileRoot(f.path, f.content));
           }
         }),
       );
@@ -323,7 +344,7 @@ const DiagramViewer: React.FC = () => {
   const activeDiagramFiles = useMemo(() => {
     return activeFiles.map((f) => ({
       ...f,
-      structure: structureMap.get(f.path) ? [structureMap.get(f.path)!] : [stubFileRoot(f.path, f.content, f.format)],
+      structure: structureMap.get(f.path) ? [structureMap.get(f.path)!] : [placeholderFileRoot(f.path)],
     }));
   }, [activeFiles, structureMap]);
 
