@@ -251,6 +251,45 @@ function gamma(v) {
   assert(gammaIf!.body!.includes('else if (v > 5)'), 'if node body keeps else-if branch');
   assert(gammaIf!.body!.includes('else {'), 'if node body keeps final else branch');
 
+  // if / else if / else must be siblings under gamma (not else nested under if)
+  let gammaFn: CodeBlock | null = null;
+  walkBlocks(blocks, (b) => {
+    if (b.type === 'function' && b.name === 'gamma') gammaFn = b;
+  });
+  assert(!!gammaFn, 'gamma function found');
+  const gammaKids = gammaFn!.children || [];
+  assert(gammaKids.some((c) => c.type === 'if' && c.name === 'if (v > 10)'), 'gamma child if');
+  assert(gammaKids.some((c) => c.type === 'else' && c.name.startsWith('else if')), 'gamma child else-if sibling');
+  assert(gammaKids.some((c) => c.type === 'else' && c.name === 'else'), 'gamma child else sibling');
+  assert(
+    !(gammaIf!.children || []).some((c) => c.type === 'else'),
+    'else must not be nested under if',
+  );
+
+  // Nested if/else inside outer if: inner else sibling of inner if; outer else sibling of outer if
+  const nestSample = `function outer(a,b) {
+  if (a) {
+    if (b) { return 1; } else { return 2; }
+  } else {
+    return 3;
+  }
+}
+`;
+  const nestBlocks = extractCodeStructure(nestSample, 'C:/proj/nest.ts', 'ts');
+  let outerFn: CodeBlock | null = null;
+  walkBlocks(nestBlocks, (b) => {
+    if (b.type === 'function' && b.name === 'outer') outerFn = b;
+  });
+  assert(!!outerFn, 'outer function found');
+  const outerKids = outerFn!.children || [];
+  const outerIf = outerKids.find((c) => c.type === 'if');
+  const outerElse = outerKids.find((c) => c.type === 'else');
+  assert(!!outerIf && !!outerElse, 'outer if/else are siblings');
+  const innerKids = outerIf!.children || [];
+  assert(innerKids.some((c) => c.type === 'if'), 'inner if under outer if');
+  assert(innerKids.some((c) => c.type === 'else'), 'inner else sibling under outer if');
+  assert(!(innerKids.find((c) => c.type === 'if')?.children || []).some((c) => c.type === 'else'), 'inner else not child of inner if');
+
   const crlfBlocks = extractCodeStructure(sample.replace(/\n/g, '\r\n'), 'C:/proj/sample.ts', 'ts');
   let crlfGammaIf: CodeBlock | null = null;
   walkBlocks(crlfBlocks, (b) => {

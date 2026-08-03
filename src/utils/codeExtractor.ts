@@ -398,7 +398,21 @@ function extractCommentAbove(lines: string[], startLine: number): string | undef
   return text || undefined;
 }
 
-/** Nest flat blocks by line-range containment (outer  inner branches). */
+/**
+ * else/catch that continues an if/try chain must stay siblings.
+ * Detected when the branch starts at/after the parent's own end (same line `} else` or next block).
+ */
+function isChainPeer(parent: CodeBlock, child: CodeBlock): boolean {
+  const continues = child.startLine >= parent.endLine;
+  if (!continues) return false;
+  if (parent.type === 'if' && child.type === 'else') return true;
+  if (parent.type === 'else' && child.type === 'else') return true;
+  if (parent.type === 'try' && child.type === 'catch') return true;
+  if (parent.type === 'catch' && child.type === 'catch') return true;
+  return false;
+}
+
+/** Nest flat blocks by line-range containment (outer ¨ inner branches). */
 function nestBlocksByRange(blocks: CodeBlock[]): CodeBlock[] {
   const sorted = [...blocks].sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine);
   const roots: CodeBlock[] = [];
@@ -406,7 +420,11 @@ function nestBlocksByRange(blocks: CodeBlock[]): CodeBlock[] {
 
   for (const block of sorted) {
     const node: CodeBlock = { ...block, children: [] };
-    while (stack.length && !(stack[stack.length - 1].startLine <= node.startLine && stack[stack.length - 1].endLine >= node.endLine)) {
+    while (stack.length) {
+      const parent = stack[stack.length - 1];
+      const contained =
+        parent.startLine <= node.startLine && parent.endLine >= node.endLine;
+      if (contained && !isChainPeer(parent, node)) break;
       stack.pop();
     }
     if (stack.length) {
@@ -598,6 +616,10 @@ function fillStructureGaps(
   return fillChildrenGaps(blocks, lines, 1, lines.length, filePath, lang, 'root');
 }
 
+/**
+ * Extend if/try node body to cover trailing else/catch siblings for Details display.
+ * Must run AFTER nestBlocksByRange so else/catch stay siblings (not children).
+ */
 function expandControlFlowChains(blocks: CodeBlock[], lines: string[]): CodeBlock[] {
   const sorted = [...blocks].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
   for (let i = 0; i < sorted.length; i++) {
@@ -626,6 +648,12 @@ function expandControlFlowChains(blocks: CodeBlock[], lines: string[]): CodeBloc
       current.body = extractBlockCode(lines, current.startLine, current.endLine);
       current.calls = extractCalls(current.body);
       current.signature = `L${current.startLine}-${current.endLine}`;
+    }
+  }
+
+  for (const block of sorted) {
+    if (block.children?.length) {
+      block.children = expandControlFlowChains(block.children, lines);
     }
   }
   return sorted;
@@ -771,7 +799,7 @@ function extractControlFlow(
     seen.add(key);
     return true;
   });
-  return nestBlocksByRange(expandControlFlowChains(unique, lines));
+  return expandControlFlowChains(nestBlocksByRange(unique), lines);
 }
 
 function extractJSStructure(
