@@ -210,7 +210,7 @@ export const CodeEditorSurface: React.FC<CodeEditorSurfaceProps> = ({
         onKeyDown={onKeyDown}
         onDoubleClick={onDoubleClick}
         spellCheck={false}
-        className="absolute inset-0 w-full h-full resize-none focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-surface"
+        className="absolute inset-0 w-full h-full resize-none focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-editor-overlay"
         style={{
           zIndex: 2,
           minHeight,

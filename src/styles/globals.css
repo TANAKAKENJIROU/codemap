@@ -152,15 +152,24 @@ html.theme-dark .border-gray-600 {
   border-color: var(--cm-border) !important;
 }
 
-html.theme-dark textarea,
+html.theme-dark textarea:not(.cm-code-editor-overlay),
 html.theme-dark pre,
 html.theme-dark .cm-code-surface {
   background: var(--cm-code-bg) !important;
   color: var(--cm-text) !important;
 }
-html.theme-light textarea,
+html.theme-light textarea:not(.cm-code-editor-overlay),
 html.theme-light pre,
 html.theme-light .cm-code-surface {
   background: var(--cm-code-bg) !important;
   color: var(--cm-text) !important;
+}
+
+/* Transparent overlay textarea: keep Prism colors visible underneath */
+html.theme-dark textarea.cm-code-editor-overlay,
+html.theme-light textarea.cm-code-editor-overlay {
+  background: transparent !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  caret-color: var(--cm-text) !important;
 }

@@ -92,7 +92,7 @@ function drawThickStroke(data, w, x0, y0, x1, y1, thickness, color) {
   const dx = x1 - x0;
   const dy = y1 - y0;
   const len = Math.sqrt(dx * dx + dy * dy) || 1;
-  const steps = Math.ceil(len);
+  const steps = Math.ceil(len * 2);
   const nx = -dy / len;
   const ny = dx / len;
   for (let i = 0; i <= steps; i++) {
@@ -100,7 +100,41 @@ function drawThickStroke(data, w, x0, y0, x1, y1, thickness, color) {
     const x = x0 + dx * t;
     const y = y0 + dy * t;
     for (let k = -thickness; k <= thickness; k++) {
-      setPx(data, w, x + nx * k * 0.55, y + ny * k * 0.55, color, 1);
+      setPx(data, w, x + nx * k * 0.42, y + ny * k * 0.42, color, 1);
+    }
+    // round caps
+    drawFilledCircle(data, w, x, y, thickness * 0.42, color);
+  }
+}
+
+/** Solid filled chevron / slash bar (not hollow outlines). */
+function drawSolidBar(data, w, x0, y0, x1, y1, halfW, color) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len = Math.sqrt(dx * dx + dy * dy) || 1;
+  const nx = (-dy / len) * halfW;
+  const ny = (dx / len) * halfW;
+  // Bounding box of the quad
+  const xs = [x0 + nx, x0 - nx, x1 + nx, x1 - nx];
+  const ys = [y0 + ny, y0 - ny, y1 + ny, y1 - ny];
+  const minX = Math.floor(Math.min(...xs) - 1);
+  const maxX = Math.ceil(Math.max(...xs) + 1);
+  const minY = Math.floor(Math.min(...ys) - 1);
+  const maxY = Math.ceil(Math.max(...ys) + 1);
+  // Point-in-capsule: distance to segment <= halfW
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const px = x + 0.5;
+      const py = y + 0.5;
+      const t = Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / (len * len)));
+      const projX = x0 + dx * t;
+      const projY = y0 + dy * t;
+      const d = dist(px, py, projX, projY);
+      if (d <= halfW) {
+        const edge = halfW - d;
+        const cov = edge >= 1 ? 1 : Math.max(0, edge);
+        setPx(data, w, x, y, color, cov);
+      }
     }
   }
 }
@@ -217,26 +251,25 @@ function drawLogo(size) {
     }
   }
 
-  // Bold horizontal </> inside basket
-  const gy = (basketTop + basketBot) / 2 + 1;
-  const gh = (basketBot - basketTop) * 0.26;
-  const left = cx - basketW * 0.28;
-  const right = cx + basketW * 0.28;
-  const bold = 4.2;
-  const core = 2.0;
-  // <
-  drawThickStroke(data, w, left + 14, gy - gh, left - 2, gy, bold, CYAN);
-  drawThickStroke(data, w, left - 2, gy, left + 14, gy + gh, bold, CYAN);
-  drawThickStroke(data, w, left + 14, gy - gh, left - 2, gy, core, WHITE);
-  drawThickStroke(data, w, left - 2, gy, left + 14, gy + gh, core, WHITE);
-  // /
-  drawThickStroke(data, w, cx - 9, gy + gh, cx + 9, gy - gh, bold + 0.4, GOLD);
-  drawThickStroke(data, w, cx - 9, gy + gh, cx + 9, gy - gh, core, WHITE);
-  // >
-  drawThickStroke(data, w, right - 14, gy - gh, right + 2, gy, bold, CYAN);
-  drawThickStroke(data, w, right + 2, gy, right - 14, gy + gh, bold, CYAN);
-  drawThickStroke(data, w, right - 14, gy - gh, right + 2, gy, core, WHITE);
-  drawThickStroke(data, w, right + 2, gy, right - 14, gy + gh, core, WHITE);
+  // Solid bold </> inside basket
+  const gy = (basketTop + basketBot) / 2 + 2;
+  const gh = (basketBot - basketTop) * 0.36;
+  const left = cx - basketW * 0.30;
+  const right = cx + basketW * 0.30;
+  const bar = Math.max(9, size * 0.022);
+  // cyan glow underlay then solid white/gold core
+  drawSolidBar(data, w, left + 20, gy - gh, left - 6, gy, bar + 3, CYAN);
+  drawSolidBar(data, w, left - 6, gy, left + 20, gy + gh, bar + 3, CYAN);
+  drawSolidBar(data, w, left + 20, gy - gh, left - 6, gy, bar, WHITE);
+  drawSolidBar(data, w, left - 6, gy, left + 20, gy + gh, bar, WHITE);
+
+  drawSolidBar(data, w, cx - 14, gy + gh, cx + 14, gy - gh, bar + 3.5, GOLD);
+  drawSolidBar(data, w, cx - 14, gy + gh, cx + 14, gy - gh, bar, WHITE);
+
+  drawSolidBar(data, w, right - 20, gy - gh, right + 6, gy, bar + 3, CYAN);
+  drawSolidBar(data, w, right + 6, gy, right - 20, gy + gh, bar + 3, CYAN);
+  drawSolidBar(data, w, right - 20, gy - gh, right + 6, gy, bar, WHITE);
+  drawSolidBar(data, w, right + 6, gy, right - 20, gy + gh, bar, WHITE);
 
   return png;
 }
@@ -248,7 +281,7 @@ async function main() {
   const outSvg = path.join(root, 'assets', 'icon.svg');
 
   fs.writeFileSync(outPng, PNG.sync.write(drawLogo(SIZE)));
-  console.log('Wrote assets/icon.png (compact balloon + bold </>)');
+  console.log('Wrote assets/icon.png (compact balloon + extra-bold </>)');
 
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
@@ -271,7 +304,7 @@ async function main() {
   <line x1="284" y1="300" x2="302" y2="324" stroke="#E6ECF5" stroke-width="5"/>
   <rect x="168" y="322" width="176" height="110" rx="12" fill="#1E4696" stroke="#FFFFFF" stroke-width="8"/>
   <rect x="168" y="322" width="176" height="24" fill="#FFC83C"/>
-  <text x="256" y="396" text-anchor="middle" font-family="Consolas,monospace" font-size="52" font-weight="900" fill="#FFFFFF">&lt;/&gt;</text>
+  <text x="256" y="402" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-size="72" font-weight="900" stroke="#78F0FF" stroke-width="10" paint-order="stroke fill" fill="#FFFFFF">&lt;/&gt;</text>
 </svg>
 `;
   fs.writeFileSync(outSvg, svg);
