@@ -248,8 +248,9 @@ function gamma(v) {
   assert(foundIf, 'alpha contains if control-flow');
   assert(!!(alpha!.comment && alpha!.comment.length >= 0), 'alpha comment metadata field ok');
   assert(!!gammaIf, 'gamma top if found');
-  assert(gammaIf!.body!.includes('else if (v > 5)'), 'if node body keeps else-if branch');
-  assert(gammaIf!.body!.includes('else {'), 'if node body keeps final else branch');
+  assert(!gammaIf!.body!.includes('else if (v > 5)'), 'if node body excludes else-if');
+  assert(!gammaIf!.body!.includes('else {'), 'if node body excludes final else');
+  assert(!!(gammaIf!.body && gammaIf!.body.includes('return 10')), 'if node keeps own branch');
 
   // if / else if / else must be siblings under gamma (not else nested under if)
   let gammaFn: CodeBlock | null = null;
@@ -265,6 +266,8 @@ function gamma(v) {
     !(gammaIf!.children || []).some((c) => c.type === 'else'),
     'else must not be nested under if',
   );
+  const gammaElseIf = gammaKids.find((c) => c.type === 'else' && c.name.startsWith('else if'));
+  assert(!!(gammaElseIf?.body && gammaElseIf.body.includes('return 5')), 'else-if has own body');
 
   // Nested if/else inside outer if: inner else sibling of inner if; outer else sibling of outer if
   const nestSample = `function outer(a,b) {
@@ -285,6 +288,7 @@ function gamma(v) {
   const outerIf = outerKids.find((c) => c.type === 'if');
   const outerElse = outerKids.find((c) => c.type === 'else');
   assert(!!outerIf && !!outerElse, 'outer if/else are siblings');
+  assert(!(outerIf!.body || '').includes('return 3'), 'outer if body excludes outer else');
   const innerKids = outerIf!.children || [];
   assert(innerKids.some((c) => c.type === 'if'), 'inner if under outer if');
   assert(innerKids.some((c) => c.type === 'else'), 'inner else sibling under outer if');
@@ -296,7 +300,7 @@ function gamma(v) {
     if (b.type === 'if' && b.name === 'if (v > 10)') crlfGammaIf = b;
   });
   assert(!!crlfGammaIf, 'CRLF top if found');
-  assert(crlfGammaIf!.body!.includes('else {'), 'CRLF if node body keeps final else branch');
+  assert(!(crlfGammaIf!.body || '').includes('else {'), 'CRLF if body excludes else');
 
   // Full names: control-flow / function labels must not be truncated with ...
   walkBlocks(blocks, (b) => {

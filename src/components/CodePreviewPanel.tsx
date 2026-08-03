@@ -86,6 +86,8 @@ const CodePreviewPanel: React.FC = () => {
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const sourceScrollRef = useRef<HTMLDivElement>(null);
+  const panelScrollRef = useRef<HTMLDivElement>(null);
+  const pendingScrollRestore = useRef<{ panel: number; source: number } | null>(null);
   const [searchH, setSearchH] = useState(() => {
     try {
       return Math.min(480, Math.max(120, Number(localStorage.getItem('codemap-search-h')) || 200));
@@ -203,26 +205,44 @@ const CodePreviewPanel: React.FC = () => {
     if (!block || !selectedFile) return;
     setSaving(true);
     setSaveError(null);
+    const panelTop = panelScrollRef.current?.scrollTop ?? 0;
+    const sourceTop = sourceScrollRef.current?.scrollTop ?? 0;
+    pendingScrollRestore.current = { panel: panelTop, source: sourceTop };
     try {
       const path = resolveFilePath(String(block.file || ''), selectedFile.path) || selectedFile.path;
       const id = block.id || '';
       const isDataFmt = selectedFile.format === 'json' || selectedFile.format === 'yaml';
       if (!isDataFmt && (!block.startLine || !block.endLine)) {
         setSaveError('Cannot save: missing line range on node');
+        pendingScrollRestore.current = null;
         return;
       }
       const ok = await updateNodeBody(path, id, draft);
       if (!ok) {
         setSaveError('Save failed - check file permissions / console');
+        pendingScrollRestore.current = null;
         return;
       }
       setEditing(false);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Save failed');
+      pendingScrollRestore.current = null;
     } finally {
       setSaving(false);
     }
   };
+
+  // Keep Details scrolled at the edited SOURCE area after save (no jump)
+  useEffect(() => {
+    const pending = pendingScrollRestore.current;
+    if (!pending || editing) return;
+    const t = window.setTimeout(() => {
+      if (panelScrollRef.current) panelScrollRef.current.scrollTop = pending.panel;
+      if (sourceScrollRef.current) sourceScrollRef.current.scrollTop = pending.source;
+      pendingScrollRestore.current = null;
+    }, 40);
+    return () => window.clearTimeout(t);
+  }, [editing, block?.id, block?.body, block?.startLine, block?.endLine]);
 
   const prettyJsonText =
     selectedFile?.format === 'json'
@@ -269,7 +289,7 @@ const CodePreviewPanel: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto" ref={panelScrollRef}>
         {!selectedNode && !selectedFile && (
           <div className="flex items-center justify-center text-gray-500 text-sm p-6 text-center h-full">
             Click a function on the fishbone
@@ -383,7 +403,7 @@ const CodePreviewPanel: React.FC = () => {
                           setDraft(block.body || '');
                           setEditing(true);
                         }}
-                        className="flex items-center gap-1 text-[10px] text-emerald-400"
+                        className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600"
                       >
                         <Pencil size={12} /> Edit
                       </button>
@@ -394,25 +414,25 @@ const CodePreviewPanel: React.FC = () => {
                           type="button"
                           disabled={saving || draft === (block.body || '')}
                           onClick={() => void saveEdit()}
-                          className="flex items-center gap-1 text-[10px] text-amber-300 disabled:opacity-40"
-                        >
-                          <Save size={12} /> {saving ? 'Saving...' : 'Save'}
-                        </button>
-                        <button
+                        className="flex items-center gap-1 text-[10px] font-semibold text-amber-600 disabled:opacity-40"
+                      >
+                        <Save size={12} /> {saving ? 'Saving...' : 'Save'}
+                      </button>
+                      <button
                           type="button"
                           onClick={() => {
                             setEditing(false);
                             setDraft(block.body || '');
                             setSaveError(null);
                           }}
-                          className="text-[10px] text-gray-400"
+                          className="text-[10px] font-semibold text-gray-600"
                         >
                           Cancel
                         </button>
                       </>
                     )}
                     {saveError && (
-                      <span className="text-[10px] text-red-400 max-w-[140px] truncate" title={saveError}>
+                      <span className="text-[10px] text-red-500 max-w-[140px] truncate" title={saveError}>
                         {saveError}
                       </span>
                     )}
@@ -428,7 +448,7 @@ const CodePreviewPanel: React.FC = () => {
                             .join('\n'),
                         );
                       }}
-                      className="flex items-center gap-1 text-[10px] text-blue-400"
+                      className="flex items-center gap-1 text-[10px] font-semibold text-blue-600"
                     >
                       <Copy size={12} /> Copy
                     </button>

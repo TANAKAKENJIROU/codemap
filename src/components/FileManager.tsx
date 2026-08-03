@@ -5,7 +5,7 @@ import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.27';
+const APP_VERSION = '3.2.28';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -197,7 +197,7 @@ const FileManager: React.FC = () => {
             className="flex items-center justify-center gap-1 px-2 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition"
           >
             <Plus size={14} />
-            Open
+            File
           </button>
           <button
             onClick={handleAddFolder}
@@ -345,7 +345,7 @@ const FileManager: React.FC = () => {
         <div className="px-4 py-3 border-t border-gray-700 shrink-0">
           <button
             onClick={clearAll}
-            className="w-full px-3 py-2 bg-red-900/40 hover:bg-red-900/60 text-red-300 rounded-lg text-xs transition"
+            className="w-full px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-medium transition"
           >
             Clear All Files
           </button>

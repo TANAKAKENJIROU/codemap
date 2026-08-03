@@ -153,16 +153,23 @@ html.theme-dark .border-gray-600 {
 }
 
 html.theme-dark textarea:not(.cm-code-editor-overlay),
-html.theme-dark pre,
 html.theme-dark .cm-code-surface {
   background: var(--cm-code-bg) !important;
   color: var(--cm-text) !important;
 }
 html.theme-light textarea:not(.cm-code-editor-overlay),
-html.theme-light pre,
 html.theme-light .cm-code-surface {
   background: var(--cm-code-bg) !important;
   color: var(--cm-text) !important;
+}
+
+/* Do NOT force color on Prism <pre> ? that wipes token highlighting via !important inheritance */
+html.theme-dark pre.cm-prism-highlight,
+html.theme-light pre.cm-prism-highlight,
+html.theme-dark .cm-prism-highlight,
+html.theme-light .cm-prism-highlight {
+  background: transparent !important;
+  color: inherit;
 }
 
 /* Transparent overlay textarea: keep Prism colors visible underneath */
@@ -172,4 +179,38 @@ html.theme-light textarea.cm-code-editor-overlay {
   color: transparent !important;
   -webkit-text-fill-color: transparent !important;
   caret-color: var(--cm-text) !important;
+}
+
+/* Light theme: accent button labels must stay readable on pale panels */
+html.theme-light .text-amber-300,
+html.theme-light .text-amber-400 {
+  color: #b45309 !important;
+}
+html.theme-light .text-emerald-300,
+html.theme-light .text-emerald-400 {
+  color: #047857 !important;
+}
+html.theme-light .text-blue-300,
+html.theme-light .text-blue-400 {
+  color: #1d4ed8 !important;
+}
+html.theme-light .text-red-300,
+html.theme-light .text-red-400 {
+  color: #b91c1c !important;
+}
+html.theme-light .text-violet-300,
+html.theme-light .text-violet-200 {
+  color: #6d28d9 !important;
+}
+html.theme-light .bg-red-900\/40 {
+  background-color: #fee2e2 !important;
+}
+html.theme-light .bg-red-900\/40:hover,
+html.theme-light .hover\:bg-red-900\/60:hover {
+  background-color: #fecaca !important;
+}
+html.theme-light button.bg-red-900\/40,
+html.theme-light .bg-red-900\/40 {
+  color: #991b1b !important;
+  border: 1px solid #fca5a5;
 }

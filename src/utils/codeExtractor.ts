@@ -439,27 +439,6 @@ function nestBlocksByRange(blocks: CodeBlock[]): CodeBlock[] {
   return roots;
 }
 
-function isIgnorableLineBetween(lines: string[], fromLine: number, toLine: number): boolean {
-  for (let lineNo = fromLine; lineNo <= toLine; lineNo++) {
-    const line = (lines[lineNo - 1] || '').trim();
-    if (!line) continue;
-    if (
-      line.startsWith('//') ||
-      line.startsWith('/*') ||
-      line.startsWith('*') ||
-      line.startsWith('*/') ||
-      line.startsWith('#') ||
-      line.startsWith('<%--') ||
-      line.endsWith('--%>')
-    ) {
-      continue;
-    }
-    return false;
-  }
-  return true;
-}
-
-/** Blank lines or parent-closing braces/tokens that may be skipped in inter-node gaps. */
 function isSkippableGapLine(raw: string, lang: ExtractLanguage): boolean {
   const line = raw.trim();
   if (!line) return true;
@@ -617,40 +596,11 @@ function fillStructureGaps(
 }
 
 /**
- * Extend if/try node body to cover trailing else/catch siblings for Details display.
- * Must run AFTER nestBlocksByRange so else/catch stay siblings (not children).
+ * if/else and try/catch stay as siblings ? do NOT expand if/try body to swallow else/catch.
+ * (Previously endLine was widened so Details showed else inside the if node.)
  */
 function expandControlFlowChains(blocks: CodeBlock[], lines: string[]): CodeBlock[] {
   const sorted = [...blocks].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
-  for (let i = 0; i < sorted.length; i++) {
-    const current = sorted[i];
-    if (current.type !== 'if' && current.type !== 'try') continue;
-    let end = current.endLine;
-
-    for (let j = i + 1; j < sorted.length; j++) {
-      const next = sorted[j];
-      const attachElse =
-        current.type === 'if' &&
-        next.type === 'else' &&
-        next.startLine >= end &&
-        (next.startLine === end || isIgnorableLineBetween(lines, end + 1, next.startLine - 1));
-      const attachCatch =
-        current.type === 'try' &&
-        next.type === 'catch' &&
-        next.startLine >= end &&
-        (next.startLine === end || isIgnorableLineBetween(lines, end + 1, next.startLine - 1));
-      if (!attachElse && !attachCatch) break;
-      end = Math.max(end, next.endLine);
-    }
-
-    if (end !== current.endLine) {
-      current.endLine = end;
-      current.body = extractBlockCode(lines, current.startLine, current.endLine);
-      current.calls = extractCalls(current.body);
-      current.signature = `L${current.startLine}-${current.endLine}`;
-    }
-  }
-
   for (const block of sorted) {
     if (block.children?.length) {
       block.children = expandControlFlowChains(block.children, lines);
@@ -799,7 +749,33 @@ function extractControlFlow(
     seen.add(key);
     return true;
   });
-  return expandControlFlowChains(nestBlocksByRange(unique), lines);
+  const nested = expandControlFlowChains(nestBlocksByRange(unique), lines);
+  sanitizeChainBodies(nested);
+  return nested;
+}
+
+/**
+ * Split shared "} else" / "} catch" lines so each peer node body is exclusive.
+ * if body keeps only through `}`; else/catch body starts at else/catch (no leading `}`).
+ */
+function sanitizeChainBodies(blocks: CodeBlock[]): void {
+  for (const b of blocks) {
+    if (b.body) {
+      const bodyLines = b.body.split('\n');
+      const last = bodyLines[bodyLines.length - 1] || '';
+      const trail = last.match(/^(\s*\})(\s+)(?:else|catch)\b[\s\S]*$/);
+      if (trail && (b.type === 'if' || b.type === 'else' || b.type === 'try' || b.type === 'catch')) {
+        bodyLines[bodyLines.length - 1] = trail[1];
+      }
+      if (b.type === 'else' || b.type === 'catch') {
+        const first = bodyLines[0] || '';
+        const lead = first.match(/^(\s*)\}\s*((?:else|catch)\b[\s\S]*)$/);
+        if (lead) bodyLines[0] = `${lead[1]}${lead[2]}`;
+      }
+      b.body = bodyLines.join('\n');
+    }
+    if (b.children?.length) sanitizeChainBodies(b.children);
+  }
 }
 
 function extractJSStructure(

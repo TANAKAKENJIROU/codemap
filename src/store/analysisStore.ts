@@ -488,6 +488,25 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         start = Math.max(0, startLine - 1);
         end = Math.min(lines.length, endLine);
         newLines = newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+
+        // Preserve peer "} else" / "} catch" on a shared boundary line
+        const lastOrig = lines[end - 1] || '';
+        const elseTail = lastOrig.match(/^(\s*\})(\s+)((?:else|catch)\b.*)$/);
+        if (elseTail) {
+          const lastNew = newLines[newLines.length - 1] || '';
+          if (/^\s*\}$/.test(lastNew) && !/\b(else|catch)\b/.test(lastNew)) {
+            newLines[newLines.length - 1] = `${lastNew}${elseTail[2]}${elseTail[3]}`;
+          }
+        }
+        const firstOrig = lines[start] || '';
+        const leadBrace = firstOrig.match(/^(\s*\})\s+((?:else|catch)\b.*)$/);
+        if (leadBrace) {
+          const firstNew = newLines[0] || '';
+          if (/^\s*(else|catch)\b/.test(firstNew) && !/^\s*\}/.test(firstNew)) {
+            newLines[0] = `${leadBrace[1]} ${firstNew.trimStart()}`;
+          }
+        }
+
         nextContent = [...lines.slice(0, start), ...newLines, ...lines.slice(end)].join('\n');
       } else if (oldBody && file.content.includes(oldBody)) {
         const idx = file.content.indexOf(oldBody);
