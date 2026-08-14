@@ -154,7 +154,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.38</span>
+        <span className="ml-auto">v3.2.39</span>
       </footer>
     </div>
   );

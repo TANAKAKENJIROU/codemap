@@ -714,6 +714,49 @@ section('Theme CSS tokens');
   assert(css.includes('theme-dark') && css.includes('theme-light'), 'dark/light theme selectors');
 }
 
+/* -------------------- UI text stays readable -------------------- */
+section('UI strings render without mojibake');
+{
+  const uiFiles = [
+    'src/App.tsx',
+    'src/components/CodePreviewPanel.tsx',
+    'src/components/FileManager.tsx',
+    'src/features/codeViewer/components/DiagramViewer.tsx',
+  ];
+  for (const rel of uiFiles) {
+    const text = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert(!text.includes('\uFFFD'), `${rel} has no replacement chars`);
+  }
+
+  const details = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
+  const diagram = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
+  const hint = 'Enable both files / check the path';
+  assert(details.includes(hint), 'Details unresolved-link hint is plain ASCII');
+  assert(diagram.includes(hint), 'Diagram unresolved-link hint is plain ASCII');
+}
+
+/* -------------------- New untitled buffer stays editable -------------------- */
+section('Untitled buffer keeps the New file editor mounted');
+{
+  const store = fs.readFileSync(path.join(root, 'src/store/analysisStore.ts'), 'utf8');
+  assert(
+    /selectedNode: path\.startsWith\('untitled:\/\/'\) \? null :/.test(store),
+    'replaceFileContent does not auto-select a node for untitled buffers',
+  );
+
+  const panel = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
+  assert(
+    panel.includes("const isUntitledEditor = !selectedNode && !!selectedFile?.path.startsWith('untitled://')"),
+    'New file editor is keyed off untitled path, not empty content',
+  );
+  assert(panel.includes('value={untitledDraft}'), 'New file textarea is controlled so typing persists');
+
+  const manager = fs.readFileSync(path.join(root, 'src/components/FileManager.tsx'), 'utf8');
+  const guarded = manager.match(/if \(loading\) return;/g) || [];
+  assert(guarded.length >= 3, 'New / File / Folder actions all guard against overlapping runs');
+  assert(manager.includes('const handleNewFile = async () =>'), 'New button clears its busy state after creating');
+}
+
 /* -------------------- XML element outline -------------------- */
 section('XML element outline (real spans + full body)');
 {

@@ -1023,7 +1023,7 @@ const DiagramViewer: React.FC = () => {
           </p>
           {linkSummary.missing > 0 && (
             <p className="text-[10px] text-amber-400/90 truncate" title="Check both files are enabled and the import/include path is correct">
-              b?t c? hai file / ki?m tra ???ng d?n
+              Enable both files / check the path
             </p>
           )}
         </div>

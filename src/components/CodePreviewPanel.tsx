@@ -94,6 +94,7 @@ const CodePreviewPanel: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
+  const [untitledDraft, setUntitledDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const sourceScrollRef = useRef<HTMLDivElement>(null);
   const panelScrollRef = useRef<HTMLDivElement>(null);
@@ -130,6 +131,11 @@ const CodePreviewPanel: React.FC = () => {
 
   const block = isCodeBlock(selectedNode) ? selectedNode : null;
   const diagramNode = !block && selectedNode ? (selectedNode as DiagramNode) : null;
+  const isUntitledEditor = !selectedNode && !!selectedFile?.path.startsWith('untitled://');
+
+  useEffect(() => {
+    setUntitledDraft(isUntitledEditor ? selectedFile?.content || '' : '');
+  }, [isUntitledEditor, selectedFile?.path]);
 
   const sourceFile = useMemo(() => {
     if (!block) return selectedFile;
@@ -430,11 +436,12 @@ const CodePreviewPanel: React.FC = () => {
           </div>
         )}
 
-        {!selectedNode && selectedFile && !selectedFile.content.trim() && (
+        {isUntitledEditor && selectedFile && (
           <div className="p-3 space-y-2">
             <p className="text-xs text-emerald-300 font-semibold">New file</p>
             <textarea
               autoFocus
+              value={untitledDraft}
               placeholder="Paste code here..."
               className="w-full min-h-[240px] px-3 py-2 text-[13px] font-mono leading-relaxed resize-y rounded border border-emerald-700/50 focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-surface"
               style={{ fontFamily: FONT, tabSize: 2, background: 'var(--cm-code-bg)', color: 'var(--cm-text)' }}
@@ -442,11 +449,13 @@ const CodePreviewPanel: React.FC = () => {
                 const text = e.clipboardData.getData('text');
                 if (!text.trim() || !selectedFile) return;
                 e.preventDefault();
+                setUntitledDraft(text);
                 void replaceFileContent(selectedFile.path, text, true);
               }}
               onChange={(e) => {
                 const text = e.target.value;
-                if (!text.trim() || !selectedFile) return;
+                setUntitledDraft(text);
+                if (!selectedFile) return;
                 void replaceFileContent(selectedFile.path, text, true);
               }}
             />
@@ -505,17 +514,17 @@ const CodePreviewPanel: React.FC = () => {
                   <p className="text-[10px] font-bold text-amber-300">CROSS-FILE</p>
                   <p className="text-[10px] text-gray-400">
                     {fileLinkSummary.resolved} connected
-                    {fileLinkSummary.missing > 0 ? ` ? ${fileLinkSummary.missing} unresolved` : ''}
+                    {fileLinkSummary.missing > 0 ? ` / ${fileLinkSummary.missing} unresolved` : ''}
                   </p>
                   {fileLinkSummary.missing > 0 && (
-                    <p className="text-[10px] text-amber-400/90">b?t c? hai file / ki?m tra ???ng d?n</p>
+                    <p className="text-[10px] text-amber-400/90">Enable both files / check the path</p>
                   )}
                   {relatedDeps.map((d, i) => {
                     const fromName = d.from.split(/[\\/]/).pop();
                     const toName = d.to.split(/[\\/]/).pop();
                     const missing = d.status === 'missing';
                     const title = missing
-                      ? `${fromName} L${d.lineNumber} ${d.functionName} ? ${missingReasonLabel(d.reason)}`
+                      ? `${fromName} L${d.lineNumber} ${d.functionName} -> ${missingReasonLabel(d.reason)}`
                       : d.type === 'call'
                         ? `${fromName} L${d.lineNumber} ${d.fromFunction || ''} -> ${d.functionName}() at ${toName} L${d.definedLine || '?'}`
                         : `${fromName} L${d.lineNumber} ${d.type} ${d.functionName} -> ${toName}`;

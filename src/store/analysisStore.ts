@@ -248,7 +248,9 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       files: files.map((f, i) => (i === index ? withAnnot : f)),
       selectedFile: state.selectedFile?.path === path || state.selectedFile?.path === nextPath ? withAnnot : state.selectedFile,
       selectedData: data,
-      selectedNode: annotated?.[0] || null,
+      // Keep a new untitled buffer in editor mode while its content is being detected.
+      // Selecting the generated file root after the first keystroke unmounts the editor.
+      selectedNode: path.startsWith('untitled://') ? null : annotated?.[0] || null,
       codeStructure: annotated || [],
       crossFileDependencies: deps,
     });

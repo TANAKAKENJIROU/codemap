@@ -5,7 +5,7 @@ import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.38';
+const APP_VERSION = '3.2.39';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -81,6 +81,7 @@ const FileManager: React.FC = () => {
   }, [files]);
 
   const handleAddFile = async () => {
+    if (loading) return;
     const api = window.electronAPI;
     if (!api) return;
     setLoading(true);
@@ -99,6 +100,7 @@ const FileManager: React.FC = () => {
   };
 
   const handleAddFolder = async () => {
+    if (loading) return;
     const api = window.electronAPI;
     if (!api) return;
     setLoading(true);
@@ -112,6 +114,16 @@ const FileManager: React.FC = () => {
           }
         }
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleNewFile = async () => {
+    if (loading) return;
+    setLoading(true);
+    try {
+      await createUntitledFile();
     } finally {
       setLoading(false);
     }
@@ -181,7 +193,7 @@ const FileManager: React.FC = () => {
 
         <div className="grid grid-cols-3 gap-2">
           <button
-            onClick={() => void createUntitledFile()}
+            onClick={() => void handleNewFile()}
             disabled={loading}
             data-action="new-file"
             className="flex items-center justify-center gap-1 px-2 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition"
