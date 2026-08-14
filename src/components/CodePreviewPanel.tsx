@@ -85,7 +85,7 @@ const CodePreviewPanel: React.FC = () => {
   const { selectedNode, selectedFile, selectedData, setSelectedNode, crossFileDependencies, updateNodeBody, replaceFileContent } =
     useAnalysisStore();
   const { clear, query, matches, currentMatchIndex } = useSearchStore();
-  const [searchOpen, setSearchOpen] = useState(true);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -100,6 +100,10 @@ const CodePreviewPanel: React.FC = () => {
     }
   });
 
+  const openSearch = useCallback(() => {
+    setSearchOpen(true);
+  }, []);
+
   const toggleSearch = useCallback(() => {
     setSearchOpen((prev) => {
       if (prev) clear();
@@ -113,7 +117,7 @@ const CodePreviewPanel: React.FC = () => {
   }, [clear]);
 
   useSearchHotkey({
-    onToggleSearch: toggleSearch,
+    onToggleSearch: openSearch,
     onCloseSearch: closeSearch,
     enabled: true,
   });
@@ -286,7 +290,6 @@ const CodePreviewPanel: React.FC = () => {
       <div className="px-3 py-2 border-b border-gray-700 shrink-0 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-white">Function detail</h2>
-          <p className="text-[10px] text-gray-500 mt-0.5">Edit: Tab indent | Ctrl+/ comment | Ctrl+S save | Double-click word = same highlight</p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {!!prettyJsonText && (
@@ -319,13 +322,10 @@ const CodePreviewPanel: React.FC = () => {
 
         {!selectedNode && selectedFile && !selectedFile.content.trim() && (
           <div className="p-3 space-y-2">
-            <p className="text-xs text-emerald-300 font-semibold">New file ? paste code</p>
-            <p className="text-[10px] text-gray-500">
-              Paste JSON / ASPX / HTML / CSS / JS / Python / Java / ... Format is detected immediately.
-            </p>
+            <p className="text-xs text-emerald-300 font-semibold">New file</p>
             <textarea
               autoFocus
-              placeholder="Paste code here (Ctrl+V)..."
+              placeholder="Paste code here..."
               className="w-full min-h-[240px] px-3 py-2 text-[13px] font-mono leading-relaxed resize-y rounded border border-emerald-700/50 focus:outline-none focus:ring-1 focus:ring-emerald-600 cm-code-surface"
               style={{ fontFamily: FONT, tabSize: 2, background: 'var(--cm-code-bg)', color: 'var(--cm-text)' }}
               onPaste={(e) => {

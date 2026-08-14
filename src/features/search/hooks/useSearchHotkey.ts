@@ -6,7 +6,7 @@ interface UseSearchHotkeyProps {
   enabled?: boolean;
 }
 
-/** Ctrl/Cmd+F toggles search; Escape closes when open. */
+/** Ctrl/Cmd+F opens search; Escape closes when open. */
 export function useSearchHotkey({
   onToggleSearch,
   onCloseSearch,

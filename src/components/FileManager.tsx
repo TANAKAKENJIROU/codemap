@@ -5,7 +5,7 @@ import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.32';
+const APP_VERSION = '3.2.33';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -214,7 +214,6 @@ const FileManager: React.FC = () => {
         {files.length === 0 ? (
           <div className="text-center py-10 text-gray-500">
             <p className="text-sm">No files added</p>
-            <p className="text-xs mt-1">Ctrl+N new | JSON HTML CSS JS PY Java ASPX ...</p>
           </div>
         ) : (
           <div className="space-y-3">

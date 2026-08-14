@@ -635,6 +635,52 @@ const DiagramViewer: React.FC = () => {
   const currentSearchId = matches[currentMatchIndex]?.nodeId;
   const nodeById = new Map(laidOutCode.map((n) => [n.id, n]));
 
+  /** Arrow / j / k: move selection among visible diagram nodes and pan into view. */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === 'INPUT' ||
+          el.tagName === 'TEXTAREA' ||
+          el.tagName === 'SELECT' ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const goNext = e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'j' || e.key === 'J';
+      const goPrev = e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'k' || e.key === 'K';
+      if (!goNext && !goPrev) return;
+      if (!laidOutCode.length) return;
+
+      e.preventDefault();
+      const ordered = [...laidOutCode].sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
+      let idx = ordered.findIndex((n) => n.id === selectedId);
+      if (idx < 0 && selectedId) {
+        idx = ordered.findIndex((n) => n.id.endsWith(`::${selectedId}`) || selectedId.endsWith(`::${n.id}`));
+      }
+      let nextIdx: number;
+      if (goNext) nextIdx = idx < 0 ? 0 : (idx + 1) % ordered.length;
+      else nextIdx = idx < 0 ? ordered.length - 1 : (idx - 1 + ordered.length) % ordered.length;
+
+      const node = ordered[nextIdx];
+      if (!node) return;
+      setSelectedNode(node);
+      if (containerRef.current) {
+        const { width, height } = containerRef.current.getBoundingClientRect();
+        setTransform((prev) => ({
+          ...prev,
+          x: width / 2 - (node.x + node.w / 2) * prev.k,
+          y: height / 2 - (node.y + NODE_H / 2) * prev.k,
+        }));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [laidOutCode, selectedId, setSelectedNode]);
+
   const crossLinks = useMemo(() => {
     if (prefixedRoots.size < 2) return [];
     const links: {
@@ -820,8 +866,6 @@ const DiagramViewer: React.FC = () => {
             {laidOutCode.length} nodes
             {crossLinks.length > 0 && ` | ${crossLinks.length} cross-file`}
             {hiddenList.length > 0 && ` | ${hiddenList.length} hidden`}
-            {' | '}Click +/- to expand/collapse (Shift+click = recursive)
-            {' | '}Wheel: pan | Ctrl+wheel: zoom | Shift+wheel: pan X
           </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
