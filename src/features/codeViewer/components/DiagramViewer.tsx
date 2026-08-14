@@ -635,7 +635,31 @@ const DiagramViewer: React.FC = () => {
   const currentSearchId = matches[currentMatchIndex]?.nodeId;
   const nodeById = new Map(laidOutCode.map((n) => [n.id, n]));
 
-  /** Arrow / j / k: move selection among visible diagram nodes and pan into view. */
+  const panToLaidOut = useCallback((node: LaidOutBlock) => {
+    if (!containerRef.current) return;
+    const { width, height } = containerRef.current.getBoundingClientRect();
+    setTransform((prev) => ({
+      ...prev,
+      x: width / 2 - (node.x + node.w / 2) * prev.k,
+      y: height / 2 - (node.y + NODE_H / 2) * prev.k,
+    }));
+  }, []);
+
+  const findBlockById = useCallback(
+    (id: string): CodeBlock | undefined => {
+      for (const root of prefixedRoots.values()) {
+        const hit = findCodeBlock(root, id);
+        if (hit) return hit;
+      }
+      return undefined;
+    },
+    [prefixedRoots],
+  );
+
+  /**
+   * Tree navigation on visible nodes:
+   * Left = parent, Right = first child, Up/Down = siblings at the same parent.
+   */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -650,36 +674,84 @@ const DiagramViewer: React.FC = () => {
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      const goNext = e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'j' || e.key === 'J';
-      const goPrev = e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'k' || e.key === 'K';
-      if (!goNext && !goPrev) return;
+      const left = e.key === 'ArrowLeft';
+      const right = e.key === 'ArrowRight';
+      const up = e.key === 'ArrowUp' || e.key === 'k' || e.key === 'K';
+      const down = e.key === 'ArrowDown' || e.key === 'j' || e.key === 'J';
+      if (!left && !right && !up && !down) return;
       if (!laidOutCode.length) return;
 
       e.preventDefault();
-      const ordered = [...laidOutCode].sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
-      let idx = ordered.findIndex((n) => n.id === selectedId);
-      if (idx < 0 && selectedId) {
-        idx = ordered.findIndex((n) => n.id.endsWith(`::${selectedId}`) || selectedId.endsWith(`::${n.id}`));
-      }
-      let nextIdx: number;
-      if (goNext) nextIdx = idx < 0 ? 0 : (idx + 1) % ordered.length;
-      else nextIdx = idx < 0 ? ordered.length - 1 : (idx - 1 + ordered.length) % ordered.length;
 
-      const node = ordered[nextIdx];
-      if (!node) return;
-      setSelectedNode(node);
-      if (containerRef.current) {
-        const { width, height } = containerRef.current.getBoundingClientRect();
-        setTransform((prev) => ({
-          ...prev,
-          x: width / 2 - (node.x + node.w / 2) * prev.k,
-          y: height / 2 - (node.y + NODE_H / 2) * prev.k,
-        }));
+      const visible = new Set(laidOutCode.map((n) => n.id));
+      const parentOf = new Map<string, string>();
+      const kidsOf = new Map<string, string[]>();
+      for (const ege of codeEdges) {
+        if (!visible.has(ege.sourceId) || !visible.has(ege.targetId)) continue;
+        parentOf.set(ege.targetId, ege.sourceId);
+        const list = kidsOf.get(ege.sourceId) || [];
+        list.push(ege.targetId);
+        kidsOf.set(ege.sourceId, list);
       }
+      const byY = (ids: string[]) =>
+        [...ids]
+          .map((id) => nodeById.get(id))
+          .filter((n): n is LaidOutBlock => !!n)
+          .sort((a, b) => a.y - b.y || a.x - b.x);
+
+      const matchCurrent = (): LaidOutBlock | undefined => {
+        if (!selectedId) return undefined;
+        return (
+          laidOutCode.find((n) => n.id === selectedId) ||
+          laidOutCode.find((n) => n.id.endsWith(`::${selectedId}`) || selectedId.endsWith(`::${n.id}`))
+        );
+      };
+
+      const roots = laidOutCode.filter((n) => !parentOf.has(n.id)).sort((a, b) => a.y - b.y || a.x - b.x);
+      const current = matchCurrent();
+
+      const go = (node: LaidOutBlock | CodeBlock | undefined) => {
+        if (!node) return;
+        setSelectedNode(node);
+        const laid = 'x' in node ? (node as LaidOutBlock) : nodeById.get(node.id);
+        if (laid) panToLaidOut(laid);
+      };
+
+      if (!current) {
+        go(down || right ? roots[0] || laidOutCode[0] : roots[roots.length - 1] || laidOutCode[laidOutCode.length - 1]);
+        return;
+      }
+
+      if (left) {
+        const pid = parentOf.get(current.id);
+        go(pid ? nodeById.get(pid) : current);
+        return;
+      }
+
+      if (right) {
+        const visKids = byY(kidsOf.get(current.id) || []);
+        if (visKids.length) {
+          go(visKids[0]);
+          return;
+        }
+        if (current.hasChildrenOrig && current.origChildren?.length) {
+          expandNode(current.id);
+          const firstId = current.origChildren[0].id;
+          go(nodeById.get(firstId) || findBlockById(firstId) || current);
+        }
+        return;
+      }
+
+      const pid = parentOf.get(current.id);
+      const siblings = pid ? byY(kidsOf.get(pid) || []) : roots;
+      const idx = siblings.findIndex((n) => n.id === current.id);
+      const at = idx < 0 ? 0 : idx;
+      if (down) go(siblings[Math.min(siblings.length - 1, at + 1)] || current);
+      else go(siblings[Math.max(0, at - 1)] || current);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [laidOutCode, selectedId, setSelectedNode]);
+  }, [laidOutCode, codeEdges, selectedId, setSelectedNode, expandNode, panToLaidOut, findBlockById]);
 
   const crossLinks = useMemo(() => {
     if (prefixedRoots.size < 2) return [];
@@ -989,7 +1061,9 @@ const DiagramViewer: React.FC = () => {
                   const highlighted = highlightedNodeIds.some((hid) => node.id === hid || node.id.endsWith(`::${hid}`));
                   const isSearchCurrent =
                     !!currentSearchId && (node.id === currentSearchId || node.id.endsWith(`::${currentSearchId}`));
-                  const color = node.regionColor || getBlockColor(node.type);
+                  const color = /^#INCLUDE\b/i.test(node.name || '')
+                    ? '#38bdf8'
+                    : node.regionColor || getBlockColor(node.type);
                   const label = codeNodeLabel(node);
                   const nw = node.w || NODE_W_MIN;
 

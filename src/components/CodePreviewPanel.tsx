@@ -19,6 +19,16 @@ function isCodeBlock(node: unknown): node is CodeBlock {
   return !!node && typeof node === 'object' && 'startLine' in (node as object);
 }
 
+/** SSI / ASP include is live code, not a comment ? keep it bright in SOURCE. */
+function isActiveIncludeLine(line: string): boolean {
+  if (/<%--/.test(line)) return false;
+  return /#\s*INCLUDE\b/i.test(line);
+}
+
+function isIncludeNode(block: { name?: string }): boolean {
+  return /^#INCLUDE\b/i.test(block.name || '');
+}
+
 function detectLanguage(filePath: string, format?: string, blockLang?: string): string {
   if (blockLang === 'csharp') return 'csharp';
   if (blockLang === 'javascript' || blockLang === 'typescript') return blockLang;
@@ -313,7 +323,10 @@ const CodePreviewPanel: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto" ref={panelScrollRef}>
+      <div
+        className={`flex-1 min-h-0 ${block ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'}`}
+        ref={panelScrollRef}
+      >
         {!selectedNode && !selectedFile && (
           <div className="flex items-center justify-center text-gray-500 text-sm p-6 text-center h-full">
             Click a function on the fishbone
@@ -356,13 +369,20 @@ const CodePreviewPanel: React.FC = () => {
         )}
 
         {block && (
-          <div className="p-3 space-y-3">
+          <div className="flex flex-col flex-1 min-h-0">
+          <div className="p-3 space-y-3 shrink-0 overflow-y-auto max-h-[42%]">
             <div
               className="rounded-lg p-3 space-y-1 border"
-              style={{ background: `${getBlockColor(block.type)}22`, borderColor: `${getBlockColor(block.type)}66` }}
+              style={{
+                background: `${isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type)}22`,
+                borderColor: `${isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type)}66`,
+              }}
             >
-              <p className="text-[10px] font-bold uppercase" style={{ color: getBlockColor(block.type) }}>
-                {block.type}
+              <p
+                className="text-[10px] font-bold uppercase"
+                style={{ color: isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type) }}
+              >
+                {isIncludeNode(block) ? 'include' : block.type}
               </p>
               <p className="text-sm font-semibold text-white break-all">{block.name}</p>
               <p className="text-[10px] text-gray-400">
@@ -404,7 +424,9 @@ const CodePreviewPanel: React.FC = () => {
                     key={c.id}
                     type="button"
                     onClick={() => setSelectedNode(c)}
-                    className="block w-full text-left px-2 py-1 text-[11px] rounded hover:bg-gray-800 text-blue-300"
+                    className={`block w-full text-left px-2 py-1 text-[11px] rounded hover:bg-gray-800 ${
+                      isIncludeNode(c) ? 'text-sky-200 font-medium' : 'text-blue-300'
+                    }`}
                   >
                     {c.name} <span className="text-gray-500">L{c.startLine}-{c.endLine}</span>
                   </button>
@@ -412,9 +434,11 @@ const CodePreviewPanel: React.FC = () => {
               </div>
             )}
 
+            </div>
             {(fullSource !== '' || editing || (block.startLine > 0 && block.endLine > 0)) && (
-              <div className="rounded-lg border border-gray-700 overflow-hidden" ref={sourceScrollRef}>
-                <div className="px-3 py-1.5 bg-gray-800 flex items-center justify-between gap-2">
+              <div className="flex-1 min-h-0 px-3 pb-3 flex flex-col">
+              <div className="rounded-lg border border-gray-700 overflow-hidden flex-1 min-h-0 flex flex-col" ref={sourceScrollRef}>
+                <div className="px-3 py-1.5 bg-gray-800 flex items-center justify-between gap-2 shrink-0">
                   <span className="text-[10px] text-gray-300 font-semibold">
                     SOURCE (full) ? L{sourceStartLine}-{block.endLine}
                     {fullSource
@@ -475,17 +499,19 @@ const CodePreviewPanel: React.FC = () => {
                   </div>
                 </div>
                 {editing ? (
-                  <CodeEditorSurface
-                    value={draft}
-                    onChange={setDraft}
-                    onSave={() => void saveEdit()}
-                    language={prismLang}
-                    startingLineNumber={sourceStartLine}
-                    isLight={isLight}
-                    minHeight={280}
-                  />
+                  <div className="flex-1 min-h-0 overflow-auto">
+                    <CodeEditorSurface
+                      value={draft}
+                      onChange={setDraft}
+                      onSave={() => void saveEdit()}
+                      language={prismLang}
+                      startingLineNumber={sourceStartLine}
+                      isLight={isLight}
+                      minHeight={160}
+                    />
+                  </div>
                 ) : (
-                  <div className="max-h-[min(70vh,720px)] overflow-auto">
+                  <div className="flex-1 min-h-0 overflow-auto cm-source-full">
                     <SyntaxHighlighter
                       language={prismLang}
                       style={isLight ? oneLight : oneDark}
@@ -494,8 +520,13 @@ const CodePreviewPanel: React.FC = () => {
                       wrapLines
                       lineProps={(lineNumber: number) => {
                         const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
+                        const lineText =
+                          fullSource.split(/\r?\n/)[lineNumber - sourceStartLine] || '';
+                        const include = isActiveIncludeLine(lineText);
                         return {
                           'data-search-hit': isHit ? '1' : undefined,
+                          'data-ssi-include': include ? '1' : undefined,
+                          className: include ? 'cm-ssi-include' : undefined,
                           style: {
                             display: 'block',
                             backgroundColor: isHit ? 'rgba(250, 204, 21, 0.28)' : undefined,
@@ -510,7 +541,7 @@ const CodePreviewPanel: React.FC = () => {
                         lineHeight: '1.55',
                         fontFamily: FONT,
                         backgroundColor: 'var(--cm-code-bg)',
-                        minHeight: 160,
+                        minHeight: '100%',
                       }}
                       codeTagProps={{ style: { fontFamily: 'var(--font-code)' } }}
                     >
@@ -518,6 +549,7 @@ const CodePreviewPanel: React.FC = () => {
                     </SyntaxHighlighter>
                   </div>
                 )}
+              </div>
               </div>
             )}
           </div>

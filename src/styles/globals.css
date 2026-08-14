@@ -214,3 +214,19 @@ html.theme-light .bg-red-900\/40 {
   color: #991b1b !important;
   border: 1px solid #fca5a5;
 }
+
+/* SSI / ASP #INCLUDE is executed code ? do not look like comments */
+html.theme-dark .cm-ssi-include,
+html.theme-dark .cm-ssi-include span,
+html.theme-dark [data-ssi-include="1"],
+html.theme-dark [data-ssi-include="1"] span {
+  color: #e5e7eb !important;
+  opacity: 1 !important;
+}
+html.theme-light .cm-ssi-include,
+html.theme-light .cm-ssi-include span,
+html.theme-light [data-ssi-include="1"],
+html.theme-light [data-ssi-include="1"] span {
+  color: #0f172a !important;
+  opacity: 1 !important;
+}
