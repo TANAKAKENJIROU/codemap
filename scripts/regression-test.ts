@@ -10,7 +10,7 @@ import {
   analyzeCrossFileDependencies,
   resolvePathReference,
 } from '../src/parser/crossFileLinker';
-import { extractCodeStructure, CodeBlock, detectExtractLanguage } from '../src/utils/codeExtractor';
+import { extractCodeStructure, CodeBlock, detectExtractLanguage, resolveNodeFullSource } from '../src/utils/codeExtractor';
 import { prettyPrintContent } from '../src/utils/prettyPrint';
 import { detectFormat, isCodeDataFormat } from '../src/parser/formatParser';
 
@@ -543,6 +543,32 @@ section('XML element outline (real spans + full body)');
   assert(!!title && (title.body || '').includes('CodeMap Feed'), 'title body has text');
   assert(!!item && (item.children || []).length >= 2, 'item has child elements');
   assert(isCodeDataFormat('xml'), 'xml is code-structure format');
+}
+
+/* -------------------- Full source includes comment above -------------------- */
+section('Details source includes comment above node');
+{
+  const src = `// greeting helper
+// keeps name
+function greet(name) {
+  return name;
+}
+`;
+  const blocks = extractCodeStructure(src, 'C:/app/greet.js', 'js');
+  let greet: CodeBlock | undefined;
+  walkBlocks(blocks, (b) => {
+    if (b.name === 'greet' && b.type === 'function') greet = b;
+  });
+  assert(!!greet, 'greet function found');
+  const full = resolveNodeFullSource(greet!, src);
+  assert(full.startLine === 1, 'source starts at comment line 1');
+  assert(full.text.includes('// greeting helper'), 'full source includes comment lines');
+  assert(full.text.includes('function greet'), 'full source includes function');
+  assert((greet!.body || '').includes('function greet'), 'body has function');
+  // Truncated body must not win over file slice
+  const truncated = { ...greet!, body: 'function greet(name) {' };
+  const full2 = resolveNodeFullSource(truncated, src);
+  assert(full2.text.includes('return name'), 'file slice preferred over truncated body');
 }
 
 /* -------------------- ASPX markup + meaningful nodes -------------------- */

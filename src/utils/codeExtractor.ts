@@ -364,47 +364,101 @@ function extractCalls(code: string): string[] {
   return calls;
 }
 
-function extractCommentAbove(lines: string[], startLine: number): string | undefined {
-  const comments: string[] = [];
+function isCommentGapLine(raw: string): boolean {
+  const line = raw.trim();
+  if (!line) return false;
+  if (line.startsWith('//') || line.startsWith('///') || line.startsWith('#')) return true;
+  if (line.startsWith('/*') || line.startsWith('*') || line.startsWith('*/')) return true;
+  if (line.startsWith('<%--') || line.endsWith('--%>') || line.includes('<%--')) return true;
+  // HTML/XML doc comments (not #INCLUDE nodes)
+  if (line.startsWith('<!--') && !/#\s*INCLUDE/i.test(line)) return true;
+  return false;
+}
+
+/** 1-based start line of the contiguous comment block immediately above `startLine`. */
+export function getCommentAboveStartLine(lines: string[], startLine: number): number {
   let i = startLine - 2;
-  // Collect contiguous comment block immediately above the declaration
+  let first = startLine;
   while (i >= 0) {
     const raw = lines[i];
     const line = raw.trim();
     if (!line) {
-      // allow a single blank line inside comment blocks, but stop on two blanks
-      if (comments.length && i > 0 && !lines[i - 1].trim()) break;
+      if (first < startLine && i > 0 && !lines[i - 1].trim()) break;
       i--;
       continue;
     }
-    // ASPX server comment
-    if (line.startsWith('<%--') || line.endsWith('--%>') || line.includes('<%--')) {
-      comments.unshift(line.replace(/<%--+|--%>/g, '').trim());
-      i--;
-      continue;
-    }
-    // line comments // or /// or #
-    if (line.startsWith('//') || line.startsWith('///') || line.startsWith('#')) {
-      comments.unshift(line.replace(/^\/\/\/?|^#\s?/, '').trim());
-      i--;
-      continue;
-    }
-    // block comment lines
-    if (line.startsWith('*') || line.startsWith('/*') || line.startsWith('*/') || line.endsWith('*/')) {
-      comments.unshift(line.replace(/^\/\*+|\*+\/$|^\*\s?/, '').trim());
-      i--;
-      continue;
-    }
-    // decorative separator made of * or -
-    if (/^[*=\-_]{4,}$/.test(line.replace(/^\/\//, ''))) {
-      comments.unshift(line.replace(/^\/\//, '').trim());
+    if (isCommentGapLine(raw) || /^[*=\-_]{4,}$/.test(line.replace(/^\/\//, ''))) {
+      first = i + 1;
       i--;
       continue;
     }
     break;
   }
+  return first;
+}
+
+function extractCommentAbove(lines: string[], startLine: number): string | undefined {
+  const from = getCommentAboveStartLine(lines, startLine);
+  if (from >= startLine) return undefined;
+  const comments: string[] = [];
+  for (let i = from - 1; i < startLine - 1; i++) {
+    const raw = lines[i] || '';
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('<%--') || line.endsWith('--%>') || line.includes('<%--')) {
+      comments.push(line.replace(/<%--+|--%>/g, '').trim());
+      continue;
+    }
+    if (line.startsWith('<!--')) {
+      comments.push(line.replace(/^<!--\s*|\s*-->$/g, '').trim());
+      continue;
+    }
+    if (line.startsWith('//') || line.startsWith('///') || line.startsWith('#')) {
+      comments.push(line.replace(/^\/\/\/?|^#\s?/, '').trim());
+      continue;
+    }
+    if (line.startsWith('*') || line.startsWith('/*') || line.startsWith('*/') || line.endsWith('*/')) {
+      comments.push(line.replace(/^\/\*+|\*+\/$|^\*\s?/, '').trim());
+      continue;
+    }
+    if (/^[*=\-_]{4,}$/.test(line.replace(/^\/\//, ''))) {
+      comments.push(line.replace(/^\/\//, '').trim());
+    }
+  }
   const text = comments.filter(Boolean).join('\n').trim();
   return text || undefined;
+}
+
+/**
+ * Full node source for Details/Edit: always slice the file by line range,
+ * expanding upward to include the comment block that belongs to the node.
+ */
+export function resolveNodeFullSource(
+  block: CodeBlock,
+  fileContent: string | undefined,
+): { text: string; startLine: number; endLine: number } {
+  const endLine = Math.max(block.startLine || 1, block.endLine || block.startLine || 1);
+  let startLine = Math.max(1, block.startLine || 1);
+
+  if (fileContent) {
+    const lines = fileContent.split(/\r?\n/);
+    const safeEnd = Math.min(lines.length, endLine);
+    const safeStart = Math.min(startLine, safeEnd);
+    startLine = getCommentAboveStartLine(lines, safeStart);
+    const text = lines.slice(startLine - 1, safeEnd).join('\n');
+    return { text, startLine, endLine: safeEnd };
+  }
+
+  // No file buffer: fall back to body, prepend stored comment text if needed
+  let text = block.body || '';
+  if (block.comment && text && !text.includes(block.comment.split('\n')[0] || '\0')) {
+    const prefixed = block.comment
+      .split('\n')
+      .map((l) => `// ${l}`)
+      .join('\n');
+    text = `${prefixed}\n${text}`;
+  }
+  return { text, startLine, endLine };
 }
 
 /**
@@ -455,15 +509,6 @@ function isSkippableGapLine(raw: string, lang: ExtractLanguage): boolean {
   if (/^};?$/.test(line) || /^\)\s*;?$/.test(line) || /^\]\s*;?$/.test(line)) return true;
   if (lang === 'python' && (line === 'pass' || line === '...')) return true;
   if (line === 'end' || line === 'End' || line === 'END') return true;
-  return false;
-}
-
-function isCommentGapLine(raw: string): boolean {
-  const line = raw.trim();
-  if (!line) return false;
-  if (line.startsWith('//') || line.startsWith('///') || line.startsWith('#')) return true;
-  if (line.startsWith('/*') || line.startsWith('*') || line.startsWith('*/')) return true;
-  if (line.startsWith('<%--') || line.endsWith('--%>') || line.includes('<%--')) return true;
   return false;
 }
 
@@ -937,7 +982,7 @@ function extractJSStructure(
       name: fileName,
       startLine: 1,
       endLine: lines.length,
-      body: content.slice(0, 200),
+      body: content,
       children: blocks,
       file: filePath,
       language: lang,
@@ -1600,6 +1645,7 @@ function extractMarkupStructure(
         : /^style$/i.test(frame.tag)
           ? 'css'
           : language,
+      comment: extractCommentAbove(lines, frame.startLine),
     });
   };
 
@@ -1661,6 +1707,7 @@ function extractMarkupStructure(
         children: [],
         file: filePath,
         language: desc.language,
+        comment: extractCommentAbove(lines, startLine),
       };
 
       // Nested control-flow inside sizable <% ... %> regions
@@ -1703,6 +1750,7 @@ function extractMarkupStructure(
         children: [],
         file: filePath,
         language,
+        comment: extractCommentAbove(lines, startLine),
       });
       continue;
     }

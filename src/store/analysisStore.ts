@@ -4,7 +4,7 @@ import { parseCode } from '../parser';
 import { detectFormat, parseData, DataFormat, ParsedData, isCodeDataFormat } from '../parser/formatParser';
 import { DiagramNode } from '../utils/diagramGenerator';
 import { Encoding } from '../utils/encodingDetector';
-import { CodeBlock, extractCodeStructure } from '../utils/codeExtractor';
+import { CodeBlock, extractCodeStructure, getCommentAboveStartLine } from '../utils/codeExtractor';
 import { prettyPrintContent } from '../utils/prettyPrint';
 import {
   FileDependency,
@@ -485,7 +485,9 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         }
       } else if (startLine && endLine && endLine >= startLine) {
         const lines = file.content.split(/\r?\n/);
-        start = Math.max(0, startLine - 1);
+        // Include comment block immediately above the node (same as Details SOURCE)
+        const rangeStart = getCommentAboveStartLine(lines, startLine);
+        start = Math.max(0, rangeStart - 1);
         end = Math.min(lines.length, endLine);
         newLines = newBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
 

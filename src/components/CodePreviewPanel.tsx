@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { Search, Copy, Save, Pencil } from 'lucide-react';
 import { useAnalysisStore } from '../store/analysisStore';
-import { CodeBlock, getBlockColor } from '../utils/codeExtractor';
+import { CodeBlock, getBlockColor, resolveNodeFullSource } from '../utils/codeExtractor';
 import { DiagramNode } from '../utils/diagramGenerator';
 import { SearchBox } from '../features/search';
 import { useSearchHotkey } from '../features/search/hooks/useSearchHotkey';
@@ -46,17 +46,6 @@ function detectLanguage(filePath: string, format?: string, blockLang?: string): 
   if (path.endsWith('.xml') || path.endsWith('.config') || path.endsWith('.xsd')) return 'markup';
   if (path.endsWith('.yaml') || path.endsWith('.yml')) return 'yaml';
   return 'text';
-}
-
-/** Full node source: prefer block.body, else slice file by real line range. */
-function resolveSourceText(
-  block: CodeBlock,
-  fileContent: string | undefined,
-): string {
-  if (block.body != null && block.body !== '') return block.body;
-  if (!fileContent || !block.startLine || !block.endLine) return block.body || '';
-  const lines = fileContent.split(/\r?\n/);
-  return lines.slice(Math.max(0, block.startLine - 1), block.endLine).join('\n');
 }
 
 function resolveFilePath(blockFile: string | undefined, selectedPath: string | undefined): string {
@@ -132,10 +121,12 @@ const CodePreviewPanel: React.FC = () => {
   const block = isCodeBlock(selectedNode) ? selectedNode : null;
   const diagramNode = !block && selectedNode ? (selectedNode as DiagramNode) : null;
 
-  const fullSource = useMemo(() => {
-    if (!block) return '';
-    return resolveSourceText(block, selectedFile?.content);
+  const sourceInfo = useMemo(() => {
+    if (!block) return { text: '', startLine: 1, endLine: 1 };
+    return resolveNodeFullSource(block, selectedFile?.content);
   }, [block, selectedFile?.content]);
+  const fullSource = sourceInfo.text;
+  const sourceStartLine = sourceInfo.startLine;
 
   const prismLang = useMemo(
     () =>
@@ -169,7 +160,7 @@ const CodePreviewPanel: React.FC = () => {
   useEffect(() => {
     setEditing(false);
     setDraft(fullSource);
-  }, [block?.id, fullSource, block?.startLine, block?.endLine]);
+  }, [block?.id, fullSource, sourceStartLine, block?.endLine]);
 
   // Scroll Details SOURCE to the search-hit line
   useEffect(() => {
@@ -425,8 +416,11 @@ const CodePreviewPanel: React.FC = () => {
               <div className="rounded-lg border border-gray-700 overflow-hidden" ref={sourceScrollRef}>
                 <div className="px-3 py-1.5 bg-gray-800 flex items-center justify-between gap-2">
                   <span className="text-[10px] text-gray-300 font-semibold">
-                    SOURCE (full) ? L{block.startLine}-{block.endLine}
-                    {fullSource ? ` ? ${fullSource.split(/\r?\n/).length} lines` : ''}
+                    SOURCE (full) ? L{sourceStartLine}-{block.endLine}
+                    {fullSource
+                      ? ` ? ${fullSource.split(/\r?\n/).length} lines`
+                      : ''}
+                    {sourceStartLine < block.startLine ? ' ? +comment' : ''}
                   </span>
                   <div className="flex items-center gap-2">
                     {canEdit && !editing && (
@@ -472,14 +466,7 @@ const CodePreviewPanel: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        await navigator.clipboard.writeText(
-                          [
-                            block.comment ? block.comment.split('\n').map((l) => `// ${l}`).join('\n') : '',
-                            editing ? draft : fullSource,
-                          ]
-                            .filter(Boolean)
-                            .join('\n'),
-                        );
+                        await navigator.clipboard.writeText(editing ? draft : fullSource);
                       }}
                       className="flex items-center gap-1 text-[10px] font-semibold text-blue-600"
                     >
@@ -487,31 +474,13 @@ const CodePreviewPanel: React.FC = () => {
                     </button>
                   </div>
                 </div>
-                {block.comment && !editing && (
-                  <pre
-                    className="px-3 py-2 bg-violet-950/30 text-[11px] text-violet-200 whitespace-pre-wrap border-b border-gray-800"
-                    data-search-hit={
-                      searchHit && block.comment.toLowerCase().includes(searchHit.query.toLowerCase())
-                        ? '1'
-                        : undefined
-                    }
-                  >
-                    {block.comment.split('\n').map((l, i) => (
-                      <React.Fragment key={i}>
-                        {i > 0 ? '\n' : ''}
-                        {'// '}
-                        {searchHit ? markQuery(l, searchHit.query) : l}
-                      </React.Fragment>
-                    ))}
-                  </pre>
-                )}
                 {editing ? (
                   <CodeEditorSurface
                     value={draft}
                     onChange={setDraft}
                     onSave={() => void saveEdit()}
                     language={prismLang}
-                    startingLineNumber={block.startLine}
+                    startingLineNumber={sourceStartLine}
                     isLight={isLight}
                     minHeight={280}
                   />
@@ -521,7 +490,7 @@ const CodePreviewPanel: React.FC = () => {
                       language={prismLang}
                       style={isLight ? oneLight : oneDark}
                       showLineNumbers
-                      startingLineNumber={block.startLine}
+                      startingLineNumber={sourceStartLine}
                       wrapLines
                       lineProps={(lineNumber: number) => {
                         const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
