@@ -230,3 +230,9 @@ html.theme-light [data-ssi-include="1"] span {
   color: #0f172a !important;
   opacity: 1 !important;
 }
+
+.cm-source-full pre {
+  margin: 0 !important;
+  min-height: 100%;
+  overflow: visible !important;
+}

@@ -73,26 +73,8 @@ function nodeMatchesSearch(block: CodeBlock, nodeId: string, filePath: string): 
   return false;
 }
 
-/** Highlight first case-insensitive occurrence of query in a plain string (React nodes). */
-function markQuery(text: string, query: string): React.ReactNode {
-  const q = query.trim();
-  if (!q || !text) return text;
-  const lower = text.toLowerCase();
-  const qi = lower.indexOf(q.toLowerCase());
-  if (qi < 0) return text;
-  return (
-    <>
-      {text.slice(0, qi)}
-      <mark className="cm-search-hit rounded-sm px-0.5" style={{ background: 'rgba(250, 204, 21, 0.55)', color: 'inherit' }}>
-        {text.slice(qi, qi + q.length)}
-      </mark>
-      {text.slice(qi + q.length)}
-    </>
-  );
-}
-
 const CodePreviewPanel: React.FC = () => {
-  const { selectedNode, selectedFile, selectedData, setSelectedNode, crossFileDependencies, updateNodeBody, replaceFileContent } =
+  const { selectedNode, selectedFile, selectedData, updateNodeBody, replaceFileContent } =
     useAnalysisStore();
   const { clear, query, matches, currentMatchIndex } = useSearchStore();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -190,27 +172,6 @@ const CodePreviewPanel: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [searchHit?.lineNumber, searchHit?.query, block?.id, editing, currentMatchIndex]);
 
-  const relatedDeps = block
-    ? crossFileDependencies.filter((d) => {
-        const filePath = block.file || selectedFile?.path;
-        const sameFile = d.from === filePath || d.to === filePath;
-        if (!sameFile) return false;
-        if (d.type === 'call') {
-          return (
-            d.fromFunction === block.name ||
-            d.functionName === block.name ||
-            (block.calls || []).includes(d.functionName) ||
-            (block.calls || []).some((c) => d.functionName.endsWith(c) || c === d.functionName.split('.').pop())
-          );
-        }
-        return (
-          (block.calls || []).includes(d.functionName) ||
-          d.functionName === block.name ||
-          fullSource.includes(d.functionName)
-        );
-      })
-    : [];
-
   const onSearchResize = (delta: number) => {
     setSearchH((h) => {
       const next = Math.min(520, Math.max(120, h - delta));
@@ -297,11 +258,76 @@ const CodePreviewPanel: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full bg-gray-900 overflow-hidden" style={{ fontFamily: FONT }}>
-      <div className="px-3 py-2 border-b border-gray-700 shrink-0 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-white">Function detail</h2>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
+      <div className="px-3 py-1.5 border-b border-gray-700 shrink-0 flex items-center gap-2 min-w-0">
+        {block ? (
+          <>
+            <span
+              className="text-[10px] font-bold uppercase shrink-0"
+              style={{ color: isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type) }}
+            >
+              {isIncludeNode(block) ? 'include' : block.type}
+            </span>
+            <span className="text-[12px] font-semibold text-white truncate min-w-0">{block.name}</span>
+            <span className="text-[10px] text-gray-500 shrink-0">
+              L{sourceStartLine}-{block.endLine}
+              {fullSource ? ` / ${fullSource.split(/\r?\n/).length}` : ''}
+            </span>
+          </>
+        ) : (
+          <h2 className="text-sm font-semibold text-white min-w-0 truncate">Function detail</h2>
+        )}
+        <div className="ml-auto flex items-center gap-2 shrink-0">
+          {block && canEdit && !editing && (
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(fullSource);
+                setEditing(true);
+              }}
+              className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600"
+            >
+              <Pencil size={12} /> Edit
+            </button>
+          )}
+          {block && editing && (
+            <>
+              <button
+                type="button"
+                disabled={saving || draft === fullSource}
+                onClick={() => void saveEdit()}
+                className="flex items-center gap-1 text-[10px] font-semibold text-amber-600 disabled:opacity-40"
+              >
+                <Save size={12} /> {saving ? 'Saving...' : 'Save'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(false);
+                  setDraft(fullSource);
+                  setSaveError(null);
+                }}
+                className="text-[10px] font-semibold text-gray-600"
+              >
+                Cancel
+              </button>
+            </>
+          )}
+          {block && saveError && (
+            <span className="text-[10px] text-red-500 max-w-[120px] truncate" title={saveError}>
+              {saveError}
+            </span>
+          )}
+          {block && (
+            <button
+              type="button"
+              onClick={async () => {
+                await navigator.clipboard.writeText(editing ? draft : fullSource);
+              }}
+              className="flex items-center gap-1 text-[10px] font-semibold text-blue-600"
+            >
+              <Copy size={12} /> Copy
+            </button>
+          )}
           {!!prettyJsonText && (
             <button
               type="button"
@@ -369,188 +395,60 @@ const CodePreviewPanel: React.FC = () => {
         )}
 
         {block && (
-          <div className="flex flex-col flex-1 min-h-0">
-          <div className="p-3 space-y-3 shrink-0 overflow-y-auto max-h-[42%]">
-            <div
-              className="rounded-lg p-3 space-y-1 border"
-              style={{
-                background: `${isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type)}22`,
-                borderColor: `${isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type)}66`,
-              }}
-            >
-              <p
-                className="text-[10px] font-bold uppercase"
-                style={{ color: isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type) }}
-              >
-                {isIncludeNode(block) ? 'include' : block.type}
-              </p>
-              <p className="text-sm font-semibold text-white break-all">{block.name}</p>
-              <p className="text-[10px] text-gray-400">
-                L{block.startLine}-{block.endLine}
-                {block.file ? ` | ${String(block.file).split(/[\\/]/).pop()}` : ''}
-              </p>
-              {block.signature && (
-                <p className="text-[11px] text-emerald-300 break-all mt-1">{block.signature}</p>
-              )}
-            </div>
-
-            {block.comment && (
-              <div className="rounded-lg border border-violet-700/50 bg-violet-950/40 p-3">
-                <p className="text-[10px] font-bold text-violet-300 mb-1">COMMENT</p>
-                <p className="text-[12px] text-violet-50 whitespace-pre-wrap leading-relaxed">{block.comment}</p>
-              </div>
-            )}
-
-            {relatedDeps.length > 0 && (
-              <div className="rounded-lg border border-amber-700/40 bg-amber-950/20 p-3 space-y-1">
-                <p className="text-[10px] font-bold text-amber-300">CROSS-FILE</p>
-                {relatedDeps.map((d, i) => (
-                  <p key={i} className="text-[10px] text-gray-300">
-                    {d.type === 'call' && d.fromFunction
-                      ? `${d.fromFunction} -> ${d.functionName}`
-                      : `${d.functionName}()`}{' '}
-                    | {d.from.split(/[\\/]/).pop()} {'->'} {d.to.split(/[\\/]/).pop()}
-                    <span className="text-gray-500"> ({d.type})</span>
-                  </p>
-                ))}
-              </div>
-            )}
-
-            {block.children && block.children.length > 0 && (
-              <div className="space-y-1">
-                <p className="text-[10px] text-gray-500 font-semibold">NESTED</p>
-                {block.children.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setSelectedNode(c)}
-                    className={`block w-full text-left px-2 py-1 text-[11px] rounded hover:bg-gray-800 ${
-                      isIncludeNode(c) ? 'text-sky-200 font-medium' : 'text-blue-300'
-                    }`}
-                  >
-                    {c.name} <span className="text-gray-500">L{c.startLine}-{c.endLine}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            </div>
+          <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
             {(fullSource !== '' || editing || (block.startLine > 0 && block.endLine > 0)) && (
-              <div className="flex-1 min-h-0 px-3 pb-3 flex flex-col">
-              <div className="rounded-lg border border-gray-700 overflow-hidden flex-1 min-h-0 flex flex-col" ref={sourceScrollRef}>
-                <div className="px-3 py-1.5 bg-gray-800 flex items-center justify-between gap-2 shrink-0">
-                  <span className="text-[10px] text-gray-300 font-semibold">
-                    SOURCE (full) ? L{sourceStartLine}-{block.endLine}
-                    {fullSource
-                      ? ` ? ${fullSource.split(/\r?\n/).length} lines`
-                      : ''}
-                    {sourceStartLine < block.startLine ? ' ? +comment' : ''}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {canEdit && !editing && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraft(fullSource);
-                          setEditing(true);
-                        }}
-                        className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600"
-                      >
-                        <Pencil size={12} /> Edit
-                      </button>
-                    )}
-                    {editing && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={saving || draft === fullSource}
-                          onClick={() => void saveEdit()}
-                        className="flex items-center gap-1 text-[10px] font-semibold text-amber-600 disabled:opacity-40"
-                      >
-                        <Save size={12} /> {saving ? 'Saving...' : 'Save'}
-                      </button>
-                      <button
-                          type="button"
-                          onClick={() => {
-                            setEditing(false);
-                            setDraft(fullSource);
-                            setSaveError(null);
-                          }}
-                          className="text-[10px] font-semibold text-gray-600"
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    )}
-                    {saveError && (
-                      <span className="text-[10px] text-red-500 max-w-[140px] truncate" title={saveError}>
-                        {saveError}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(editing ? draft : fullSource);
-                      }}
-                      className="flex items-center gap-1 text-[10px] font-semibold text-blue-600"
-                    >
-                      <Copy size={12} /> Copy
-                    </button>
-                  </div>
+              editing ? (
+                <div className="flex-1 min-h-0 overflow-auto" ref={sourceScrollRef}>
+                  <CodeEditorSurface
+                    value={draft}
+                    onChange={setDraft}
+                    onSave={() => void saveEdit()}
+                    language={prismLang}
+                    startingLineNumber={sourceStartLine}
+                    isLight={isLight}
+                    minHeight={160}
+                  />
                 </div>
-                {editing ? (
-                  <div className="flex-1 min-h-0 overflow-auto">
-                    <CodeEditorSurface
-                      value={draft}
-                      onChange={setDraft}
-                      onSave={() => void saveEdit()}
-                      language={prismLang}
-                      startingLineNumber={sourceStartLine}
-                      isLight={isLight}
-                      minHeight={160}
-                    />
-                  </div>
-                ) : (
-                  <div className="flex-1 min-h-0 overflow-auto cm-source-full">
-                    <SyntaxHighlighter
-                      language={prismLang}
-                      style={isLight ? oneLight : oneDark}
-                      showLineNumbers
-                      startingLineNumber={sourceStartLine}
-                      wrapLines
-                      lineProps={(lineNumber: number) => {
-                        const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
-                        const lineText =
-                          fullSource.split(/\r?\n/)[lineNumber - sourceStartLine] || '';
-                        const include = isActiveIncludeLine(lineText);
-                        return {
-                          'data-search-hit': isHit ? '1' : undefined,
-                          'data-ssi-include': include ? '1' : undefined,
-                          className: include ? 'cm-ssi-include' : undefined,
-                          style: {
-                            display: 'block',
-                            backgroundColor: isHit ? 'rgba(250, 204, 21, 0.28)' : undefined,
-                            boxShadow: isHit ? 'inset 3px 0 0 #fbbf24' : undefined,
-                          },
-                        };
-                      }}
-                      customStyle={{
-                        margin: 0,
-                        padding: '10px 0',
-                        fontSize: '13px',
-                        lineHeight: '1.55',
-                        fontFamily: FONT,
-                        backgroundColor: 'var(--cm-code-bg)',
-                        minHeight: '100%',
-                      }}
-                      codeTagProps={{ style: { fontFamily: 'var(--font-code)' } }}
-                    >
-                      {fullSource || ' '}
-                    </SyntaxHighlighter>
-                  </div>
-                )}
-              </div>
-              </div>
+              ) : (
+                <div className="flex-1 min-h-0 overflow-auto cm-source-full" ref={sourceScrollRef}>
+                  <SyntaxHighlighter
+                    language={prismLang}
+                    style={isLight ? oneLight : oneDark}
+                    showLineNumbers
+                    startingLineNumber={sourceStartLine}
+                    wrapLines
+                    lineProps={(lineNumber: number) => {
+                      const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
+                      const lineText =
+                        fullSource.split(/\r?\n/)[lineNumber - sourceStartLine] || '';
+                      const include = isActiveIncludeLine(lineText);
+                      return {
+                        'data-search-hit': isHit ? '1' : undefined,
+                        'data-ssi-include': include ? '1' : undefined,
+                        className: include ? 'cm-ssi-include' : undefined,
+                        style: {
+                          display: 'block',
+                          backgroundColor: isHit ? 'rgba(250, 204, 21, 0.28)' : undefined,
+                          boxShadow: isHit ? 'inset 3px 0 0 #fbbf24' : undefined,
+                        },
+                      };
+                    }}
+                    customStyle={{
+                      margin: 0,
+                      padding: '10px 0',
+                      fontSize: '13px',
+                      lineHeight: '1.55',
+                      fontFamily: FONT,
+                      backgroundColor: 'var(--cm-code-bg)',
+                      minHeight: '100%',
+                      overflow: 'visible',
+                    }}
+                    codeTagProps={{ style: { fontFamily: 'var(--font-code)' } }}
+                  >
+                    {fullSource || ' '}
+                  </SyntaxHighlighter>
+                </div>
+              )
             )}
           </div>
         )}

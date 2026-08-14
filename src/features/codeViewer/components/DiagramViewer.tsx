@@ -20,6 +20,13 @@ const NODE_W_MAX = 420;
 /** Default width for data-mode / empty regions */
 const NODE_W = NODE_W_MIN;
 const NODE_H = 64;
+const TREE_V_GAP = 78;
+
+function treeLeafCount(n: CodeBlock): number {
+  if (!n.children?.length) return 1;
+  return n.children.reduce((sum, child) => sum + treeLeafCount(child), 0);
+}
+
 /** Wide gap between file groups so regions stay distinct */
 const COL_GAP = 160;
 /** Use shared CSS stack - never SVG textLength (that stretches glyphs) */
@@ -134,13 +141,7 @@ function layoutTreeInColumn(
   isFileRoot: boolean,
 ): LaidOutBlock[] {
   const H_GAP = 56;
-  const V_GAP = 78;
   const out: LaidOutBlock[] = [];
-
-  const leafCount = (n: CodeBlock): number => {
-    if (!n.children?.length) return 1;
-    return n.children.reduce((s, c) => s + leafCount(c), 0);
-  };
 
   const maxWidthAtDepth = new Map<number, number>();
   const measure = (n: CodeBlock, depth: number) => {
@@ -179,17 +180,17 @@ function layoutTreeInColumn(
       isFileRoot: fileRoot,
     });
     if (!n.children?.length) return;
-    const weights = n.children.map(leafCount);
+    const weights = n.children.map(treeLeafCount);
     const total = weights.reduce((a, b) => a + b, 0);
-    let cursor = yCenter - ((total - 1) * V_GAP) / 2;
+    let cursor = yCenter - ((total - 1) * TREE_V_GAP) / 2;
     n.children.forEach((child, i) => {
-      const span = (weights[i] - 1) * V_GAP;
+      const span = (weights[i] - 1) * TREE_V_GAP;
       assign(child, depth + 1, cursor + span / 2, false);
-      cursor += weights[i] * V_GAP;
+      cursor += weights[i] * TREE_V_GAP;
     });
   };
 
-  assign(root, 0, Math.max(leafCount(root) * V_GAP, 160) / 2, isFileRoot);
+  assign(root, 0, Math.max(treeLeafCount(root) * TREE_V_GAP, 160) / 2, isFileRoot);
   return out;
 }
 
@@ -658,7 +659,7 @@ const DiagramViewer: React.FC = () => {
 
   /**
    * Tree navigation on visible nodes:
-   * Left = parent, Right = first child, Up/Down = siblings at the same parent.
+   * Left = parent, Right = horizontally nearest child, Up/Down = siblings.
    */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -693,11 +694,20 @@ const DiagramViewer: React.FC = () => {
         list.push(ege.targetId);
         kidsOf.set(ege.sourceId, list);
       }
-      const byY = (ids: string[]) =>
+      const laidKids = (ids: string[]) =>
         [...ids]
           .map((id) => nodeById.get(id))
-          .filter((n): n is LaidOutBlock => !!n)
-          .sort((a, b) => a.y - b.y || a.x - b.x);
+          .filter((n): n is LaidOutBlock => !!n);
+
+      const byY = (ids: string[]) => laidKids(ids).sort((a, b) => a.y - b.y || a.x - b.x);
+
+      const nearestByY = (nodes: LaidOutBlock[], y: number) => {
+        if (!nodes.length) return undefined;
+        const cy = y + NODE_H / 2;
+        return nodes.reduce((best, n) =>
+          Math.abs(n.y + NODE_H / 2 - cy) < Math.abs(best.y + NODE_H / 2 - cy) ? n : best,
+        );
+      };
 
       const matchCurrent = (): LaidOutBlock | undefined => {
         if (!selectedId) return undefined;
@@ -729,15 +739,38 @@ const DiagramViewer: React.FC = () => {
       }
 
       if (right) {
-        const visKids = byY(kidsOf.get(current.id) || []);
+        const visKids = laidKids(kidsOf.get(current.id) || []);
         if (visKids.length) {
-          go(visKids[0]);
+          go(nearestByY(visKids, current.y));
           return;
         }
         if (current.hasChildrenOrig && current.origChildren?.length) {
           expandNode(current.id);
-          const firstId = current.origChildren[0].id;
-          go(nodeById.get(firstId) || findBlockById(firstId) || current);
+          const origLaid = current.origChildren
+            .map((c) => nodeById.get(c.id))
+            .filter((n): n is LaidOutBlock => !!n);
+          if (origLaid.length) {
+            go(nearestByY(origLaid, current.y));
+            return;
+          }
+          const orig = findBlockById(current.id);
+          const kids = orig?.children || [];
+          if (!kids.length) return;
+          const weights = kids.map(treeLeafCount);
+          const total = weights.reduce((a, b) => a + b, 0);
+          let cursor = current.y - ((total - 1) * TREE_V_GAP) / 2;
+          let best = kids[0];
+          let bestDist = Infinity;
+          kids.forEach((child, i) => {
+            const cy = cursor + ((weights[i] - 1) * TREE_V_GAP) / 2;
+            const dist = Math.abs(cy - current.y);
+            if (dist < bestDist) {
+              bestDist = dist;
+              best = child;
+            }
+            cursor += weights[i] * TREE_V_GAP;
+          });
+          go(best);
         }
         return;
       }
