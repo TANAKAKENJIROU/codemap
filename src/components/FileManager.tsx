@@ -5,7 +5,7 @@ import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.29';
+const APP_VERSION = '3.2.30';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';

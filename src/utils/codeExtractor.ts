@@ -39,22 +39,27 @@ export type ExtractLanguage =
   | 'aspx'
   | 'java'
   | 'html'
-  | 'css';
+  | 'css'
+  | 'xml';
 
 export function detectExtractLanguage(filePath: string, formatHint?: string): ExtractLanguage {
   if (formatHint === 'py' || formatHint === 'python') return 'python';
-  if (formatHint === 'cs' || formatHint === 'csharp' || formatHint === 'aspx') return 'csharp';
+  if (formatHint === 'cs' || formatHint === 'csharp') return 'csharp';
+  if (formatHint === 'aspx') return 'aspx';
   if (formatHint === 'java') return 'java';
   if (formatHint === 'html' || formatHint === 'htm') return 'html';
   if (formatHint === 'css') return 'css';
+  if (formatHint === 'xml') return 'xml';
   if (formatHint === 'ts' || formatHint === 'tsx' || formatHint === 'typescript') return 'typescript';
   if (formatHint === 'js' || formatHint === 'jsx' || formatHint === 'javascript') return 'javascript';
   const p = filePath.toLowerCase().replace(/^untitled:\/\//i, '');
   if (p.endsWith('.py')) return 'python';
-  if (p.endsWith('.cs') || p.endsWith('.aspx') || p.endsWith('.ascx')) return 'csharp';
+  if (p.endsWith('.aspx') || p.endsWith('.ascx') || p.endsWith('.ashx') || p.endsWith('.master')) return 'aspx';
+  if (p.endsWith('.cs')) return 'csharp';
   if (p.endsWith('.java')) return 'java';
   if (p.endsWith('.html') || p.endsWith('.htm')) return 'html';
   if (p.endsWith('.css')) return 'css';
+  if (p.endsWith('.xml') || p.endsWith('.config') || p.endsWith('.xsd')) return 'xml';
   if (p.endsWith('.ts') || p.endsWith('.tsx')) return 'typescript';
   if (p.endsWith('.js') || p.endsWith('.jsx') || p.endsWith('.mjs') || p.endsWith('.cjs')) return 'javascript';
   return 'javascript';
@@ -73,6 +78,10 @@ export function extractCodeStructure(content: string, filePath: string, formatHi
     blocks = extractJavaStructure(content, lines, filePath);
   } else if (lang === 'html') {
     blocks = extractHtmlStructure(content, lines, filePath);
+  } else if (lang === 'xml') {
+    blocks = extractXmlStructure(content, lines, filePath);
+  } else if (lang === 'aspx') {
+    blocks = extractAspxStructure(content, lines, filePath);
   } else if (lang === 'css') {
     blocks = extractCssStructure(content, lines, filePath);
   } else {
@@ -80,8 +89,8 @@ export function extractCodeStructure(content: string, filePath: string, formatHi
   }
 
   // Capture orphan comments/code between structural nodes (attach below or new nodes)
-  // HTML/CSS already form a complete outline ? skip gap merge
-  if (lang !== 'html' && lang !== 'css') {
+  // Markup outlines already form a complete tree ? skip gap merge
+  if (lang !== 'html' && lang !== 'css' && lang !== 'xml' && lang !== 'aspx') {
     blocks = fillStructureGaps(blocks, lines, filePath, lang);
   }
 
@@ -1317,16 +1326,47 @@ const HTML_VOID = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
 ]);
 
-/** HTML / markup: nested element outline. */
-function extractHtmlStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+const MARKUP_MAX_NODES = 5000;
+
+type MarkupMode = 'html' | 'xml' | 'aspx';
+
+/**
+ * DOM-element outline (vscode-xml / HTML outline style):
+ * - Real startLine/endLine from source offsets
+ * - body = exact source slice for the element
+ * - Elements only (attrs stay in opening tag / body), like LemMinX default symbols
+ */
+function extractMarkupStructure(
+  content: string,
+  lines: string[],
+  filePath: string,
+  mode: MarkupMode,
+): CodeBlock[] {
   const fileName = filePath.split(/[\\/]/).pop() || filePath;
-  type Frame = { tag: string; startLine: number; children: CodeBlock[]; id: string };
+  const language = mode === 'aspx' ? 'aspx' : mode;
+  type Frame = {
+    tag: string;
+    displayTag: string;
+    startLine: number;
+    children: CodeBlock[];
+    id: string;
+    matchInsensitive: boolean;
+  };
   const rootChildren: CodeBlock[] = [];
   const stack: Frame[] = [];
-  const re = /<!--[\s\S]*?-->|<\/?([A-Za-z][\w:-]*)\b[^>]*>/g;
-  let m: RegExpExecArray | null;
+  let nodeCount = 0;
+
+  // Comments / PI / CDATA / ASPX blocks / tags
+  const re =
+    mode === 'aspx'
+      ? /<!--[\s\S]*?-->|<%[\s\S]*?%>|<\/?([A-Za-z][\w:.-]*)\b[^>]*>/g
+      : mode === 'xml'
+        ? /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<!DOCTYPE[\s\S]*?>|<\/?([A-Za-z_][\w:.-]*)\b[^>]*>/g
+        : /<!--[\s\S]*?-->|<\/?([A-Za-z][\w:-]*)\b[^>]*>/g;
 
   const attach = (block: CodeBlock) => {
+    if (nodeCount >= MARKUP_MAX_NODES) return;
+    nodeCount++;
     if (stack.length) stack[stack.length - 1].children.push(block);
     else rootChildren.push(block);
   };
@@ -1335,48 +1375,99 @@ function extractHtmlStructure(content: string, lines: string[], filePath: string
     attach({
       id: frame.id,
       type: 'code',
-      name: `<${frame.tag}>`,
+      name: `<${frame.displayTag}>`,
       startLine: frame.startLine,
       endLine,
-      signature: `<${frame.tag}>`,
+      signature: `<${frame.displayTag}>`,
       body: extractBlockCode(lines, frame.startLine, endLine),
       children: frame.children,
       file: filePath,
-      language: 'html',
+      language,
     });
   };
 
+  let m: RegExpExecArray | null;
   while ((m = re.exec(content)) !== null) {
-    if (m[0].startsWith('<!--')) continue;
+    if (nodeCount >= MARKUP_MAX_NODES) break;
     const raw = m[0];
-    const tag = (m[1] || '').toLowerCase();
+    if (raw.startsWith('<!--') || raw.startsWith('<?') || raw.startsWith('<![') || raw.startsWith('<!DOCTYPE')) {
+      continue;
+    }
+
+    // ASPX / classic ASP code islands
+    if (raw.startsWith('<%')) {
+      const startLine = lineAt(content, m.index);
+      const endLine = lineAt(content, m.index + raw.length - 1);
+      const isDirective = raw.startsWith('<%@');
+      const isExpr = raw.startsWith('<%=') || raw.startsWith('<%#');
+      const label = isDirective
+        ? raw.replace(/\s+/g, ' ').slice(0, 72)
+        : isExpr
+          ? raw.replace(/\s+/g, ' ').slice(0, 56)
+          : `<% code L${startLine} %>`;
+      attach({
+        id: `aspx-block-${startLine}-${m.index}`,
+        type: isDirective ? 'code' : 'function',
+        name: label,
+        startLine,
+        endLine,
+        signature: label,
+        body: extractBlockCode(lines, startLine, endLine),
+        children: [],
+        file: filePath,
+        language: isDirective ? 'aspx' : 'csharp',
+      });
+      continue;
+    }
+
+    const displayTag = m[1] || '';
+    const tagKey = mode === 'xml' ? displayTag : displayTag.toLowerCase();
     const startLine = lineAt(content, m.index);
+
     if (raw.startsWith('</')) {
       while (stack.length) {
         const frame = stack.pop()!;
         closeFrame(frame, startLine);
-        if (frame.tag === tag) break;
+        const same = frame.matchInsensitive
+          ? frame.tag === tagKey
+          : frame.tag === displayTag;
+        if (same) break;
       }
       continue;
     }
-    const selfClosing = /\/>$/.test(raw) || HTML_VOID.has(tag);
-    const id = `tag-${tag}-${startLine}-${m.index}`;
+
+    const selfClosing =
+      /\/>$/.test(raw) || (mode !== 'xml' && HTML_VOID.has(tagKey.toLowerCase()));
+    const id = `tag-${tagKey}-${startLine}-${m.index}`;
+
     if (selfClosing) {
+      const idAttr = raw.match(/\b(?:id|ID|Id)\s*=\s*["']([^"']+)["']/);
+      const name = idAttr ? `<${displayTag}#${idAttr[1]}/>` : `<${displayTag}/>`;
       attach({
         id,
         type: 'code',
-        name: `<${tag}/>`,
+        name,
         startLine,
         endLine: startLine,
-        signature: raw.slice(0, 60),
+        signature: raw.replace(/\s+/g, ' ').slice(0, 80),
         body: lines[startLine - 1] || raw,
         children: [],
         file: filePath,
-        language: 'html',
+        language,
       });
       continue;
     }
-    stack.push({ tag, startLine, children: [], id });
+
+    const idAttr = raw.match(/\b(?:id|ID|Id|name|Name)\s*=\s*["']([^"']+)["']/);
+    const frameDisplay = idAttr ? `${displayTag}#${idAttr[1]}` : displayTag;
+    stack.push({
+      tag: tagKey,
+      displayTag: frameDisplay,
+      startLine,
+      children: [],
+      id,
+      matchInsensitive: mode !== 'xml',
+    });
   }
 
   while (stack.length) {
@@ -1394,9 +1485,79 @@ function extractHtmlStructure(content: string, lines: string[], filePath: string
       body: content,
       children: rootChildren,
       file: filePath,
-      language: 'html',
+      language,
     },
   ];
+}
+
+/** HTML / markup: nested element outline. */
+function extractHtmlStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+  return extractMarkupStructure(content, lines, filePath, 'html');
+}
+
+/** XML: element outline with real line spans (vscode-xml Outline style). */
+function extractXmlStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+  return extractMarkupStructure(content, lines, filePath, 'xml');
+}
+
+/**
+ * ASPX / ASCX: markup tree + C# from script runat=server / inline handlers.
+ * Inspired by WebForms tooling: page structure for navigation, code islands for logic.
+ */
+function extractAspxStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+  const markup = extractMarkupStructure(content, lines, filePath, 'aspx');
+  const root = markup[0];
+  if (!root) return markup;
+
+  const csharp = extractCSharpStructure(content, lines, filePath);
+  const csharpKids = (csharp[0]?.type === 'file' ? csharp[0].children : csharp) || [];
+  if (!csharpKids.length) return markup;
+
+  // Ranges of <script runat="server">...</script>
+  type Range = { start: number; end: number; node?: CodeBlock };
+  const scriptRanges: Range[] = [];
+  const scriptOpenRe = /<script\b[^>]*\brunat\s*=\s*["']server["'][^>]*>/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = scriptOpenRe.exec(content)) !== null) {
+    const openEnd = sm.index + sm[0].length;
+    const close = content.toLowerCase().indexOf('</script>', openEnd);
+    if (close < 0) continue;
+    scriptRanges.push({
+      start: lineAt(content, sm.index),
+      end: lineAt(content, close + '</script>'.length - 1),
+    });
+  }
+
+  const findMarkupByRange = (blocks: CodeBlock[] | undefined, start: number, end: number): CodeBlock | undefined => {
+    if (!blocks) return undefined;
+    for (const b of blocks) {
+      if (b.startLine === start && b.endLine === end && /^<script/i.test(b.name)) return b;
+      const nested = findMarkupByRange(b.children, start, end);
+      if (nested) return nested;
+    }
+    return undefined;
+  };
+
+  for (const r of scriptRanges) {
+    r.node = findMarkupByRange(root.children, r.start, r.end);
+  }
+
+  const placed = new Set<string>();
+  for (const cs of csharpKids) {
+    const host = scriptRanges.find((r) => cs.startLine >= r.start && cs.endLine <= r.end);
+    if (host?.node) {
+      host.node.children = [...(host.node.children || []), cs];
+      host.node.language = 'csharp';
+      placed.add(cs.id);
+    }
+  }
+
+  const orphans = csharpKids.filter((c) => !placed.has(c.id));
+  if (orphans.length) {
+    root.children = [...(root.children || []), ...orphans];
+  }
+
+  return markup;
 }
 
 /** CSS: rule / at-rule blocks. */

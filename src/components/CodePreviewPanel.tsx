@@ -19,11 +19,14 @@ function isCodeBlock(node: unknown): node is CodeBlock {
   return !!node && typeof node === 'object' && 'startLine' in (node as object);
 }
 
-function detectLanguage(filePath: string, format?: string): string {
+function detectLanguage(filePath: string, format?: string, blockLang?: string): string {
+  if (blockLang === 'csharp') return 'csharp';
+  if (blockLang === 'javascript' || blockLang === 'typescript') return blockLang;
   if (format === 'ts') return 'typescript';
   if (format === 'js') return 'javascript';
   if (format === 'py') return 'python';
-  if (format === 'cs' || format === 'aspx') return 'csharp';
+  if (format === 'cs') return 'csharp';
+  if (format === 'aspx') return 'markup';
   if (format === 'java') return 'java';
   if (format === 'html') return 'markup';
   if (format === 'css') return 'css';
@@ -34,14 +37,26 @@ function detectLanguage(filePath: string, format?: string): string {
   if (path.endsWith('.ts') || path.endsWith('.tsx')) return 'typescript';
   if (path.endsWith('.js') || path.endsWith('.jsx') || path.endsWith('.mjs')) return 'javascript';
   if (path.endsWith('.py')) return 'python';
-  if (path.endsWith('.cs') || path.endsWith('.aspx')) return 'csharp';
+  if (path.endsWith('.cs')) return 'csharp';
+  if (path.endsWith('.aspx') || path.endsWith('.ascx') || path.endsWith('.master')) return 'markup';
   if (path.endsWith('.java')) return 'java';
   if (path.endsWith('.html') || path.endsWith('.htm')) return 'markup';
   if (path.endsWith('.css')) return 'css';
   if (path.endsWith('.json')) return 'json';
-  if (path.endsWith('.xml')) return 'markup';
+  if (path.endsWith('.xml') || path.endsWith('.config') || path.endsWith('.xsd')) return 'markup';
   if (path.endsWith('.yaml') || path.endsWith('.yml')) return 'yaml';
   return 'text';
+}
+
+/** Full node source: prefer block.body, else slice file by real line range. */
+function resolveSourceText(
+  block: CodeBlock,
+  fileContent: string | undefined,
+): string {
+  if (block.body != null && block.body !== '') return block.body;
+  if (!fileContent || !block.startLine || !block.endLine) return block.body || '';
+  const lines = fileContent.split(/\r?\n/);
+  return lines.slice(Math.max(0, block.startLine - 1), block.endLine).join('\n');
 }
 
 function resolveFilePath(blockFile: string | undefined, selectedPath: string | undefined): string {
@@ -117,6 +132,21 @@ const CodePreviewPanel: React.FC = () => {
   const block = isCodeBlock(selectedNode) ? selectedNode : null;
   const diagramNode = !block && selectedNode ? (selectedNode as DiagramNode) : null;
 
+  const fullSource = useMemo(() => {
+    if (!block) return '';
+    return resolveSourceText(block, selectedFile?.content);
+  }, [block, selectedFile?.content]);
+
+  const prismLang = useMemo(
+    () =>
+      detectLanguage(
+        selectedFile?.path || String(block?.file || ''),
+        selectedFile?.format,
+        block?.language,
+      ),
+    [selectedFile?.path, selectedFile?.format, block?.file, block?.language],
+  );
+
   const currentMatch = matches[currentMatchIndex] || null;
   const searchHit = useMemo(() => {
     if (!block || !currentMatch || !query.trim()) return null;
@@ -138,8 +168,8 @@ const CodePreviewPanel: React.FC = () => {
 
   useEffect(() => {
     setEditing(false);
-    setDraft(block?.body || '');
-  }, [block?.id, block?.body, block?.startLine, block?.endLine]);
+    setDraft(fullSource);
+  }, [block?.id, fullSource, block?.startLine, block?.endLine]);
 
   // Scroll Details SOURCE to the search-hit line
   useEffect(() => {
@@ -171,7 +201,7 @@ const CodePreviewPanel: React.FC = () => {
         return (
           (block.calls || []).includes(d.functionName) ||
           d.functionName === block.name ||
-          (block.body || '').includes(d.functionName)
+          fullSource.includes(d.functionName)
         );
       })
     : [];
@@ -391,16 +421,19 @@ const CodePreviewPanel: React.FC = () => {
               </div>
             )}
 
-            {(block.body != null || editing) && (
+            {(fullSource !== '' || editing || (block.startLine > 0 && block.endLine > 0)) && (
               <div className="rounded-lg border border-gray-700 overflow-hidden" ref={sourceScrollRef}>
                 <div className="px-3 py-1.5 bg-gray-800 flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-gray-300 font-semibold">SOURCE</span>
+                  <span className="text-[10px] text-gray-300 font-semibold">
+                    SOURCE (full) ? L{block.startLine}-{block.endLine}
+                    {fullSource ? ` ? ${fullSource.split(/\r?\n/).length} lines` : ''}
+                  </span>
                   <div className="flex items-center gap-2">
                     {canEdit && !editing && (
                       <button
                         type="button"
                         onClick={() => {
-                          setDraft(block.body || '');
+                          setDraft(fullSource);
                           setEditing(true);
                         }}
                         className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600"
@@ -412,7 +445,7 @@ const CodePreviewPanel: React.FC = () => {
                       <>
                         <button
                           type="button"
-                          disabled={saving || draft === (block.body || '')}
+                          disabled={saving || draft === fullSource}
                           onClick={() => void saveEdit()}
                         className="flex items-center gap-1 text-[10px] font-semibold text-amber-600 disabled:opacity-40"
                       >
@@ -422,7 +455,7 @@ const CodePreviewPanel: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setEditing(false);
-                            setDraft(block.body || '');
+                            setDraft(fullSource);
                             setSaveError(null);
                           }}
                           className="text-[10px] font-semibold text-gray-600"
@@ -442,7 +475,7 @@ const CodePreviewPanel: React.FC = () => {
                         await navigator.clipboard.writeText(
                           [
                             block.comment ? block.comment.split('\n').map((l) => `// ${l}`).join('\n') : '',
-                            editing ? draft : block.body,
+                            editing ? draft : fullSource,
                           ]
                             .filter(Boolean)
                             .join('\n'),
@@ -477,41 +510,44 @@ const CodePreviewPanel: React.FC = () => {
                     value={draft}
                     onChange={setDraft}
                     onSave={() => void saveEdit()}
-                    language={detectLanguage(selectedFile?.path || String(block.file || ''), selectedFile?.format)}
+                    language={prismLang}
                     startingLineNumber={block.startLine}
                     isLight={isLight}
-                    minHeight={220}
+                    minHeight={280}
                   />
                 ) : (
-                  <SyntaxHighlighter
-                    language={detectLanguage(selectedFile?.path || String(block.file || ''), selectedFile?.format)}
-                    style={isLight ? oneLight : oneDark}
-                    showLineNumbers
-                    startingLineNumber={block.startLine}
-                    wrapLines
-                    lineProps={(lineNumber: number) => {
-                      const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
-                      return {
-                        'data-search-hit': isHit ? '1' : undefined,
-                        style: {
-                          display: 'block',
-                          backgroundColor: isHit ? 'rgba(250, 204, 21, 0.28)' : undefined,
-                          boxShadow: isHit ? 'inset 3px 0 0 #fbbf24' : undefined,
-                        },
-                      };
-                    }}
-                    customStyle={{
-                      margin: 0,
-                      padding: '10px 0',
-                      fontSize: '13px',
-                      lineHeight: '1.55',
-                      fontFamily: FONT,
-                      backgroundColor: 'var(--cm-code-bg)',
-                    }}
-                    codeTagProps={{ style: { fontFamily: 'var(--font-code)' } }}
-                  >
-                    {block.body || ''}
-                  </SyntaxHighlighter>
+                  <div className="max-h-[min(70vh,720px)] overflow-auto">
+                    <SyntaxHighlighter
+                      language={prismLang}
+                      style={isLight ? oneLight : oneDark}
+                      showLineNumbers
+                      startingLineNumber={block.startLine}
+                      wrapLines
+                      lineProps={(lineNumber: number) => {
+                        const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
+                        return {
+                          'data-search-hit': isHit ? '1' : undefined,
+                          style: {
+                            display: 'block',
+                            backgroundColor: isHit ? 'rgba(250, 204, 21, 0.28)' : undefined,
+                            boxShadow: isHit ? 'inset 3px 0 0 #fbbf24' : undefined,
+                          },
+                        };
+                      }}
+                      customStyle={{
+                        margin: 0,
+                        padding: '10px 0',
+                        fontSize: '13px',
+                        lineHeight: '1.55',
+                        fontFamily: FONT,
+                        backgroundColor: 'var(--cm-code-bg)',
+                        minHeight: 160,
+                      }}
+                      codeTagProps={{ style: { fontFamily: 'var(--font-code)' } }}
+                    >
+                      {fullSource || ' '}
+                    </SyntaxHighlighter>
+                  </div>
                 )}
               </div>
             )}

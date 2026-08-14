@@ -10,9 +10,9 @@ import {
   analyzeCrossFileDependencies,
   resolvePathReference,
 } from '../src/parser/crossFileLinker';
-import { extractCodeStructure, CodeBlock } from '../src/utils/codeExtractor';
+import { extractCodeStructure, CodeBlock, detectExtractLanguage } from '../src/utils/codeExtractor';
 import { prettyPrintContent } from '../src/utils/prettyPrint';
-import { detectFormat } from '../src/parser/formatParser';
+import { detectFormat, isCodeDataFormat } from '../src/parser/formatParser';
 
 const fixtures = path.join(__dirname, '../test-fixtures');
 const root = path.join(__dirname, '..');
@@ -515,6 +515,69 @@ section('Theme CSS tokens');
     assert(css.includes(token), `theme token ${token}`);
   }
   assert(css.includes('theme-dark') && css.includes('theme-light'), 'dark/light theme selectors');
+}
+
+/* -------------------- XML element outline -------------------- */
+section('XML element outline (real spans + full body)');
+{
+  const xmlPath = path.join(fixtures, 'feed.xml');
+  const xml = fs.readFileSync(xmlPath, 'utf8');
+  const blocks = extractCodeStructure(xml, xmlPath, 'xml');
+  assert(blocks[0]?.type === 'file', 'xml file root');
+  assert((blocks[0].body || '').includes('<feed>'), 'xml root body is full file');
+  let title: ReturnType<typeof extractCodeStructure>[0] | undefined;
+  let item: typeof title;
+  walkBlocks(blocks, (b) => {
+    if (b.name === '<title>' || b.name === '<title') title = b;
+    if (b.name === '<item#1>' || b.name === '<item>') {
+      if (!item || (b.children || []).length > (item.children || []).length) item = b;
+    }
+  });
+  // title may be nested under feed
+  walkBlocks(blocks, (b) => {
+    if (/^<title>/i.test(b.name)) title = b;
+    if (/^<item#1>/i.test(b.name) || (b.name === '<item>' && b.startLine === 4)) item = b;
+  });
+  assert(!!title, 'xml has <title> element');
+  assert(!!title && title.startLine === 3 && title.endLine === 3, 'title real line span L3');
+  assert(!!title && (title.body || '').includes('CodeMap Feed'), 'title body has text');
+  assert(!!item && (item.children || []).length >= 2, 'item has child elements');
+  assert(isCodeDataFormat('xml'), 'xml is code-structure format');
+}
+
+/* -------------------- ASPX markup + script -------------------- */
+section('ASPX markup + server script');
+{
+  const sample = `<%@ Page Language="C#" %>
+<html>
+<body>
+<script runat="server">
+void Foo(object sender, EventArgs e)
+{
+    int x = 1;
+}
+</script>
+<asp:Button ID="btnSave" runat="server" OnClick="Foo" Text="Save" />
+</body>
+</html>
+`;
+  const blocks = extractCodeStructure(sample, 'C:/pages/demo.aspx', 'aspx');
+  assert(blocks[0]?.type === 'file', 'aspx file root');
+  let hasDirective = false;
+  let hasButton = false;
+  let hasFoo = false;
+  let hasScript = false;
+  walkBlocks(blocks, (b) => {
+    if (/<%@/.test(b.name) || /Page Language/i.test(b.name)) hasDirective = true;
+    if (/asp:Button/i.test(b.name) || /Button#btnSave/i.test(b.name)) hasButton = true;
+    if (b.name === 'Foo' || /\.Foo$/.test(b.name)) hasFoo = true;
+    if (/^<script/i.test(b.name)) hasScript = true;
+    if ((b.body || '').includes('void Foo') && b.type === 'function') hasFoo = true;
+  });
+  assert(hasDirective, 'aspx captures Page directive');
+  assert(hasScript || hasFoo, 'aspx captures server script or Foo');
+  assert(hasButton, 'aspx captures asp:Button');
+  assert(detectExtractLanguage('demo.aspx', 'aspx') === 'aspx', 'aspx extract lang');
 }
 
 /* -------------------- ASPX fixture if present -------------------- */

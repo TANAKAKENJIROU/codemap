@@ -48,7 +48,8 @@ export function isCodeDataFormat(fmt: DataFormat): boolean {
     fmt === 'java' ||
     fmt === 'aspx' ||
     fmt === 'html' ||
-    fmt === 'css'
+    fmt === 'css' ||
+    fmt === 'xml'
   );
 }
 
