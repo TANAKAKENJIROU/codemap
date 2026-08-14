@@ -545,18 +545,24 @@ section('XML element outline (real spans + full body)');
   assert(isCodeDataFormat('xml'), 'xml is code-structure format');
 }
 
-/* -------------------- ASPX markup + script -------------------- */
-section('ASPX markup + server script');
+/* -------------------- ASPX markup + meaningful nodes -------------------- */
+section('ASPX markup + meaningful nodes');
 {
-  const sample = `<%@ Page Language="C#" %>
+  const sample = `<%@ Page Language="C#" Inherits="App.PageBase" %>
+<!-- #INCLUDE VIRTUAL="/inc/header.aspx" -->
+<%
+executePreProcess();
+%>
 <html>
 <body>
-<script runat="server">
-void Foo(object sender, EventArgs e)
-{
-    int x = 1;
+<script language="JavaScript">
+function switchDisp(objName) {
+  var x = 1;
 }
 </script>
+<style type="text/css">
+.foo { color: red; }
+</style>
 <asp:Button ID="btnSave" runat="server" OnClick="Foo" Text="Save" />
 </body>
 </html>
@@ -564,19 +570,25 @@ void Foo(object sender, EventArgs e)
   const blocks = extractCodeStructure(sample, 'C:/pages/demo.aspx', 'aspx');
   assert(blocks[0]?.type === 'file', 'aspx file root');
   let hasDirective = false;
+  let hasInclude = false;
   let hasButton = false;
-  let hasFoo = false;
-  let hasScript = false;
+  let hasSwitch = false;
+  let hasPre = false;
+  let genericCode = false;
   walkBlocks(blocks, (b) => {
-    if (/<%@/.test(b.name) || /Page Language/i.test(b.name)) hasDirective = true;
+    if (/^@Page/.test(b.name)) hasDirective = true;
+    if (/^#INCLUDE/.test(b.name)) hasInclude = true;
     if (/asp:Button/i.test(b.name) || /Button#btnSave/i.test(b.name)) hasButton = true;
-    if (b.name === 'Foo' || /\.Foo$/.test(b.name)) hasFoo = true;
-    if (/^<script/i.test(b.name)) hasScript = true;
-    if ((b.body || '').includes('void Foo') && b.type === 'function') hasFoo = true;
+    if (b.name === 'switchDisp') hasSwitch = true;
+    if (/executePreProcess/.test(b.name)) hasPre = true;
+    if (/<% code L\d+ %>/.test(b.name)) genericCode = true;
   });
-  assert(hasDirective, 'aspx captures Page directive');
-  assert(hasScript || hasFoo, 'aspx captures server script or Foo');
+  assert(hasDirective, 'aspx captures @Page directive');
+  assert(hasInclude, 'aspx captures #INCLUDE');
+  assert(hasPre, 'aspx names executePreProcess() island');
+  assert(hasSwitch, 'aspx nests JS switchDisp under script');
   assert(hasButton, 'aspx captures asp:Button');
+  assert(!genericCode, 'aspx has no generic <% code L%> labels');
   assert(detectExtractLanguage('demo.aspx', 'aspx') === 'aspx', 'aspx extract lang');
 }
 
