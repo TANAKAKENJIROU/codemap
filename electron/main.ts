@@ -329,6 +329,48 @@ ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
   return { success: true, files: results };
 });
 
+/**
+ * Large-workspace path: inventory supported files without decoding their content.
+ * The renderer loads bytes only when a file enters the selected diagram scope.
+ */
+ipcMain.handle('scan-folder-metadata', async (_event, folderPath: string) => {
+  const codeExts = new Set([
+    '.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs', '.py', '.java', '.cs', '.aspx', '.ascx',
+    '.json', '.yml', '.yaml', '.xml', '.csv', '.mmd', '.html', '.htm', '.css', '.txt', '.asp',
+  ]);
+  const results: { path: string; size: number; modified: number }[] = [];
+  const skipDirs = new Set(['node_modules', 'dist', 'build', '.git']);
+
+  const walk = async (dir: string): Promise<void> => {
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    await Promise.all(
+      entries.map(async (entry) => {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (!entry.name.startsWith('.') && !skipDirs.has(entry.name)) await walk(full);
+          return;
+        }
+        if (!codeExts.has(path.extname(entry.name).toLowerCase())) return;
+        try {
+          const stat = await fs.promises.stat(full);
+          results.push({ path: full, size: stat.size, modified: stat.mtimeMs });
+        } catch {
+          /* skip unreadable file */
+        }
+      }),
+    );
+  };
+
+  await walk(folderPath);
+  results.sort((a, b) => a.path.localeCompare(b.path));
+  return { success: true, files: results };
+});
+
 ipcMain.handle('set-window-theme', async (_event, mode: 'dark' | 'light') => {
   try {
     const { nativeTheme } = require('electron') as typeof import('electron');

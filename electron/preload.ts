@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveFileDialog: (defaultName?: string) => ipcRenderer.invoke('save-file-dialog', defaultName),
   openFolderDialog: () => ipcRenderer.invoke('open-folder-dialog'),
   scanFolder: (dirPath: string) => ipcRenderer.invoke('scan-folder', dirPath),
+  scanFolderMetadata: (dirPath: string) => ipcRenderer.invoke('scan-folder-metadata', dirPath),
   exportSvg: (svgContent: string) => ipcRenderer.invoke('export-svg', svgContent),
   setWindowTheme: (mode: 'dark' | 'light') => ipcRenderer.invoke('set-window-theme', mode),
   onMenuNewFile: (callback: () => void) => ipcRenderer.on('menu-new-file', callback),

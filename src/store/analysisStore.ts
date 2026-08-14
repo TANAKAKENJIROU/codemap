@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { FileAnalysis } from '../types';
 import { parseCode } from '../parser';
-import { detectFormat, parseData, DataFormat, ParsedData, isCodeDataFormat } from '../parser/formatParser';
+import { codeToDiagramData, detectFormat, parseData, DataFormat, ParsedData, isCodeDataFormat } from '../parser/formatParser';
 import { DiagramNode } from '../utils/diagramGenerator';
 import { Encoding } from '../utils/encodingDetector';
 import { CodeBlock, extractCodeStructure, getCommentAboveStartLine } from '../utils/codeExtractor';
@@ -12,10 +12,91 @@ import {
   annotateExternalCalls,
 } from '../parser/crossFileLinker';
 
+type WorkerAnalysisResult = {
+  format: DataFormat;
+  content: string;
+  analysis?: FileAnalysis;
+  codeStructure?: CodeBlock[];
+  parsed: unknown;
+};
+
+let analysisWorker: Worker | null = null;
+let nextAnalysisJob = 1;
+const MAX_CONCURRENT_ANALYSIS = 2;
+let runningAnalysisJobs = 0;
+const queuedAnalysisJobs: Array<{
+  id: number;
+  payload: { path: string; content: string; encoding: Encoding; format?: DataFormat };
+  resolve: (result: WorkerAnalysisResult) => void;
+  reject: (error: Error) => void;
+}> = [];
+const analysisJobs = new Map<
+  number,
+  { resolve: (result: WorkerAnalysisResult) => void; reject: (error: Error) => void }
+>();
+
+function dispatchAnalysisJobs() {
+  if (!analysisWorker) return;
+  while (runningAnalysisJobs < MAX_CONCURRENT_ANALYSIS && queuedAnalysisJobs.length) {
+    const job = queuedAnalysisJobs.shift()!;
+    runningAnalysisJobs += 1;
+    analysisJobs.set(job.id, job);
+    analysisWorker.postMessage({ id: job.id, ...job.payload });
+  }
+}
+
+function getAnalysisWorker(): Worker | null {
+  if (typeof Worker === 'undefined') return null;
+  if (analysisWorker) return analysisWorker;
+  try {
+    analysisWorker = new Worker(new URL('../workers/analysisWorker.ts', import.meta.url));
+    analysisWorker.onmessage = ({ data }) => {
+      const job = analysisJobs.get(data.id);
+      if (!job) return;
+      analysisJobs.delete(data.id);
+      runningAnalysisJobs = Math.max(0, runningAnalysisJobs - 1);
+      if (data.ok) job.resolve(data.result as WorkerAnalysisResult);
+      else job.reject(new Error(data.error || 'Analysis worker failed'));
+      dispatchAnalysisJobs();
+    };
+    analysisWorker.onerror = () => {
+      for (const job of analysisJobs.values()) job.reject(new Error('Analysis worker failed'));
+      for (const job of queuedAnalysisJobs.splice(0)) job.reject(new Error('Analysis worker failed'));
+      analysisJobs.clear();
+      runningAnalysisJobs = 0;
+      analysisWorker?.terminate();
+      analysisWorker = null;
+    };
+    return analysisWorker;
+  } catch {
+    return null;
+  }
+}
+
+function analyzeInWorker(
+  path: string,
+  content: string,
+  encoding: Encoding,
+  format?: DataFormat,
+): Promise<WorkerAnalysisResult> | null {
+  const worker = getAnalysisWorker();
+  if (!worker) return null;
+  const id = nextAnalysisJob++;
+  return new Promise<WorkerAnalysisResult>((resolve, reject) => {
+    queuedAnalysisJobs.push({ id, payload: { path, content, encoding, format }, resolve, reject });
+    dispatchAnalysisJobs();
+  });
+}
+
 export interface CodeFile {
   path: string;
   content: string;
   active: boolean;
+  /** Metadata-first folder imports begin unloaded; content is fetched on selection/scope activation. */
+  loaded?: boolean;
+  size?: number;
+  modified?: number;
+  lineCount?: number;
   encoding: Encoding;
   encodingDetected: Encoding;
   format: DataFormat;
@@ -27,6 +108,12 @@ export type SelectedNode = CodeBlock | DiagramNode;
 
 export interface SelectedData extends ParsedData {}
 
+export interface FileMetadata {
+  path: string;
+  size: number;
+  modified: number;
+}
+
 interface AnalysisState {
   files: CodeFile[];
   selectedFile: CodeFile | null;
@@ -36,6 +123,7 @@ interface AnalysisState {
   crossFileDependencies: FileDependency[];
 
   addFile: (path: string, content: string, encoding?: Encoding) => Promise<void>;
+  addFileMetadataBatch: (files: FileMetadata[]) => Promise<void>;
   createUntitledFile: () => Promise<void>;
   replaceFileContent: (path: string, content: string, redetectFormat?: boolean) => Promise<void>;
   removeFile: (index: number) => void;
@@ -70,13 +158,30 @@ async function buildSelectedData(
   codeStructure?: CodeBlock[];
   content: string;
 }> {
+  const workerJob = analyzeInWorker(path, content, encoding, format);
+  if (workerJob) {
+    try {
+      const result = await workerJob;
+      return {
+        format: result.format,
+        analysis: result.analysis,
+        codeStructure: result.codeStructure,
+        content: result.content,
+        data: { format: result.format, data: result.parsed, raw: result.content, encoding },
+      };
+    } catch {
+      // Fall through to the synchronous implementation when the browser worker is unavailable.
+    }
+  }
   let fmt = format || detectFormat(content, path);
   let nextContent = content;
   const pretty = prettyPrintContent(nextContent, fmt);
   if (pretty) nextContent = pretty;
 
-  const parsed = await parseData(nextContent, fmt, path);
   const analysis = isCodeFormat(fmt, path) ? parseCode(nextContent, path) : undefined;
+  const parsed = analysis
+    ? codeToDiagramData(nextContent, path, analysis)
+    : await parseData(nextContent, fmt, path);
   const codeStructure = isCodeFormat(fmt, path) ? extractCodeStructure(nextContent, path, fmt) : undefined;
   return {
     format: fmt,
@@ -88,9 +193,10 @@ async function buildSelectedData(
 }
 
 function rebuildDeps(files: CodeFile[]): FileDependency[] {
-  const active = files.filter((f) => f.active);
+  // Metadata-only files still participate as resolver paths, but are not parsed until loaded.
+  const active = files.filter((f) => f.active && f.loaded);
   if (!active.length) return [];
-  const inactive = files.filter((f) => !f.active);
+  const inactive = files.filter((f) => !f.active || !f.loaded);
   return analyzeCrossFileDependencies(
     active.map((f) => ({ path: f.path, content: f.content })),
     { inactiveFiles: inactive.map((f) => ({ path: f.path, content: f.content })) },
@@ -154,6 +260,9 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       path,
       content: nextContent,
       active: true,
+      loaded: true,
+      size: nextContent.length,
+      lineCount: Math.max(1, nextContent.split(/\r?\n/).length),
       encoding,
       encodingDetected: encoding,
       format,
@@ -183,6 +292,33 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       codeStructure: annotated || [],
       crossFileDependencies: deps,
     });
+  },
+
+  addFileMetadataBatch: async (metadata) => {
+    if (!metadata.length) return;
+    const state = get();
+    const known = new Set(state.files.map((f) => f.path));
+    const incoming = metadata
+      .filter((f) => !known.has(f.path))
+      .map<CodeFile>((f) => ({
+        path: f.path,
+        content: '',
+        active: false,
+        loaded: false,
+        size: f.size,
+        modified: f.modified,
+        lineCount: 0,
+        encoding: 'UTF-8',
+        encodingDetected: 'UTF-8',
+        format: detectFormat('', f.path),
+      }));
+    if (!incoming.length) return;
+
+    const files = [...state.files, ...incoming];
+    const firstNewIndex = state.files.length;
+    set({ files });
+    // Metadata import is intentionally cheap; only hydrate the first file for immediate use.
+    await get().setSelectedFile(firstNewIndex);
   },
 
   createUntitledFile: async () => {
@@ -277,7 +413,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   toggleFileActive: (index) => {
     set((state) => {
       const files = state.files.map((f, i) => (i === index ? { ...f, active: !f.active } : f));
-      return { files, crossFileDependencies: rebuildDeps(files) };
+      return { files };
     });
     get().rebuildCrossFileLinks();
   },
@@ -285,7 +421,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   setAllActive: (active) => {
     set((state) => {
       const files = state.files.map((f) => ({ ...f, active }));
-      return { files, crossFileDependencies: rebuildDeps(files) };
+      return { files };
     });
     get().rebuildCrossFileLinks();
   },
@@ -297,16 +433,32 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         const dir = f.path.replace(/\\/g, '/').replace(/\/[^/]+$/, '') || '/';
         return dir === norm ? { ...f, active } : f;
       });
-      return { files, crossFileDependencies: rebuildDeps(files) };
+      return { files };
     });
     get().rebuildCrossFileLinks();
   },
 
   setSelectedFile: async (index) => {
-    const file = get().files[index];
+    let file = get().files[index];
     if (!file) {
       set({ selectedFile: null, selectedNode: null, selectedData: null, codeStructure: [] });
       return;
+    }
+    if (!file.loaded && !file.path.startsWith('untitled://')) {
+      const result = await window.electronAPI?.readFileEncoded(file.path, file.encoding);
+      if (!result?.success || result.content == null) return;
+      file = {
+        ...file,
+        content: result.content,
+        loaded: true,
+        size: file.size ?? result.content.length,
+        lineCount: Math.max(1, result.content.split(/\r?\n/).length),
+        encoding: (result.encoding as Encoding) || file.encoding,
+        encodingDetected: (result.encoding as Encoding) || file.encodingDetected,
+      };
+      set((state) => ({
+        files: state.files.map((f, i) => (i === index ? file! : f)),
+      }));
     }
     const { data, analysis, format, codeStructure, content: nextContent } = await buildSelectedData(
       file.path,
@@ -314,13 +466,24 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       file.encoding,
       file.format,
     );
-    const deps = get().crossFileDependencies.length
-      ? get().crossFileDependencies
-      : rebuildDeps(get().files);
+    const filesWithSelected = get().files.map((f, i) =>
+      i === index ? { ...file!, active: true, loaded: true } : f,
+    );
+    const deps = rebuildDeps(filesWithSelected);
     const annotated = codeStructure
       ? annotateExternalCalls(codeStructure, deps, file.path)
       : [];
-    const updated = { ...file, content: nextContent, analysis, format, codeStructure: annotated };
+    const updated = {
+      ...file,
+      content: nextContent,
+      active: true,
+      loaded: true,
+      size: file.size ?? nextContent.length,
+      lineCount: Math.max(1, nextContent.split(/\r?\n/).length),
+      analysis,
+      format,
+      codeStructure: annotated,
+    };
     set((state) => ({
       files: state.files.map((f, i) => (i === index ? updated : f)),
       selectedFile: updated,
@@ -329,6 +492,56 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       codeStructure: annotated,
       crossFileDependencies: deps,
     }));
+
+    // Selected-neighborhood mode: hydrate direct path targets in the background.
+    // A cap prevents a barrel file from immediately expanding into a whole project.
+    const directPaths = [
+      ...new Set(
+        deps
+          .filter((dep) => dep.from === updated.path && dep.reason === 'inactive_target')
+          .map((dep) => dep.to),
+      ),
+    ].slice(0, 16);
+    if (directPaths.length) {
+      void Promise.all(
+        directPaths.map(async (targetPath) => {
+          const targetIndex = get().files.findIndex((candidate) => candidate.path === targetPath);
+          const target = get().files[targetIndex];
+          if (!target || target.loaded) {
+            if (target) {
+              set((state) => ({
+                files: state.files.map((candidate, i) =>
+                  i === targetIndex ? { ...candidate, active: true } : candidate,
+                ),
+              }));
+            }
+            return;
+          }
+          const result = await window.electronAPI?.readFileEncoded(target.path, target.encoding);
+          if (!result?.success || result.content == null) return;
+          const encoding = (result.encoding as Encoding) || target.encoding;
+          const prepared = await buildSelectedData(target.path, result.content, encoding, target.format);
+          set((state) => ({
+            files: state.files.map((candidate, i) =>
+              i === targetIndex
+                ? {
+                    ...candidate,
+                    content: prepared.content,
+                    loaded: true,
+                    active: true,
+                    encoding,
+                    encodingDetected: encoding,
+                    lineCount: Math.max(1, prepared.content.split(/\r?\n/).length),
+                    analysis: prepared.analysis,
+                    format: prepared.format,
+                    codeStructure: prepared.codeStructure,
+                  }
+                : candidate,
+            ),
+          }));
+        }),
+      ).then(() => get().rebuildCrossFileLinks());
+    }
   },
 
   setSelectedNode: (node) => {

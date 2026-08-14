@@ -1,6 +1,7 @@
 import { load as yamlLoad } from 'js-yaml';
 import Papa from 'papaparse';
 import { parseCode } from '../parser';
+import { FileAnalysis } from '../types';
 
 export type DataFormat =
   | 'json'
@@ -137,8 +138,8 @@ export function detectFormat(content: string, filePath = ''): DataFormat {
   return 'custom';
 }
 
-function codeToDiagramData(content: string, filePath: string): unknown {
-  const analysis = parseCode(content, filePath);
+export function codeToDiagramData(content: string, filePath: string, precomputed?: FileAnalysis): unknown {
+  const analysis = precomputed || parseCode(content, filePath);
   const fileName = filePath.split(/[\\/]/).pop() || filePath;
   const classes: Record<string, unknown> = {};
   const functions: Record<string, unknown> = {};

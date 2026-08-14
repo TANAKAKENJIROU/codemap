@@ -105,8 +105,9 @@ function resolveVisibleEndpoint(
   filePath: string,
   rawId: string | undefined,
   line: number | undefined,
+  nodesByFile?: Map<string, LaidOutBlock[]>,
 ): LaidOutBlock | undefined {
-  const inFile = nodes.filter((n) => n.filePath === filePath);
+  const inFile = nodesByFile?.get(filePath) || nodes.filter((n) => n.filePath === filePath);
   if (!inFile.length) return undefined;
   if (rawId) {
     const exact = inFile.find((n) => idsMatch(n.id, filePath, rawId));
@@ -206,6 +207,20 @@ function layoutTreeInColumn(
 ): LaidOutBlock[] {
   const H_GAP = 56;
   const out: LaidOutBlock[] = [];
+  const originalById = new Map<string, CodeBlock>();
+  const leafCounts = new Map<string, number>();
+  const indexOriginal = (node: CodeBlock) => {
+    originalById.set(node.id, node);
+    node.children?.forEach(indexOriginal);
+  };
+  const leafCount = (node: CodeBlock): number => {
+    const cached = leafCounts.get(node.id);
+    if (cached != null) return cached;
+    const count = node.children?.length ? node.children.reduce((sum, child) => sum + leafCount(child), 0) : 1;
+    leafCounts.set(node.id, count);
+    return count;
+  };
+  indexOriginal(rawRoot);
 
   const maxWidthAtDepth = new Map<number, number>();
   const measure = (n: CodeBlock, depth: number) => {
@@ -226,7 +241,7 @@ function layoutTreeInColumn(
   };
 
   const assign = (n: CodeBlock, depth: number, yCenter: number, fileRoot: boolean) => {
-    const orig = findCodeBlock(rawRoot, n.id);
+    const orig = originalById.get(n.id);
     const foldedChildIds = (orig?.children || []).filter((c) => isHidden(c.id)).map((c) => c.id);
     const w = maxWidthAtDepth.get(depth) || NODE_W_MIN;
     out.push({
@@ -244,7 +259,7 @@ function layoutTreeInColumn(
       isFileRoot: fileRoot,
     });
     if (!n.children?.length) return;
-    const weights = n.children.map(treeLeafCount);
+    const weights = n.children.map(leafCount);
     const total = weights.reduce((a, b) => a + b, 0);
     let cursor = yCenter - ((total - 1) * TREE_V_GAP) / 2;
     n.children.forEach((child, i) => {
@@ -254,7 +269,7 @@ function layoutTreeInColumn(
     });
   };
 
-  assign(root, 0, Math.max(treeLeafCount(root) * TREE_V_GAP, 160) / 2, isFileRoot);
+  assign(root, 0, Math.max(leafCount(root) * TREE_V_GAP, 160) / 2, isFileRoot);
   return out;
 }
 
@@ -367,6 +382,7 @@ const DiagramViewer: React.FC = () => {
   const seededKey = useRef('');
   const cameraSeed = useRef('');
   const [transform, setTransform] = useState({ x: 24, y: 24, k: 0.7 });
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const dragRef = useRef({ active: false, sx: 0, sy: 0, ox: 0, oy: 0 });
   const searchJumpKey = useRef('');
 
@@ -374,11 +390,43 @@ const DiagramViewer: React.FC = () => {
     setForceLarge(false);
   }, [selectedFile?.path]);
 
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const sync = () => {
+      const rect = el.getBoundingClientRect();
+      setViewport({ width: rect.width, height: rect.height });
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const MAX_SAFE_SIZE = 10 * 1024 * 1024;
   const isTooLarge = !!selectedFile && selectedFile.content.length > MAX_SAFE_SIZE && !forceLarge;
 
-  /** EVERY checked file becomes a diagram region */
-  const activeFiles = useMemo(() => files.filter((f) => f.active), [files]);
+  /**
+   * Large-workspace default: selected file + its one-hop loaded dependencies.
+   * Explicitly checked files remain candidates, capped to keep the initial SVG bounded.
+   */
+  const activeFiles = useMemo(() => {
+    const selectedPath = selectedFile?.path;
+    const neighbors = new Set<string>();
+    if (selectedPath) {
+      for (const dep of crossFileDependencies) {
+        if (dep.status !== 'resolved') continue;
+        if (dep.from === selectedPath) neighbors.add(dep.to);
+        if (dep.to === selectedPath) neighbors.add(dep.from);
+      }
+    }
+    const scoped = files.filter(
+      (f) =>
+        f.loaded &&
+        (f.path === selectedPath || neighbors.has(f.path) || (!selectedPath && f.active)),
+    );
+    return scoped.slice(0, 64);
+  }, [files, selectedFile?.path, crossFileDependencies]);
   const checkedPathsKey = useMemo(() => activeFiles.map((f) => f.path).join('\0'), [activeFiles]);
   const activeKey = useMemo(() => activeFiles.map((f) => structureFingerprint(f)).join(';'), [activeFiles]);
   const activePaths = useMemo(() => activeFiles.map((f) => f.path), [checkedPathsKey]);
@@ -531,6 +579,45 @@ const DiagramViewer: React.FC = () => {
 
     return { laidOutCode: nodes, codeEdges: edges, regions: regs, allNodeIds: ids };
   }, [activePaths, prefixedRoots, isExpanded, isHidden, expandedList, hiddenList]);
+
+  const visibleWorld = useMemo(() => {
+    const margin = 260 / Math.max(transform.k, 0.08);
+    return {
+      left: (-transform.x) / transform.k - margin,
+      top: (-transform.y) / transform.k - margin,
+      right: (viewport.width - transform.x) / transform.k + margin,
+      bottom: (viewport.height - transform.y) / transform.k + margin,
+    };
+  }, [transform, viewport]);
+
+  const { visibleNodes, visibleNodeIds, visibleRegions } = useMemo(() => {
+    const intersects = (x: number, y: number, w: number, h: number) =>
+      x + w >= visibleWorld.left &&
+      x <= visibleWorld.right &&
+      y + h >= visibleWorld.top &&
+      y <= visibleWorld.bottom;
+    const nodes = laidOutCode.filter((n) => intersects(n.x, n.y, n.w || NODE_W, NODE_H));
+    return {
+      visibleNodes: nodes,
+      visibleNodeIds: new Set(nodes.map((n) => n.id)),
+      visibleRegions: regions.filter((r) => intersects(r.x, r.y, r.w, r.h)),
+    };
+  }, [laidOutCode, regions, visibleWorld]);
+
+  const visibleCodeEdges = useMemo(
+    () => codeEdges.filter((edge) => visibleNodeIds.has(edge.sourceId) || visibleNodeIds.has(edge.targetId)),
+    [codeEdges, visibleNodeIds],
+  );
+  const nodesByFile = useMemo(() => {
+    const index = new Map<string, LaidOutBlock[]>();
+    for (const node of laidOutCode) {
+      const list = index.get(node.filePath || '') || [];
+      list.push(node);
+      index.set(node.filePath || '', list);
+    }
+    return index;
+  }, [laidOutCode]);
+  const highlightedNodeIdSet = useMemo(() => new Set(highlightedNodeIds), [highlightedNodeIds]);
 
   const fishboneRaw = useMemo(() => {
     if (isTooLarge || isCodeMode) return null;
@@ -882,12 +969,13 @@ const DiagramViewer: React.FC = () => {
 
     for (const dep of crossFileDependencies) {
       if (dep.status === 'missing') continue;
-      const caller = resolveVisibleEndpoint(laidOutCode, dep.from, dep.fromNodeId, dep.lineNumber);
+      const caller = resolveVisibleEndpoint(laidOutCode, dep.from, dep.fromNodeId, dep.lineNumber, nodesByFile);
       const callee = resolveVisibleEndpoint(
         laidOutCode,
         dep.to,
         dep.toNodeId,
         dep.definedLine ?? (dep.type === 'call' ? undefined : 1),
+        nodesByFile,
       );
       if (!caller || !callee || caller.id === callee.id) continue;
       links.push({
@@ -904,11 +992,18 @@ const DiagramViewer: React.FC = () => {
       });
     }
     return links;
-  }, [crossFileDependencies, laidOutCode, prefixedRoots.size]);
+  }, [crossFileDependencies, laidOutCode, prefixedRoots.size, nodesByFile]);
 
   const linkSummary = useMemo(
     () => summarizeCrossFileLinks(crossFileDependencies),
     [crossFileDependencies],
+  );
+  const visibleCrossLinks = useMemo(
+    () =>
+      crossLinks.filter(
+        (link) => visibleNodeIds.has(link.caller.id) || visibleNodeIds.has(link.callee.id),
+      ),
+    [crossLinks, visibleNodeIds],
   );
 
   // No checked files -> blank canvas
@@ -1099,7 +1194,7 @@ const DiagramViewer: React.FC = () => {
           <g transform={`translate(${transform.x},${transform.y}) scale(${transform.k})`}>
             {isCodeMode ? (
               <>
-                {regions.map((r) => (
+                {visibleRegions.map((r) => (
                   <g key={r.filePath}>
                     <rect x={r.x} y={r.y} width={r.w} height={r.h} rx={10} fill={`${r.color}18`} stroke={r.color} strokeWidth={1.5} strokeDasharray="5 3" />
                     <text x={r.x + 12} y={r.y + 22} fill={r.color} fontSize={14} fontWeight="700" fontFamily={FONT}>
@@ -1108,7 +1203,7 @@ const DiagramViewer: React.FC = () => {
                   </g>
                 ))}
 
-                {codeEdges.map(({ sourceId, targetId }) => {
+                {visibleCodeEdges.map(({ sourceId, targetId }) => {
                   const s = nodeById.get(sourceId);
                   const t = nodeById.get(targetId);
                   if (!s || !t) return null;
@@ -1122,7 +1217,7 @@ const DiagramViewer: React.FC = () => {
                   );
                 })}
 
-                {crossLinks.map((l, i) => {
+                {visibleCrossLinks.map((l, i) => {
                   const vis = linkVisual(l.kind);
                   const bump = (i % 5) * 8 + (l.kind === 'call' ? 18 : 32);
                   const mx = (l.x1 + l.x2) / 2;
@@ -1171,9 +1266,11 @@ const DiagramViewer: React.FC = () => {
                   );
                 })}
 
-                {laidOutCode.map((node) => {
+                {visibleNodes.map((node) => {
                   const selected = selectedId === node.id;
-                  const highlighted = highlightedNodeIds.some((hid) => node.id === hid || node.id.endsWith(`::${hid}`));
+                  const highlighted =
+                    highlightedNodeIdSet.has(node.id) ||
+                    [...highlightedNodeIdSet].some((hid) => node.id.endsWith(`::${hid}`));
                   const isSearchCurrent =
                     !!currentSearchId && (node.id === currentSearchId || node.id.endsWith(`::${currentSearchId}`));
                   const color = /^#INCLUDE\b/i.test(node.name || '')

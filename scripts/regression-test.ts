@@ -735,6 +735,33 @@ section('UI strings render without mojibake');
   assert(diagram.includes(hint), 'Diagram unresolved-link hint is plain ASCII');
 }
 
+/* -------------------- Large workspace architecture guards -------------------- */
+section('Large workspace lazy-load guards');
+{
+  const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+  const preload = fs.readFileSync(path.join(root, 'electron/preload.ts'), 'utf8');
+  const globalTypes = fs.readFileSync(path.join(root, 'src/global.d.ts'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'src/store/analysisStore.ts'), 'utf8');
+  const list = fs.readFileSync(path.join(root, 'src/components/FileManager.tsx'), 'utf8');
+  const diagram = fs.readFileSync(
+    path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'),
+    'utf8',
+  );
+  const worker = fs.readFileSync(path.join(root, 'src/workers/analysisWorker.ts'), 'utf8');
+
+  assert(main.includes("ipcMain.handle('scan-folder-metadata'"), 'main process exposes metadata-only folder scan');
+  assert(preload.includes('scanFolderMetadata'), 'preload exposes metadata-only folder scan');
+  assert(globalTypes.includes('scanFolderMetadata'), 'renderer types metadata-only folder scan');
+  assert(store.includes('addFileMetadataBatch'), 'store registers folder metadata in one batch');
+  assert(store.includes('MAX_CONCURRENT_ANALYSIS = 2'), 'analysis worker queue is bounded');
+  assert(store.includes("new Worker(new URL('../workers/analysisWorker.ts'"), 'store uses background analysis worker');
+  assert(worker.includes('self.onmessage'), 'analysis worker receives queued parse jobs');
+  assert(list.includes('visibleRows') && list.includes('rowOffsets'), 'file manager renders virtualized rows');
+  assert(list.includes('metadata only'), 'file manager reports unloaded metadata rows');
+  assert(diagram.includes('visibleNodes') && diagram.includes('visibleCodeEdges'), 'diagram culls offscreen nodes and edges');
+  assert(store.includes('const directPaths = ['), 'selected file hydrates direct dependency neighborhood');
+}
+
 /* -------------------- New untitled buffer stays editable -------------------- */
 section('Untitled buffer keeps the New file editor mounted');
 {

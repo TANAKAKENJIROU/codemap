@@ -35,6 +35,9 @@ interface ElectronAPI {
   scanFolder: (
     dirPath: string,
   ) => Promise<{ success: boolean; files?: { path: string; content: string; encoding?: string }[] }>;
+  scanFolderMetadata: (
+    dirPath: string,
+  ) => Promise<{ success: boolean; files?: { path: string; size: number; modified: number }[]; error?: string }>;
   exportSvg: (svgContent: string) => Promise<{ success: boolean; path?: string }>;
   setWindowTheme: (mode: 'dark' | 'light') => Promise<{ success: boolean }>;
   onMenuNewFile: (callback: () => void) => void;
