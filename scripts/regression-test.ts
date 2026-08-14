@@ -755,10 +755,14 @@ section('Large workspace lazy-load guards');
   assert(store.includes('addFileMetadataBatch'), 'store registers folder metadata in one batch');
   assert(store.includes('MAX_CONCURRENT_ANALYSIS = 2'), 'analysis worker queue is bounded');
   assert(store.includes("new Worker(new URL('../workers/analysisWorker.ts'"), 'store uses background analysis worker');
+  assert(store.includes('hydrateFiles: async'), 'checking an unloaded file hydrates its source');
+  assert(store.includes('window.electronAPI?.readFile(file.path)'), 'lazy selection auto-detects file encoding');
+  assert(store.includes('const result = await api.readFile(file.path)'), 'checked files auto-detect file encoding');
   assert(worker.includes('self.onmessage'), 'analysis worker receives queued parse jobs');
   assert(list.includes('visibleRows') && list.includes('rowOffsets'), 'file manager renders virtualized rows');
   assert(list.includes('metadata only'), 'file manager reports unloaded metadata rows');
   assert(diagram.includes('visibleNodes') && diagram.includes('visibleCodeEdges'), 'diagram culls offscreen nodes and edges');
+  assert(diagram.includes('|| f.active'), 'explicitly checked loaded files are rendered');
   assert(store.includes('const directPaths = ['), 'selected file hydrates direct dependency neighborhood');
 }
 

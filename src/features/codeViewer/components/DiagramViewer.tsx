@@ -408,7 +408,7 @@ const DiagramViewer: React.FC = () => {
 
   /**
    * Large-workspace default: selected file + its one-hop loaded dependencies.
-   * Explicitly checked files remain candidates, capped to keep the initial SVG bounded.
+   * Explicitly checked files are also shown once their source has loaded, capped to keep the SVG bounded.
    */
   const activeFiles = useMemo(() => {
     const selectedPath = selectedFile?.path;
@@ -423,7 +423,7 @@ const DiagramViewer: React.FC = () => {
     const scoped = files.filter(
       (f) =>
         f.loaded &&
-        (f.path === selectedPath || neighbors.has(f.path) || (!selectedPath && f.active)),
+        (f.path === selectedPath || neighbors.has(f.path) || f.active),
     );
     return scoped.slice(0, 64);
   }, [files, selectedFile?.path, crossFileDependencies]);

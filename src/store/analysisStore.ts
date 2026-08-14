@@ -130,6 +130,7 @@ interface AnalysisState {
   toggleFileActive: (index: number) => void;
   setAllActive: (active: boolean) => void;
   setFolderActive: (folderPath: string, active: boolean) => void;
+  hydrateFiles: (indices: number[], activate?: boolean) => Promise<void>;
   setSelectedFile: (index: number) => Promise<void>;
   setSelectedNode: (node: SelectedNode | null) => void;
   setSelectedData: (data: SelectedData | null) => void;
@@ -411,11 +412,13 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   },
 
   toggleFileActive: (index) => {
+    const nextActive = !get().files[index]?.active;
     set((state) => {
-      const files = state.files.map((f, i) => (i === index ? { ...f, active: !f.active } : f));
+      const files = state.files.map((f, i) => (i === index ? { ...f, active: nextActive } : f));
       return { files };
     });
-    get().rebuildCrossFileLinks();
+    if (nextActive) void get().hydrateFiles([index], true);
+    else get().rebuildCrossFileLinks();
   },
 
   setAllActive: (active) => {
@@ -423,11 +426,16 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       const files = state.files.map((f) => ({ ...f, active }));
       return { files };
     });
-    get().rebuildCrossFileLinks();
+    if (active) void get().hydrateFiles(get().files.map((_, index) => index), true);
+    else get().rebuildCrossFileLinks();
   },
 
   setFolderActive: (folderPath, active) => {
     const norm = folderPath.replace(/\\/g, '/').replace(/\/+$/, '');
+    const indices = get().files
+      .map((file, index) => ({ file, index }))
+      .filter(({ file }) => (file.path.replace(/\\/g, '/').replace(/\/[^/]+$/, '') || '/') === norm)
+      .map(({ index }) => index);
     set((state) => {
       const files = state.files.map((f) => {
         const dir = f.path.replace(/\\/g, '/').replace(/\/[^/]+$/, '') || '/';
@@ -435,6 +443,64 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       });
       return { files };
     });
+    if (active) void get().hydrateFiles(indices, true);
+    else get().rebuildCrossFileLinks();
+  },
+
+  hydrateFiles: async (indices, activate = false) => {
+    const api = window.electronAPI;
+    if (!api?.readFile) return;
+    if (activate) {
+      const requested = new Set(indices);
+      set((state) => ({
+        files: state.files.map((file, index) => (requested.has(index) ? { ...file, active: true } : file)),
+      }));
+    }
+    const targetIndices = [...new Set(indices)].filter((index) => {
+      const file = get().files[index];
+      return !!file && !file.loaded && !file.path.startsWith('untitled://');
+    });
+    if (!targetIndices.length) {
+      get().rebuildCrossFileLinks();
+      return;
+    }
+
+    // Read in small batches: checkbox actions remain responsive even for a large folder.
+    for (let start = 0; start < targetIndices.length; start += 16) {
+      const batch = targetIndices.slice(start, start + 16);
+      const prepared = await Promise.all(
+        batch.map(async (index) => {
+          const file = get().files[index];
+          if (!file) return null;
+          const result = await api.readFile(file.path);
+          if (!result.success || result.content == null) return null;
+          const encoding = (result.encoding as Encoding) || file.encoding;
+          const parsed = await buildSelectedData(file.path, result.content, encoding, file.format);
+          return { index, file, encoding, parsed };
+        }),
+      );
+      const byIndex = new Map(prepared.filter(Boolean).map((item) => [item!.index, item!]));
+      if (!byIndex.size) continue;
+      set((state) => ({
+        files: state.files.map((file, index) => {
+          const item = byIndex.get(index);
+          if (!item) return file;
+          return {
+            ...file,
+            content: item.parsed.content,
+            loaded: true,
+            active: activate ? true : file.active,
+            encoding: item.encoding,
+            encodingDetected: item.encoding,
+            size: file.size ?? item.parsed.content.length,
+            lineCount: Math.max(1, item.parsed.content.split(/\r?\n/).length),
+            analysis: item.parsed.analysis,
+            format: item.parsed.format,
+            codeStructure: item.parsed.codeStructure,
+          };
+        }),
+      }));
+    }
     get().rebuildCrossFileLinks();
   },
 
@@ -445,7 +511,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       return;
     }
     if (!file.loaded && !file.path.startsWith('untitled://')) {
-      const result = await window.electronAPI?.readFileEncoded(file.path, file.encoding);
+      const result = await window.electronAPI?.readFile(file.path);
       if (!result?.success || result.content == null) return;
       file = {
         ...file,
@@ -503,44 +569,10 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       ),
     ].slice(0, 16);
     if (directPaths.length) {
-      void Promise.all(
-        directPaths.map(async (targetPath) => {
-          const targetIndex = get().files.findIndex((candidate) => candidate.path === targetPath);
-          const target = get().files[targetIndex];
-          if (!target || target.loaded) {
-            if (target) {
-              set((state) => ({
-                files: state.files.map((candidate, i) =>
-                  i === targetIndex ? { ...candidate, active: true } : candidate,
-                ),
-              }));
-            }
-            return;
-          }
-          const result = await window.electronAPI?.readFileEncoded(target.path, target.encoding);
-          if (!result?.success || result.content == null) return;
-          const encoding = (result.encoding as Encoding) || target.encoding;
-          const prepared = await buildSelectedData(target.path, result.content, encoding, target.format);
-          set((state) => ({
-            files: state.files.map((candidate, i) =>
-              i === targetIndex
-                ? {
-                    ...candidate,
-                    content: prepared.content,
-                    loaded: true,
-                    active: true,
-                    encoding,
-                    encodingDetected: encoding,
-                    lineCount: Math.max(1, prepared.content.split(/\r?\n/).length),
-                    analysis: prepared.analysis,
-                    format: prepared.format,
-                    codeStructure: prepared.codeStructure,
-                  }
-                : candidate,
-            ),
-          }));
-        }),
-      ).then(() => get().rebuildCrossFileLinks());
+      const directIndices = directPaths
+        .map((targetPath) => get().files.findIndex((candidate) => candidate.path === targetPath))
+        .filter((targetIndex) => targetIndex >= 0);
+      void get().hydrateFiles(directIndices, true);
     }
   },
 
