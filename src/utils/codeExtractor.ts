@@ -1191,7 +1191,7 @@ function extractCSharpStructure(content: string, lines: string[], filePath: stri
       if (m[1] === name) continue; // ctor handled separately
       const absIndex = regionStart + m.index;
       const mStart = lineAt(content, absIndex);
-      if (mStart <= startLine || mStart >= endLine) continue;
+      if (mStart < startLine || mStart >= endLine) continue;
       const mBrace = findOpeningBrace(content, absIndex + m[0].length);
       if (mBrace < 0 || mBrace > regionEnd) continue;
       const mEnd = findBlockEnd(content, mBrace + 1);
@@ -1313,7 +1313,7 @@ function extractJavaStructure(content: string, lines: string[], filePath: string
       if (m[1] === name) continue;
       const absIndex = regionStart + m.index;
       const mStart = lineAt(content, absIndex);
-      if (mStart <= startLine || mStart >= endLine) continue;
+      if (mStart < startLine || mStart >= endLine) continue;
       const mBrace = findOpeningBrace(content, absIndex + m[0].length);
       if (mBrace < 0 || mBrace > regionEnd) continue;
       const mEnd = findBlockEnd(content, mBrace + 1);
@@ -1759,6 +1759,7 @@ function extractMarkupStructure(
         continue;
       }
 
+      const islandBody = extractBlockCode(lines, startLine, endLine);
       const block: CodeBlock = {
         id: `aspx-block-${startLine}-${tok.index}`,
         type: desc.type,
@@ -1766,11 +1767,12 @@ function extractMarkupStructure(
         startLine,
         endLine,
         signature: desc.name,
-        body: extractBlockCode(lines, startLine, endLine),
+        body: islandBody,
         children: [],
         file: filePath,
         language: desc.language,
         comment: extractCommentAbove(lines, startLine),
+        calls: extractCalls(islandBody),
       };
 
       // Nested control-flow inside sizable <% ... %> regions

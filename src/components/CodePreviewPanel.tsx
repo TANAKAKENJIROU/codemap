@@ -197,6 +197,12 @@ const CodePreviewPanel: React.FC = () => {
         const filePath = nodeFilePath(block) || sourceFile?.path || selectedFile?.path;
         const sameFile = d.from === filePath || d.to === filePath;
         if (!sameFile) return false;
+        const idHit =
+          d.fromNodeId === block.id ||
+          d.toNodeId === block.id ||
+          block.id.endsWith(`::${d.fromNodeId || ''}`) ||
+          block.id.endsWith(`::${d.toNodeId || ''}`);
+        if (idHit) return true;
         if (d.type === 'call') {
           return (
             d.fromFunction === block.name ||
@@ -205,7 +211,12 @@ const CodePreviewPanel: React.FC = () => {
             (block.calls || []).some((c) => d.functionName.endsWith(c) || c === d.functionName.split('.').pop())
           );
         }
+        const coversLine =
+          d.lineNumber >= block.startLine &&
+          d.lineNumber <= block.endLine &&
+          (d.from === filePath || d.to === filePath);
         return (
+          coversLine ||
           (block.calls || []).includes(d.functionName) ||
           d.functionName === block.name ||
           fullSource.includes(d.functionName)
@@ -470,15 +481,24 @@ const CodePreviewPanel: React.FC = () => {
               {relatedDeps.length > 0 && (
                 <div className="rounded-lg border border-amber-700/40 bg-amber-950/20 p-3 space-y-1">
                   <p className="text-[10px] font-bold text-amber-300">CROSS-FILE</p>
-                  {relatedDeps.map((d, i) => (
-                    <p key={i} className="text-[10px] text-gray-300">
-                      {d.type === 'call' && d.fromFunction
-                        ? `${d.fromFunction} -> ${d.functionName}`
-                        : `${d.functionName}()`}{' '}
-                      | {d.from.split(/[\\/]/).pop()} {'->'} {d.to.split(/[\\/]/).pop()}
+                  {relatedDeps.map((d, i) => {
+                    const fromName = d.from.split(/[\\/]/).pop();
+                    const toName = d.to.split(/[\\/]/).pop();
+                    const title =
+                      d.type === 'call'
+                        ? `${fromName} L${d.lineNumber} ${d.fromFunction || ''} -> ${d.functionName}() at ${toName} L${d.definedLine || '?'}`
+                        : `${fromName} L${d.lineNumber} ${d.type} ${d.functionName} -> ${toName}`;
+                    return (
+                    <p key={i} className="text-[10px] text-gray-300" title={title}>
+                      {d.type === 'call'
+                        ? `${d.fromFunction || 'call'} -> ${d.functionName}()`
+                        : d.functionName.split(/[\\/]/).pop()}{' '}
+                      | {fromName} L{d.lineNumber} {'->'} {toName}
+                      {d.definedLine ? ` L${d.definedLine}` : ''}
                       <span className="text-gray-500"> ({d.type})</span>
                     </p>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 

@@ -9,6 +9,7 @@ import {
   estimateDataNodeWidth,
 } from '../../../utils/diagramGenerator';
 import { CodeBlock, getBlockColor } from '../../../utils/codeExtractor';
+import { FileDependency, dependencyLabel, DependencyKind } from '../../../parser/crossFileLinker';
 import { buildFileStructure } from '../../../utils/fileStructure';
 import { isCodeDataFormat } from '../../../parser/formatParser';
 import { useDiagramState } from '../hooks/useDiagramState';
@@ -92,6 +93,69 @@ function findCodeBlock(root: CodeBlock, id: string): CodeBlock | undefined {
     if (f) return f;
   }
   return undefined;
+}
+
+function idsMatch(nodeId: string, filePath: string, rawId?: string): boolean {
+  if (!rawId) return false;
+  return nodeId === rawId || nodeId === `${filePath}::${rawId}` || nodeId.endsWith(`::${rawId}`);
+}
+
+function resolveVisibleEndpoint(
+  nodes: LaidOutBlock[],
+  filePath: string,
+  rawId: string | undefined,
+  line: number | undefined,
+): LaidOutBlock | undefined {
+  const inFile = nodes.filter((n) => n.filePath === filePath);
+  if (!inFile.length) return undefined;
+  if (rawId) {
+    const exact = inFile.find((n) => idsMatch(n.id, filePath, rawId));
+    if (exact) return exact;
+  }
+  if (line != null && line > 0) {
+    const covering = inFile
+      .filter((n) => n.startLine <= line && n.endLine >= line)
+      .sort((a, b) => {
+        const aFile = a.isFileRoot ? 1 : 0;
+        const bFile = b.isFileRoot ? 1 : 0;
+        if (aFile !== bFile) return aFile - bFile;
+        return a.endLine - a.startLine - (b.endLine - b.startLine);
+      });
+    if (covering[0]) return covering[0];
+  }
+  return inFile.find((n) => n.isFileRoot) || inFile[0];
+}
+
+function linkVisual(kind: DependencyKind): {
+  stroke: string;
+  width: number;
+  dash: string;
+  marker: string;
+  fill: string;
+  opacity: number;
+} {
+  switch (kind) {
+    case 'call':
+      return { stroke: '#fbbf24', width: 1.4, dash: '4 5', marker: 'url(#arrow-call)', fill: '#fde68a', opacity: 0.85 };
+    case 'include':
+      return { stroke: '#38bdf8', width: 2, dash: '6 4', marker: 'url(#arrow-include)', fill: '#7dd3fc', opacity: 0.95 };
+    case 'resource':
+      return { stroke: '#34d399', width: 1.8, dash: '5 4', marker: 'url(#arrow-resource)', fill: '#6ee7b7', opacity: 0.95 };
+    case 'reference':
+      return { stroke: '#c084fc', width: 2, dash: '6 4', marker: 'url(#arrow-ref)', fill: '#e9d5ff', opacity: 0.95 };
+    default:
+      return { stroke: '#f59e0b', width: 2.25, dash: '6 4', marker: 'url(#arrow-cross)', fill: '#fbbf24', opacity: 0.95 };
+  }
+}
+
+function depTooltip(dep: FileDependency): string {
+  const from = (dep.from || '').split(/[\\/]/).pop() || dep.from;
+  const to = (dep.to || '').split(/[\\/]/).pop() || dep.to;
+  const dest = (dep.functionName || '').split(/[\\/]/).pop() || dep.functionName;
+  if (dep.type === 'call') {
+    return `${from} L${dep.lineNumber} ${dep.fromFunction || 'caller'} calls ${dep.functionName}()  |  defined ${to} L${dep.definedLine || '?'}`;
+  }
+  return `${from} L${dep.lineNumber} ${dep.type} ${dest}  ->  ${to}${dep.definedLine ? ` L${dep.definedLine}` : ''}`;
 }
 
 function findAncestorIds(root: CodeBlock, id: string): string[] {
@@ -616,7 +680,7 @@ const DiagramViewer: React.FC = () => {
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if ((e.target as Element).closest?.('[data-expand-btn],[data-hide-btn],[data-node]')) return;
+    if ((e.target as Element).closest?.('[data-expand-btn],[data-hide-btn],[data-node],[data-cross-link]')) return;
     dragRef.current = { active: true, sx: e.clientX, sy: e.clientY, ox: transform.x, oy: transform.y };
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
   };
@@ -645,6 +709,23 @@ const DiagramViewer: React.FC = () => {
       y: height / 2 - (node.y + NODE_H / 2) * prev.k,
     }));
   }, []);
+
+  const focusCrossLink = useCallback(
+    (dep: FileDependency, caller: LaidOutBlock, callee: LaidOutBlock) => {
+      for (const root of prefixedRoots.values()) {
+        const fromWant = dep.fromNodeId ? `${dep.from}::${dep.fromNodeId}` : '';
+        const toWant = dep.toNodeId ? `${dep.to}::${dep.toNodeId}` : '';
+        if (fromWant) findAncestorIds(root, fromWant).forEach(expandNode);
+        if (dep.fromNodeId) findAncestorIds(root, dep.fromNodeId).forEach(expandNode);
+        if (toWant) findAncestorIds(root, toWant).forEach(expandNode);
+        if (dep.toNodeId) findAncestorIds(root, dep.toNodeId).forEach(expandNode);
+      }
+      setSelectedNode(caller);
+      panToLaidOut(caller);
+      void callee;
+    },
+    [prefixedRoots, expandNode, setSelectedNode, panToLaidOut],
+  );
 
   const findBlockById = useCallback(
     (id: string): CodeBlock | undefined => {
@@ -794,71 +875,34 @@ const DiagramViewer: React.FC = () => {
       x2: number;
       y2: number;
       label: string;
-      kind: 'import' | 'call';
+      tooltip: string;
+      kind: DependencyKind;
+      dep: FileDependency;
+      caller: LaidOutBlock;
+      callee: LaidOutBlock;
     }[] = [];
 
     for (const dep of crossFileDependencies) {
-      const fromNodes = laidOutCode.filter((n) => n.filePath === dep.from);
-      const toNodes = laidOutCode.filter((n) => n.filePath === dep.to);
-      if (!fromNodes.length || !toNodes.length) continue;
-
-      if (dep.type === 'import' || dep.type === 'reference') {
-        const caller =
-          fromNodes.find((n) => n.startLine === dep.lineNumber) ||
-          fromNodes.find((n) => n.startLine <= dep.lineNumber && n.endLine >= dep.lineNumber && !n.isFileRoot) ||
-          fromNodes.find((n) => n.isFileRoot) ||
-          fromNodes[0];
-        const callee = toNodes.find((n) => n.isFileRoot) || toNodes[0];
-        if (!caller || !callee || caller.id === callee.id) continue;
-        const label = dep.functionName.split(/[\\/]/).pop() || dep.functionName;
-        links.push({
-          x1: caller.x + caller.w,
-          y1: caller.y + NODE_H / 2,
-          x2: callee.x,
-          y2: callee.y + NODE_H / 2,
-          label,
-          kind: 'import',
-        });
-        continue;
-      }
-
-      if (dep.type === 'call') {
-        const short = dep.functionName.includes('.')
-          ? dep.functionName.split('.').pop()!
-          : dep.functionName;
-        const caller =
-          fromNodes.find(
-            (n) =>
-              n.name === dep.fromFunction ||
-              n.name.endsWith('.' + (dep.fromFunction || '')) ||
-              n.startLine === dep.lineNumber,
-          ) ||
-          fromNodes.find((n) => (n.calls || []).includes(short) || (n.calls || []).includes(dep.functionName));
-        const callee =
-          toNodes.find(
-            (n) =>
-              (n.name === dep.functionName ||
-                n.name === short ||
-                n.name.endsWith('.' + short) ||
-                (dep.definedLine != null && n.startLine === dep.definedLine)) &&
-              ['function', 'method', 'arrow', 'class'].includes(n.type),
-          ) ||
-          toNodes.find(
-            (n) => n.name === dep.functionName || n.name === short || n.name.endsWith('.' + short),
-          );
-        if (!caller || !callee || caller.id === callee.id) continue;
-        const label = dep.fromFunction
-          ? `${dep.fromFunction.split('.').pop()} -> ${short}`
-          : `${short}()`;
-        links.push({
-          x1: caller.x + caller.w,
-          y1: caller.y + NODE_H / 2,
-          x2: callee.x,
-          y2: callee.y + NODE_H / 2,
-          label,
-          kind: 'call',
-        });
-      }
+      const caller = resolveVisibleEndpoint(laidOutCode, dep.from, dep.fromNodeId, dep.lineNumber);
+      const callee = resolveVisibleEndpoint(
+        laidOutCode,
+        dep.to,
+        dep.toNodeId,
+        dep.definedLine ?? (dep.type === 'call' ? undefined : 1),
+      );
+      if (!caller || !callee || caller.id === callee.id) continue;
+      links.push({
+        x1: caller.x + caller.w,
+        y1: caller.y + NODE_H / 2,
+        x2: callee.x,
+        y2: callee.y + NODE_H / 2,
+        label: dependencyLabel(dep),
+        tooltip: depTooltip(dep),
+        kind: dep.type,
+        dep,
+        caller,
+        callee,
+      });
     }
     return links;
   }, [crossFileDependencies, laidOutCode, prefixedRoots.size]);
@@ -1027,7 +1071,16 @@ const DiagramViewer: React.FC = () => {
               <polygon points="0 0, 8 3, 0 6" fill="#f59e0b" />
             </marker>
             <marker id="arrow-call" markerWidth="7" markerHeight="5" refX="7" refY="2.5" orient="auto">
-              <polygon points="0 0, 7 2.5, 0 5" fill="#fcd34d" fillOpacity="0.55" />
+              <polygon points="0 0, 7 2.5, 0 5" fill="#fcd34d" fillOpacity="0.85" />
+            </marker>
+            <marker id="arrow-include" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#38bdf8" />
+            </marker>
+            <marker id="arrow-resource" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#34d399" />
+            </marker>
+            <marker id="arrow-ref" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#c084fc" />
             </marker>
             <filter id="nodeShadow">
               <feDropShadow dx="0" dy="1" stdDeviation="2" floodOpacity="0.35" />
@@ -1060,28 +1113,47 @@ const DiagramViewer: React.FC = () => {
                 })}
 
                 {crossLinks.map((l, i) => {
+                  const vis = linkVisual(l.kind);
+                  const bump = (i % 5) * 8 + (l.kind === 'call' ? 18 : 32);
                   const mx = (l.x1 + l.x2) / 2;
-                  const my = (l.y1 + l.y2) / 2 - (l.kind === 'call' ? 22 : 36);
-                  const isCall = l.kind === 'call';
+                  const my = (l.y1 + l.y2) / 2 - bump;
                   return (
-                    <g key={`x-${i}-${l.kind}-${l.label}`}>
+                    <g
+                      key={`x-${i}-${l.kind}-${l.dep.from}-${l.dep.to}-${l.label}`}
+                      data-cross-link="1"
+                      style={{ cursor: 'pointer' }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        focusCrossLink(l.dep, l.caller, l.callee);
+                      }}
+                    >
+                      <title>{l.tooltip}</title>
                       <path
                         d={`M${l.x1},${l.y1} Q${mx},${my} ${l.x2},${l.y2}`}
                         fill="none"
-                        stroke={isCall ? '#fbbf24' : '#f59e0b'}
-                        strokeWidth={isCall ? 1.25 : 2.25}
-                        strokeOpacity={isCall ? 0.45 : 0.95}
-                        strokeDasharray={isCall ? '4 5' : '6 4'}
-                        markerEnd={isCall ? 'url(#arrow-call)' : 'url(#arrow-cross)'}
+                        stroke={vis.stroke}
+                        strokeWidth={vis.width + 8}
+                        strokeOpacity={0}
+                      />
+                      <path
+                        d={`M${l.x1},${l.y1} Q${mx},${my} ${l.x2},${l.y2}`}
+                        fill="none"
+                        stroke={vis.stroke}
+                        strokeWidth={vis.width}
+                        strokeOpacity={vis.opacity}
+                        strokeDasharray={vis.dash}
+                        markerEnd={vis.marker}
                       />
                       <text
                         x={mx}
                         y={my - 4}
                         textAnchor="middle"
-                        fill={isCall ? '#fde68a' : '#fbbf24'}
-                        fillOpacity={isCall ? 0.7 : 1}
-                        fontSize={isCall ? 10 : 11}
+                        fill={vis.fill}
+                        fillOpacity={vis.opacity}
+                        fontSize={l.kind === 'call' ? 10 : 11}
                         fontFamily={FONT}
+                        style={{ pointerEvents: 'none' }}
                       >
                         {l.label}
                       </text>

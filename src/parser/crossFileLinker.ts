@@ -1,14 +1,18 @@
 import { CodeBlock, extractCodeStructure } from '../utils/codeExtractor';
 
+export type DependencyKind = 'import' | 'include' | 'call' | 'resource' | 'reference';
+
 export interface FileDependency {
   from: string;
   to: string;
   functionName: string;
-  /** Caller function/method name when type === 'call' */
+  /** Caller function/method/node name when type === 'call' (also filled for path refs) */
   fromFunction?: string;
+  fromNodeId?: string;
+  toNodeId?: string;
   lineNumber: number;
   definedLine?: number;
-  type: 'import' | 'call' | 'reference';
+  type: DependencyKind;
   status: 'resolved' | 'missing';
 }
 
@@ -22,6 +26,12 @@ function dirname(p: string): string {
   return i >= 0 ? n.slice(0, i) : '';
 }
 
+function basename(p: string): string {
+  const n = norm(p);
+  const i = n.lastIndexOf('/');
+  return i >= 0 ? n.slice(i + 1) : n;
+}
+
 function resolveRelative(baseDir: string, relative: string): string {
   const parts = baseDir ? baseDir.split('/').filter(Boolean) : [];
   for (const seg of relative.replace(/\\/g, '/').split('/')) {
@@ -30,6 +40,41 @@ function resolveRelative(baseDir: string, relative: string): string {
     else parts.push(seg);
   }
   return parts.join('/');
+}
+
+const FILE_EXTS = [
+  '',
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.cs',
+  '.aspx',
+  '.aspx.cs',
+  '.py',
+  '.master',
+  '.ascx',
+  '.ashx',
+  '.html',
+  '.htm',
+  '.css',
+  '.xml',
+  '.json',
+  '.config',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.svg',
+  '.ico',
+  '.woff',
+  '.woff2',
+];
+
+function isRemoteOrAnchor(ref: string): boolean {
+  return /^(https?:|data:|javascript:|mailto:|#)/i.test(ref.trim());
 }
 
 /**
@@ -44,13 +89,19 @@ export function resolvePathReference(
 ): string | null {
   let ref = refRaw.trim().replace(/^["']|["']$/g, '');
   if (!ref) return null;
+  if (isRemoteOrAnchor(ref)) return null;
   // Strip ASP.NET virtual prefix / query / fragment
   ref = ref.replace(/^~\//, '/').replace(/^\.\//, './');
   ref = ref.split('?')[0].split('#')[0].trim();
   if (!ref) return null;
 
   // Namespaces (using System.Foo) are not file paths
-  if (/^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)+$/.test(ref) && !ref.includes('/') && !ref.includes('\\') && !/\.\w{1,5}$/.test(ref)) {
+  if (
+    /^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)+$/.test(ref) &&
+    !ref.includes('/') &&
+    !ref.includes('\\') &&
+    !/\.\w{1,5}$/.test(ref)
+  ) {
     return null;
   }
 
@@ -75,20 +126,17 @@ export function resolvePathReference(
     add(fromDir ? `${fromDir}/${ref}` : ref);
   }
 
-  const exts = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.cs', '.aspx', '.aspx.cs', '.py', '.master', '.ascx', '.ashx'];
-
   for (const loaded of loadedPaths) {
     if (loaded === fromFile) continue;
     const fp = norm(loaded);
     const fpNoDrive = fp.replace(/^[A-Za-z]:/, '');
     for (const c of candidates) {
-      for (const ext of exts) {
+      for (const ext of FILE_EXTS) {
         const tryPath = !ext || c.toLowerCase().endsWith(ext.toLowerCase()) ? c : c + ext;
         const tryNorm = norm(tryPath);
         if (fp === tryNorm || fp.endsWith('/' + tryNorm) || fpNoDrive.endsWith('/' + tryNorm)) {
           return loaded;
         }
-        // Exact leaf path match when reference has directories
         if (tryNorm.includes('/')) {
           if (fp.endsWith(tryNorm) || fpNoDrive.endsWith(tryNorm)) return loaded;
         }
@@ -98,37 +146,186 @@ export function resolvePathReference(
   return null;
 }
 
+type PathHit = { ref: string; index: number; kind: Exclude<DependencyKind, 'call'> };
+
+function pushHit(out: PathHit[], ref: string, index: number, kind: PathHit['kind']) {
+  if (!ref || isRemoteOrAnchor(ref)) return;
+  out.push({ ref, index, kind });
+}
+
+function collectCssUrls(content: string, out: PathHit[]) {
+  const re = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    pushHit(out, m[2], m.index, 'resource');
+  }
+}
+
+function collectPythonModules(content: string, fromFile: string, loadedPaths: string[], out: PathHit[]) {
+  const fromRe = /\bfrom\s+(\.*[\w.]+)\s+import\b/g;
+  const importRe = /\bimport\s+(\.*[\w.]+)/g;
+  const addMod = (mod: string, index: number) => {
+    const dotted = mod.replace(/^\.+/, '').replace(/\./g, '/');
+    if (!dotted) {
+      // relative-only like `from . import x` ? try sibling packages later via `.`
+      if (mod.startsWith('.')) pushHit(out, mod, index, 'import');
+      return;
+    }
+    const guesses = [`${dotted}.py`, `${dotted}/__init__.py`, dotted];
+    for (const g of guesses) {
+      if (resolvePathReference(mod.startsWith('.') ? mod.replace(/\./g, '/') : g, fromFile, loadedPaths)) {
+        pushHit(out, mod.startsWith('.') ? mod.replace(/\./g, '/') : g, index, 'import');
+        return;
+      }
+    }
+    // same-folder module name
+    if (!mod.includes('.') || mod.startsWith('.')) {
+      pushHit(out, dotted.endsWith('.py') ? dotted : `${dotted}.py`, index, 'import');
+    }
+  };
+  let m: RegExpExecArray | null;
+  while ((m = fromRe.exec(content)) !== null) addMod(m[1], m.index);
+  while ((m = importRe.exec(content)) !== null) addMod(m[1], m.index);
+}
+
 /** Collect file-path references from source (imports, includes, CodeBehind, Src, ...). */
-function collectPathRefs(content: string): { ref: string; index: number }[] {
-  const refs: { ref: string; index: number }[] = [];
-  const patterns: RegExp[] = [
-    /\bimport\s+(?:type\s+)?(?:[\w*\s{},]+)\s+from\s+['"]([^'"]+)['"]/g,
-    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-    /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-    /\bexport\s+[\w*\s{},]*\s+from\s+['"]([^'"]+)['"]/g,
-    /CodeBehind\s*=\s*["']([^"']+)["']/gi,
-    /MasterPageFile\s*=\s*["']([^"']+)["']/gi,
-    /(?:Src|src)\s*=\s*["']([^"']+\.(?:aspx|ascx|cs|js|ts|tsx|jsx|master|ashx)(?:\?[^"']*)?)["']/gi,
-    /#\s*INCLUDE\s+(?:VIRTUAL|FILE)\s*=\s*["']([^"']+)["']/gi,
-    /<!--\s*#\s*INCLUDE\s+(?:VIRTUAL|FILE)\s*=\s*["']([^"']+)["']\s*-->/gi,
-    /\bfrom\s+(\.[\w./]+)\s+import\b/g,
-    /\bimport\s+(\.[\w./]+)\b/g,
+function collectPathRefs(
+  content: string,
+  fromFile: string,
+  loadedPaths: string[],
+): PathHit[] {
+  const refs: PathHit[] = [];
+  const patterns: Array<{ re: RegExp; kind: PathHit['kind'] }> = [
+    { re: /\bimport\s+(?:type\s+)?(?:[\w*\s{},]+)\s+from\s+['"]([^'"]+)['"]/g, kind: 'import' },
+    { re: /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g, kind: 'import' },
+    { re: /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g, kind: 'import' },
+    { re: /\bexport\s+[\w*\s{},]*\s+from\s+['"]([^'"]+)['"]/g, kind: 'import' },
+    { re: /CodeBehind\s*=\s*["']([^"']+)["']/gi, kind: 'reference' },
+    { re: /MasterPageFile\s*=\s*["']([^"']+)["']/gi, kind: 'reference' },
+    { re: /Inherits\s*=\s*["']([^"']+\.aspx[^"']*)["']/gi, kind: 'reference' },
+    { re: /#\s*INCLUDE\s+(?:VIRTUAL|FILE)\s*=\s*["']([^"']+)["']/gi, kind: 'include' },
+    { re: /<!--\s*#\s*INCLUDE\s+(?:VIRTUAL|FILE)\s*=\s*["']([^"']+)["']\s*-->/gi, kind: 'include' },
+    {
+      re: /\b(?:src|Src|href|data)\s*=\s*["']([^"']+\.(?:js|mjs|cjs|ts|tsx|jsx|css|png|jpe?g|gif|svg|ico|woff2?|html?|xml)(?:\?[^"']*)?)["']/gi,
+      kind: 'resource',
+    },
+    {
+      re: /\b(?:Src|src)\s*=\s*["']([^"']+\.(?:aspx|ascx|cs|master|ashx)(?:\?[^"']*)?)["']/gi,
+      kind: 'reference',
+    },
+    {
+      re: /\b(?:file|path|include|configSource|virtualPath|xlink:href)\s*=\s*["']([^"']+)["']/gi,
+      kind: 'reference',
+    },
   ];
 
-  for (const re of patterns) {
+  for (const { re, kind } of patterns) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(content)) !== null) {
-      refs.push({ ref: m[1], index: m.index });
+      pushHit(refs, m[1], m.index, kind);
     }
   }
+
+  collectCssUrls(content, refs);
+  collectPythonModules(content, fromFile, loadedPaths, refs);
   return refs;
+}
+
+function lineAt(content: string, index: number): number {
+  return content.slice(0, Math.max(0, index)).split(/\r?\n/).length;
+}
+
+function findInnermostAtLine(blocks: CodeBlock[], line: number): CodeBlock | undefined {
+  let best: CodeBlock | undefined;
+  const walk = (list: CodeBlock[]) => {
+    for (const b of list) {
+      if (line < b.startLine || line > b.endLine) continue;
+      const isFile = b.type === 'file';
+      if (!best) best = b;
+      else {
+        const bestSpan = best.endLine - best.startLine;
+        const span = b.endLine - b.startLine;
+        if (!isFile && (best.type === 'file' || span < bestSpan || (span === bestSpan && b.startLine >= best.startLine))) {
+          best = b;
+        }
+      }
+      if (b.children?.length) walk(b.children);
+    }
+  };
+  walk(blocks);
+  return best;
+}
+
+function findExportNode(blocks: CodeBlock[], name: string, definedLine?: number): CodeBlock | undefined {
+  let best: CodeBlock | undefined;
+  const short = name.includes('.') ? name.split('.').pop()! : name;
+  const walk = (list: CodeBlock[]) => {
+    for (const b of list) {
+      const bShort = b.name.includes('.') ? b.name.split('.').pop()! : b.name;
+      const nameHit = b.name === name || b.name === short || bShort === short || b.name.endsWith('.' + short);
+      const lineHit = definedLine != null && b.startLine === definedLine;
+      if (nameHit && ['function', 'method', 'class', 'arrow'].includes(b.type)) {
+        if (lineHit || !best) best = b;
+        if (lineHit) return;
+      }
+      if (b.children?.length) walk(b.children);
+    }
+  };
+  walk(blocks);
+  return best;
+}
+
+function extractCallNames(code: string): string[] {
+  const calls: string[] = [];
+  const seen = new Set<string>();
+  const skip = new Set([
+    'if',
+    'for',
+    'while',
+    'switch',
+    'catch',
+    'function',
+    'return',
+    'typeof',
+    'new',
+    'await',
+    'async',
+    'class',
+    'else',
+    'try',
+    'throw',
+    'console',
+    'Math',
+    'Object',
+    'Array',
+    'String',
+    'Number',
+    'Boolean',
+    'JSON',
+    'Promise',
+  ]);
+  const regex = /\b(?:new\s+)?(?:([A-Za-z_][\w]*)\.)?([A-Za-z_][\w]*)\s*\(/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(code)) !== null) {
+    const qual = match[1];
+    const name = match[2];
+    if (!name || skip.has(name)) continue;
+    const full = qual ? `${qual}.${name}` : name;
+    for (const key of [name, full]) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        calls.push(key);
+      }
+    }
+  }
+  return calls;
 }
 
 /**
  * Cross-file links:
- * 1) Path refs (import/require/INCLUDE/...) -> type 'import'
- * 2) If A->B path link exists AND A calls a function exported by B -> type 'call'
+ * 1) Path refs (import/require/INCLUDE/resource/...) with caller node + target file root
+ * 2) If A->B path link exists AND A calls a function/class exported by B -> type 'call'
  */
 export function analyzeCrossFileDependencies(
   files: Array<{ path: string; content: string }>,
@@ -137,37 +334,58 @@ export function analyzeCrossFileDependencies(
   const loadedPaths = files.map((f) => f.path);
   const dependencies: FileDependency[] = [];
   const seen = new Set<string>();
+  const structures = new Map<string, CodeBlock[]>();
 
   for (const file of files) {
-    for (const { ref, index } of collectPathRefs(file.content)) {
+    structures.set(file.path, extractCodeStructure(file.content, file.path));
+  }
+
+  for (const file of files) {
+    const structure = structures.get(file.path) || [];
+    const fileRoot = structure.find((b) => b.type === 'file') || structure[0];
+    for (const { ref, index, kind } of collectPathRefs(file.content, file.path, loadedPaths)) {
       const target = resolvePathReference(ref, file.path, loadedPaths);
       if (!target) continue;
-      const lineNumber = file.content.slice(0, index).split(/\r?\n/).length;
-      const key = `${file.path}|${target}|import|${norm(ref)}|${lineNumber}`;
+      const lineNumber = lineAt(file.content, index);
+      const caller = findInnermostAtLine(structure, lineNumber);
+      const targetStruct = structures.get(target) || [];
+      const targetRoot = targetStruct.find((b) => b.type === 'file') || targetStruct[0];
+      const key = `${file.path}|${target}|${kind}|${norm(ref)}|${lineNumber}`;
       if (seen.has(key)) continue;
       seen.add(key);
       dependencies.push({
         from: file.path,
         to: target,
         functionName: ref,
+        fromFunction: caller?.name,
+        fromNodeId: caller?.id,
+        toNodeId: targetRoot?.id || fileRoot?.id,
         lineNumber,
-        type: 'import',
+        definedLine: targetRoot?.startLine || 1,
+        type: kind,
         status: 'resolved',
       });
     }
   }
 
-  // Path-linked pairs only (A imported/includes B)
   const linkedPairs = new Set(
-    dependencies.filter((d) => d.type === 'import').map((d) => `${d.from}|${d.to}`),
+    dependencies
+      .filter((d) => d.type !== 'call')
+      .map((d) => `${d.from}|${d.to}`),
   );
   if (!linkedPairs.size) return dependencies;
 
-  type ExportHit = { filePath: string; lineNumber: number; fullName: string; shortName: string };
+  type ExportHit = {
+    filePath: string;
+    lineNumber: number;
+    fullName: string;
+    shortName: string;
+    nodeId: string;
+  };
   const exportIndex = new Map<string, ExportHit[]>();
 
   for (const file of files) {
-    const structure = extractCodeStructure(file.content, file.path);
+    const structure = structures.get(file.path) || [];
     const walkExports = (blocks: CodeBlock[]) => {
       for (const b of blocks) {
         if (['function', 'method', 'class', 'arrow'].includes(b.type)) {
@@ -177,6 +395,7 @@ export function analyzeCrossFileDependencies(
             lineNumber: b.startLine,
             fullName: b.name,
             shortName: short,
+            nodeId: b.id,
           };
           for (const key of [short, b.name]) {
             const list = exportIndex.get(key) || [];
@@ -191,11 +410,16 @@ export function analyzeCrossFileDependencies(
   }
 
   for (const file of files) {
-    const structure = extractCodeStructure(file.content, file.path);
+    const structure = structures.get(file.path) || [];
     const walkCalls = (blocks: CodeBlock[]) => {
       for (const b of blocks) {
-        for (const call of b.calls || []) {
-          const targets = exportIndex.get(call);
+        if (b.type === 'file' && b.children?.length) {
+          walkCalls(b.children);
+          continue;
+        }
+        const names = new Set([...(b.calls || []), ...extractCallNames(b.body || '')]);
+        for (const call of names) {
+          const targets = exportIndex.get(call) || exportIndex.get(call.split('.').pop() || call);
           if (!targets) continue;
           for (const t of targets) {
             if (t.filePath === file.path) continue;
@@ -203,11 +427,14 @@ export function analyzeCrossFileDependencies(
             const key = `${file.path}|${t.filePath}|call|${call}|${b.id}|${b.startLine}`;
             if (seen.has(key)) continue;
             seen.add(key);
+            const defNode = findExportNode(structures.get(t.filePath) || [], t.fullName, t.lineNumber);
             dependencies.push({
               from: file.path,
               to: t.filePath,
               functionName: t.fullName || call,
               fromFunction: b.name,
+              fromNodeId: b.id,
+              toNodeId: defNode?.id || t.nodeId,
               lineNumber: b.startLine,
               definedLine: t.lineNumber,
               type: 'call',
@@ -230,20 +457,34 @@ export function annotateExternalCalls(
   deps: FileDependency[],
   currentFile: string,
 ): CodeBlock[] {
-  const externalNames = new Set(
-    deps.filter((d) => d.from === currentFile).map((d) => d.functionName),
-  );
+  const outgoing = deps.filter((d) => d.from === currentFile);
+  const externalNames = new Set(outgoing.map((d) => d.functionName));
+  const callerIds = new Set(outgoing.map((d) => d.fromNodeId).filter(Boolean) as string[]);
 
   const walk = (list: CodeBlock[]): CodeBlock[] =>
     list.map((b) => {
       const bodyHit = [...externalNames].some((ref) => (b.body || '').includes(ref));
       const callHit = (b.calls || []).some((c) => externalNames.has(c));
+      const idHit = callerIds.has(b.id);
       return {
         ...b,
-        externalCall: externalNames.size > 0 && (bodyHit || callHit),
+        externalCall: outgoing.length > 0 && (bodyHit || callHit || idHit),
         children: b.children ? walk(b.children) : undefined,
       };
     });
 
   return walk(blocks);
+}
+
+export function dependencyLabel(dep: FileDependency): string {
+  const dest = basename(dep.functionName).replace(/['"]/g, '') || basename(dep.to);
+  if (dep.type === 'call') {
+    const from = (dep.fromFunction || '').split('.').pop() || 'call';
+    const to = (dep.functionName || '').split('.').pop() || dest;
+    return `${from} -> ${to}`;
+  }
+  if (dep.type === 'include') return `#INCLUDE ${dest}`;
+  if (dep.type === 'resource') return dest;
+  if (dep.type === 'reference') return dest;
+  return dest;
 }

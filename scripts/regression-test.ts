@@ -160,6 +160,99 @@ section('Cross-file strict path links');
   const sameDir = resolvePathReference('./b', a, [a, b, c]);
   assert(sameDir === b, 'relative ./b resolves to sibling b.ts');
 
+  const callDep = deps.find((d) => d.type === 'call' && d.functionName === 'foo');
+  assert(!!callDep?.fromNodeId, 'call stores caller node id');
+  assert(!!callDep?.toNodeId, 'call stores callee node id');
+  assert(callDep?.definedLine === 1, 'call stores definition line');
+
+  // HTML / CSS / XML resources
+  const html = path.join(dir, 'page.html');
+  const appjs = path.join(dir, 'app.js');
+  const css = path.join(dir, 'style.css');
+  const img = path.join(dir, 'logo.png');
+  const xmlA = path.join(dir, 'root.xml');
+  const xmlB = path.join(dir, 'child.xml');
+  fs.writeFileSync(html, `<html><script src="app.js"></script><link href="style.css" rel="stylesheet"><img src="logo.png"></html>\n`);
+  fs.writeFileSync(appjs, `export function boot() { return 1; }\n`);
+  fs.writeFileSync(css, `body { background: url("./logo.png"); }\n`);
+  fs.writeFileSync(img, 'PNG');
+  fs.writeFileSync(xmlA, `<root file="child.xml"></root>\n`);
+  fs.writeFileSync(xmlB, `<child/>\n`);
+  const webDeps = analyzeCrossFileDependencies([
+    { path: html, content: fs.readFileSync(html, 'utf8') },
+    { path: appjs, content: fs.readFileSync(appjs, 'utf8') },
+    { path: css, content: fs.readFileSync(css, 'utf8') },
+    { path: img, content: fs.readFileSync(img, 'utf8') },
+    { path: xmlA, content: fs.readFileSync(xmlA, 'utf8') },
+    { path: xmlB, content: fs.readFileSync(xmlB, 'utf8') },
+  ]);
+  assert(
+    webDeps.some((d) => d.from === html && d.to === appjs && d.type === 'resource'),
+    'html script src -> app.js resource',
+  );
+  assert(
+    webDeps.some((d) => d.from === html && d.to === css && d.type === 'resource'),
+    'html link href -> style.css resource',
+  );
+  assert(
+    webDeps.some((d) => d.from === html && d.to === img && d.type === 'resource'),
+    'html img src -> logo.png resource',
+  );
+  assert(
+    webDeps.some((d) => d.from === css && d.to === img && d.type === 'resource'),
+    'css url() -> logo.png resource',
+  );
+  assert(
+    webDeps.some((d) => d.from === xmlA && d.to === xmlB && (d.type === 'reference' || d.type === 'import')),
+    'xml file= attribute -> child.xml',
+  );
+
+  // Python same-folder import + call
+  const pyA = path.join(dir, 'main.py');
+  const pyB = path.join(dir, 'helper.py');
+  fs.writeFileSync(pyA, `from helper import greet\ndef run():\n    greet()\n`);
+  fs.writeFileSync(pyB, `def greet():\n    return 1\n`);
+  const pyDeps = analyzeCrossFileDependencies([
+    { path: pyA, content: fs.readFileSync(pyA, 'utf8') },
+    { path: pyB, content: fs.readFileSync(pyB, 'utf8') },
+  ]);
+  assert(
+    pyDeps.some((d) => d.from === pyA && d.to === pyB && d.type === 'import'),
+    'python from helper import resolves helper.py',
+  );
+  assert(
+    pyDeps.some((d) => d.from === pyA && d.to === pyB && d.type === 'call' && d.functionName === 'greet'),
+    'python run() -> helper.greet() call link',
+  );
+
+  // ASPX include typed + CodeBehind typed + method call
+  const page2 = path.join(dir, 'form.aspx');
+  const cs2 = path.join(dir, 'form.aspx.cs');
+  fs.writeFileSync(
+    page2,
+    `<%@ Page CodeBehind="form.aspx.cs" %>\n<% Save(); %>\n`,
+  );
+  fs.writeFileSync(
+    cs2,
+    `public class FormPage {\n  public void Save() {\n  }\n}\n`,
+  );
+  const formDeps = analyzeCrossFileDependencies([
+    { path: page2, content: fs.readFileSync(page2, 'utf8') },
+    { path: cs2, content: fs.readFileSync(cs2, 'utf8') },
+  ]);
+  assert(
+    formDeps.some((d) => d.from === page2 && d.to === cs2 && d.type === 'reference'),
+    'CodeBehind is a reference link',
+  );
+  assert(
+    formDeps.some((d) => d.from === page2 && d.to === cs2 && d.type === 'call' && /Save/i.test(d.functionName)),
+    'aspx Save() calls code-behind Save',
+  );
+  assert(
+    aspxDeps.some((d) => d.from === page && d.to === inc && d.type === 'include'),
+    'ASPX INCLUDE typed as include',
+  );
+
   try {
     fs.rmSync(dir, { recursive: true, force: true });
   } catch {
