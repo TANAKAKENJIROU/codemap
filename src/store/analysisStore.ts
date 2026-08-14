@@ -292,7 +292,26 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     }));
   },
 
-  setSelectedNode: (node) => set({ selectedNode: node }),
+  setSelectedNode: (node) => {
+    if (!node) {
+      set({ selectedNode: null });
+      return;
+    }
+    const extra = node as CodeBlock & { filePath?: string };
+    const rawPath = extra.filePath || extra.file || '';
+    const path = rawPath.includes('::') ? rawPath.split('::')[0] : rawPath;
+    const state = get();
+    const file = path ? state.files.find((f) => f.path === path) : undefined;
+    if (file && state.selectedFile?.path !== file.path) {
+      set({
+        selectedNode: node,
+        selectedFile: file,
+        codeStructure: file.codeStructure || [],
+      });
+      return;
+    }
+    set({ selectedNode: node });
+  },
 
   setSelectedData: (data) => set({ selectedData: data }),
 

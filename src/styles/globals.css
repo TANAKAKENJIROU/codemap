@@ -231,8 +231,30 @@ html.theme-light [data-ssi-include="1"] span {
   opacity: 1 !important;
 }
 
+.cm-source-full {
+  background: var(--cm-code-bg) !important;
+  scrollbar-color: #5b6b7c var(--cm-code-bg);
+}
+.cm-source-full::-webkit-scrollbar-track,
+.cm-source-full::-webkit-scrollbar-corner {
+  background: var(--cm-code-bg);
+}
+.cm-source-full::-webkit-scrollbar-thumb {
+  background: #4b5c6e;
+}
+.cm-source-full pre,
+.cm-source-full code,
+.cm-source-full table,
+.cm-source-full tbody,
+.cm-source-full tr,
+.cm-source-full td {
+  background-color: var(--cm-code-bg) !important;
+}
 .cm-source-full pre {
   margin: 0 !important;
-  min-height: 100%;
+  min-width: 100%;
   overflow: visible !important;
+}
+.cm-source-full [data-search-hit='1'] {
+  background-color: rgba(250, 204, 21, 0.28) !important;
 }

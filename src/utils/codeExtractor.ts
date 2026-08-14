@@ -1375,6 +1375,73 @@ const MARKUP_MAX_NODES = 5000;
 
 type MarkupMode = 'html' | 'xml' | 'aspx';
 
+type MarkupToken = {
+  index: number;
+  raw: string;
+  kind: 'comment' | 'pi' | 'cdata' | 'doctype' | 'aspx' | 'tag' | 'skip';
+  tagName?: string;
+};
+
+/** End index of `>` that actually closes the tag, ignoring `>` inside quotes. */
+function findQuotedTagClose(content: string, afterName: number): number {
+  let quote: string | null = null;
+  for (let i = afterName; i < content.length; i++) {
+    const ch = content[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '>') return i;
+  }
+  return -1;
+}
+
+function nextMarkupToken(content: string, from: number, mode: MarkupMode): MarkupToken | null {
+  const lt = content.indexOf('<', from);
+  if (lt < 0) return null;
+  const slice = content.slice(lt);
+
+  if (slice.startsWith('<!--')) {
+    const end = content.indexOf('-->', lt + 4);
+    const close = end < 0 ? content.length : end + 3;
+    return { index: lt, raw: content.slice(lt, close), kind: 'comment' };
+  }
+  if (mode !== 'html' && slice.startsWith('<?')) {
+    const end = content.indexOf('?>', lt + 2);
+    const close = end < 0 ? content.length : end + 2;
+    return { index: lt, raw: content.slice(lt, close), kind: 'pi' };
+  }
+  if (mode === 'xml' && slice.startsWith('<![CDATA[')) {
+    const end = content.indexOf(']]>', lt + 9);
+    const close = end < 0 ? content.length : end + 3;
+    return { index: lt, raw: content.slice(lt, close), kind: 'cdata' };
+  }
+  if (mode === 'xml' && /^<!DOCTYPE/i.test(slice)) {
+    const gt = content.indexOf('>', lt + 2);
+    const close = gt < 0 ? content.length : gt + 1;
+    return { index: lt, raw: content.slice(lt, close), kind: 'doctype' };
+  }
+  if (mode === 'aspx' && slice.startsWith('<%')) {
+    const end = content.indexOf('%>', lt + 2);
+    const close = end < 0 ? content.length : end + 2;
+    return { index: lt, raw: content.slice(lt, close), kind: 'aspx' };
+  }
+
+  const nameRe = /^<\/?([A-Za-z_][\w:.-]*)/;
+  const nm = slice.match(nameRe);
+  if (!nm) {
+    return { index: lt, raw: '<', kind: 'skip' };
+  }
+  const afterName = lt + nm[0].length;
+  const gt = findQuotedTagClose(content, afterName);
+  const close = gt < 0 ? Math.min(content.length, afterName) : gt + 1;
+  return { index: lt, raw: content.slice(lt, close), kind: 'tag', tagName: nm[1] };
+}
+
 function basenamePath(p: string): string {
   const parts = p.replace(/\\/g, '/').split('/');
   return parts[parts.length - 1] || p;
@@ -1602,14 +1669,6 @@ function extractMarkupStructure(
   const stack: Frame[] = [];
   let nodeCount = 0;
 
-  // Comments / PI / CDATA / ASPX blocks / tags
-  const re =
-    mode === 'aspx'
-      ? /<!--[\s\S]*?-->|<%[\s\S]*?%>|<\/?([A-Za-z][\w:.-]*)\b[^>]*>/g
-      : mode === 'xml'
-        ? /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<!DOCTYPE[\s\S]*?>|<\/?([A-Za-z_][\w:.-]*)\b[^>]*>/g
-        : /<!--[\s\S]*?-->|<\/?([A-Za-z][\w:-]*)\b[^>]*>/g;
-
   const attach = (block: CodeBlock) => {
     if (nodeCount >= MARKUP_MAX_NODES) return;
     nodeCount++;
@@ -1649,20 +1708,24 @@ function extractMarkupStructure(
     });
   };
 
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
+  let pos = 0;
+  while (pos < content.length) {
     if (nodeCount >= MARKUP_MAX_NODES) break;
-    const raw = m[0];
+    const tok = nextMarkupToken(content, pos, mode);
+    if (!tok) break;
+    pos = tok.index + Math.max(1, tok.raw.length);
+    if (tok.kind === 'skip') continue;
+    const raw = tok.raw;
 
     // HTML/XML comments ? surface #INCLUDE as real nodes (classic ASP)
-    if (raw.startsWith('<!--')) {
+    if (tok.kind === 'comment' || raw.startsWith('<!--')) {
       if (mode === 'aspx') {
         const inc = describeInclude(raw);
         if (inc) {
-          const startLine = lineAt(content, m.index);
-          const endLine = lineAt(content, m.index + raw.length - 1);
+          const startLine = lineAt(content, tok.index);
+          const endLine = lineAt(content, tok.index + raw.length - 1);
           attach({
-            id: `include-${startLine}-${m.index}`,
+            id: `include-${startLine}-${tok.index}`,
             type: 'code',
             name: inc,
             startLine,
@@ -1677,14 +1740,14 @@ function extractMarkupStructure(
       }
       continue;
     }
-    if (raw.startsWith('<?') || raw.startsWith('<![') || raw.startsWith('<!DOCTYPE')) {
+    if (tok.kind === 'pi' || tok.kind === 'cdata' || tok.kind === 'doctype' || raw.startsWith('<?') || raw.startsWith('<![') || raw.startsWith('<!DOCTYPE')) {
       continue;
     }
 
     // ASPX / classic ASP code islands
-    if (raw.startsWith('<%')) {
-      const startLine = lineAt(content, m.index);
-      const endLine = lineAt(content, m.index + raw.length - 1);
+    if (tok.kind === 'aspx' || raw.startsWith('<%')) {
+      const startLine = lineAt(content, tok.index);
+      const endLine = lineAt(content, tok.index + raw.length - 1);
       const desc = describeAspxIsland(raw, startLine);
       if (!desc || desc.skip) continue;
 
@@ -1697,7 +1760,7 @@ function extractMarkupStructure(
       }
 
       const block: CodeBlock = {
-        id: `aspx-block-${startLine}-${m.index}`,
+        id: `aspx-block-${startLine}-${tok.index}`,
         type: desc.type,
         name: desc.name,
         startLine,
@@ -1716,9 +1779,9 @@ function extractMarkupStructure(
       continue;
     }
 
-    const displayTag = m[1] || '';
+    const displayTag = tok.tagName || '';
     const tagKey = mode === 'xml' ? displayTag : displayTag.toLowerCase();
-    const startLine = lineAt(content, m.index);
+    const startLine = lineAt(content, tok.index);
 
     if (raw.startsWith('</')) {
       while (stack.length) {
@@ -1734,7 +1797,8 @@ function extractMarkupStructure(
 
     const selfClosing =
       /\/>$/.test(raw) || (mode !== 'xml' && HTML_VOID.has(tagKey.toLowerCase()));
-    const id = `tag-${tagKey}-${startLine}-${m.index}`;
+    const endLine = lineAt(content, tok.index + Math.max(0, raw.length - 1));
+    const id = `tag-${tagKey}-${startLine}-${tok.index}`;
     const attrSuffix = markupLabelAttrs(raw, mode);
 
     if (selfClosing) {
@@ -1744,9 +1808,9 @@ function extractMarkupStructure(
         type: 'code',
         name,
         startLine,
-        endLine: startLine,
+        endLine,
         signature: raw.replace(/\s+/g, ' ').slice(0, 80),
-        body: lines[startLine - 1] || raw,
+        body: extractBlockCode(lines, startLine, endLine),
         children: [],
         file: filePath,
         language,

@@ -545,6 +545,44 @@ section('XML element outline (real spans + full body)');
   assert(isCodeDataFormat('xml'), 'xml is code-structure format');
 }
 
+section('XML node source stays inside its own element');
+{
+  const xml = `<?xml version="1.0"?>
+<root>
+  <Info>
+    <note>hello-info</note>
+  </Info>
+  <ConditionReferences>
+    <target desc="value > 0" name="SearchTarget"/>
+    <target name="SearchValue"/>
+  </ConditionReferences>
+</root>
+`;
+  const blocks = extractCodeStructure(xml, 'C:/app/config.xml', 'xml');
+  let info: CodeBlock | undefined;
+  let target: CodeBlock | undefined;
+  const walk = (nodes: CodeBlock[]) => {
+    for (const b of nodes) {
+      if (/^<Info>/i.test(b.name)) info = b;
+      if (/SearchTarget/i.test(b.name)) target = b;
+      if (b.children) walk(b.children);
+    }
+  };
+  walk(blocks);
+  assert(!!info, 'xml <Info> node found');
+  assert(!!target, 'xml <target SearchTarget> node found');
+  const infoSrc = resolveNodeFullSource(info!, xml);
+  assert(infoSrc.text.includes('<Info>'), 'Info source has opening tag');
+  assert(infoSrc.text.includes('hello-info'), 'Info source has its child text');
+  assert(!infoSrc.text.includes('ConditionReferences'), 'Info source excludes sibling section');
+  assert(!infoSrc.text.includes('SearchTarget'), 'Info source excludes later targets');
+  const tgtSrc = resolveNodeFullSource(target!, xml);
+  assert(tgtSrc.text.includes('SearchTarget'), 'target source has SearchTarget');
+  assert(tgtSrc.text.includes('value > 0'), 'target source keeps quoted greater-than');
+  assert(!tgtSrc.text.includes('hello-info'), 'target source excludes Info content');
+  assert(!tgtSrc.text.includes('SearchValue'), 'target source excludes sibling target');
+}
+
 /* -------------------- Full source includes comment above -------------------- */
 section('Details source includes comment above node');
 {

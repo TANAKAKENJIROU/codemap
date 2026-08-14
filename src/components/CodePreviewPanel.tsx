@@ -64,6 +64,13 @@ function resolveFilePath(blockFile: string | undefined, selectedPath: string | u
   return blockFile.includes('::') ? blockFile.split('::')[0] : blockFile;
 }
 
+function nodeFilePath(block: CodeBlock): string {
+  const extra = block as CodeBlock & { filePath?: string };
+  const raw = extra.filePath || extra.file || '';
+  if (!raw) return '';
+  return raw.includes('::') ? raw.split('::')[0] : raw;
+}
+
 function nodeMatchesSearch(block: CodeBlock, nodeId: string, filePath: string): boolean {
   if (!nodeId) return false;
   const raw = nodeId.includes('::') ? nodeId.split('::').slice(1).join('::') : nodeId;
@@ -74,8 +81,16 @@ function nodeMatchesSearch(block: CodeBlock, nodeId: string, filePath: string): 
 }
 
 const CodePreviewPanel: React.FC = () => {
-  const { selectedNode, selectedFile, selectedData, updateNodeBody, replaceFileContent } =
-    useAnalysisStore();
+  const {
+    selectedNode,
+    selectedFile,
+    selectedData,
+    files,
+    setSelectedNode,
+    crossFileDependencies,
+    updateNodeBody,
+    replaceFileContent,
+  } = useAnalysisStore();
   const { clear, query, matches, currentMatchIndex } = useSearchStore();
   const [searchOpen, setSearchOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -117,30 +132,35 @@ const CodePreviewPanel: React.FC = () => {
   const block = isCodeBlock(selectedNode) ? selectedNode : null;
   const diagramNode = !block && selectedNode ? (selectedNode as DiagramNode) : null;
 
+  const sourceFile = useMemo(() => {
+    if (!block) return selectedFile;
+    const p = nodeFilePath(block) || selectedFile?.path || '';
+    return files.find((f) => f.path === p) || selectedFile;
+  }, [block, files, selectedFile]);
+
   const sourceInfo = useMemo(() => {
     if (!block) return { text: '', startLine: 1, endLine: 1 };
-    return resolveNodeFullSource(block, selectedFile?.content);
-  }, [block, selectedFile?.content]);
+    return resolveNodeFullSource(block, sourceFile?.content);
+  }, [block, sourceFile?.content]);
   const fullSource = sourceInfo.text;
   const sourceStartLine = sourceInfo.startLine;
 
   const prismLang = useMemo(
     () =>
       detectLanguage(
-        selectedFile?.path || String(block?.file || ''),
-        selectedFile?.format,
+        sourceFile?.path || selectedFile?.path || String(block?.file || ''),
+        sourceFile?.format || selectedFile?.format,
         block?.language,
       ),
-    [selectedFile?.path, selectedFile?.format, block?.file, block?.language],
+    [sourceFile?.path, sourceFile?.format, selectedFile?.path, selectedFile?.format, block?.file, block?.language],
   );
 
   const currentMatch = matches[currentMatchIndex] || null;
   const searchHit = useMemo(() => {
     if (!block || !currentMatch || !query.trim()) return null;
-    const filePath = selectedFile?.path || '';
+    const filePath = sourceFile?.path || selectedFile?.path || '';
     if (currentMatch.filePath && filePath && currentMatch.filePath !== filePath) {
-      // still allow if block.file matches
-      if (resolveFilePath(block.file, filePath) !== currentMatch.filePath) return null;
+      if (nodeFilePath(block) !== currentMatch.filePath) return null;
     }
     const inNode = nodeMatchesSearch(block, currentMatch.nodeId, filePath);
     const inRange =
@@ -151,7 +171,7 @@ const CodePreviewPanel: React.FC = () => {
       column: currentMatch.column || 0,
       query: query.trim(),
     };
-  }, [block, currentMatch, query, selectedFile?.path]);
+  }, [block, currentMatch, query, sourceFile?.path, selectedFile?.path]);
 
   useEffect(() => {
     setEditing(false);
@@ -172,6 +192,27 @@ const CodePreviewPanel: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [searchHit?.lineNumber, searchHit?.query, block?.id, editing, currentMatchIndex]);
 
+  const relatedDeps = block
+    ? crossFileDependencies.filter((d) => {
+        const filePath = nodeFilePath(block) || sourceFile?.path || selectedFile?.path;
+        const sameFile = d.from === filePath || d.to === filePath;
+        if (!sameFile) return false;
+        if (d.type === 'call') {
+          return (
+            d.fromFunction === block.name ||
+            d.functionName === block.name ||
+            (block.calls || []).includes(d.functionName) ||
+            (block.calls || []).some((c) => d.functionName.endsWith(c) || c === d.functionName.split('.').pop())
+          );
+        }
+        return (
+          (block.calls || []).includes(d.functionName) ||
+          d.functionName === block.name ||
+          fullSource.includes(d.functionName)
+        );
+      })
+    : [];
+
   const onSearchResize = (delta: number) => {
     setSearchH((h) => {
       const next = Math.min(520, Math.max(120, h - delta));
@@ -184,7 +225,7 @@ const CodePreviewPanel: React.FC = () => {
     });
   };
 
-  const canEdit = !!block && !!selectedFile;
+  const canEdit = !!block && !!sourceFile;
   const [isLight, setIsLight] = useState(() => getStoredTheme() === 'light');
 
   useEffect(() => {
@@ -198,16 +239,16 @@ const CodePreviewPanel: React.FC = () => {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const saveEdit = async () => {
-    if (!block || !selectedFile) return;
+    if (!block || !sourceFile) return;
     setSaving(true);
     setSaveError(null);
     const panelTop = panelScrollRef.current?.scrollTop ?? 0;
     const sourceTop = sourceScrollRef.current?.scrollTop ?? 0;
     pendingScrollRestore.current = { panel: panelTop, source: sourceTop };
     try {
-      const path = resolveFilePath(String(block.file || ''), selectedFile.path) || selectedFile.path;
+      const path = nodeFilePath(block) || sourceFile.path;
       const id = block.id || '';
-      const isDataFmt = selectedFile.format === 'json' || selectedFile.format === 'yaml';
+      const isDataFmt = sourceFile.format === 'json' || sourceFile.format === 'yaml';
       if (!isDataFmt && (!block.startLine || !block.endLine)) {
         setSaveError('Cannot save: missing line range on node');
         pendingScrollRestore.current = null;
@@ -349,10 +390,7 @@ const CodePreviewPanel: React.FC = () => {
         </div>
       </div>
 
-      <div
-        className={`flex-1 min-h-0 ${block ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'}`}
-        ref={panelScrollRef}
-      >
+      <div className="flex-1 min-h-0 overflow-y-auto" ref={panelScrollRef}>
         {!selectedNode && !selectedFile && (
           <div className="flex items-center justify-center text-gray-500 text-sm p-6 text-center h-full">
             Click a function on the fishbone
@@ -395,10 +433,80 @@ const CodePreviewPanel: React.FC = () => {
         )}
 
         {block && (
-          <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          <div className="flex flex-col">
+            <div className="p-3 space-y-3">
+              <div
+                className="rounded-lg p-3 space-y-1 border"
+                style={{
+                  background: `${isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type)}22`,
+                  borderColor: `${isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type)}66`,
+                }}
+              >
+                <p
+                  className="text-[10px] font-bold uppercase"
+                  style={{ color: isIncludeNode(block) ? '#38bdf8' : getBlockColor(block.type) }}
+                >
+                  {isIncludeNode(block) ? 'include' : block.type}
+                </p>
+                <p className="text-sm font-semibold text-white break-all">{block.name}</p>
+                <p className="text-[10px] text-gray-400">
+                  L{block.startLine}-{block.endLine}
+                  {block.file || sourceFile?.path
+                    ? ` | ${String(block.file || sourceFile?.path).split(/[\\/]/).pop()}`
+                    : ''}
+                </p>
+                {block.signature && (
+                  <p className="text-[11px] text-emerald-300 break-all mt-1">{block.signature}</p>
+                )}
+              </div>
+
+              {block.comment && (
+                <div className="rounded-lg border border-violet-700/50 bg-violet-950/40 p-3">
+                  <p className="text-[10px] font-bold text-violet-300 mb-1">COMMENT</p>
+                  <p className="text-[12px] text-violet-50 whitespace-pre-wrap leading-relaxed">{block.comment}</p>
+                </div>
+              )}
+
+              {relatedDeps.length > 0 && (
+                <div className="rounded-lg border border-amber-700/40 bg-amber-950/20 p-3 space-y-1">
+                  <p className="text-[10px] font-bold text-amber-300">CROSS-FILE</p>
+                  {relatedDeps.map((d, i) => (
+                    <p key={i} className="text-[10px] text-gray-300">
+                      {d.type === 'call' && d.fromFunction
+                        ? `${d.fromFunction} -> ${d.functionName}`
+                        : `${d.functionName}()`}{' '}
+                      | {d.from.split(/[\\/]/).pop()} {'->'} {d.to.split(/[\\/]/).pop()}
+                      <span className="text-gray-500"> ({d.type})</span>
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {block.children && block.children.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[10px] text-gray-500 font-semibold">NESTED</p>
+                  {block.children.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelectedNode(c)}
+                      className={`block w-full text-left px-2 py-1 text-[11px] rounded hover:bg-gray-800 ${
+                        isIncludeNode(c) ? 'text-sky-200 font-medium' : 'text-blue-300'
+                      }`}
+                    >
+                      {c.name}{' '}
+                      <span className="text-gray-500">
+                        L{c.startLine}-{c.endLine}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {(fullSource !== '' || editing || (block.startLine > 0 && block.endLine > 0)) && (
               editing ? (
-                <div className="flex-1 min-h-0 overflow-auto" ref={sourceScrollRef}>
+                <div className="px-3 pb-3" ref={sourceScrollRef}>
                   <CodeEditorSurface
                     value={draft}
                     onChange={setDraft}
@@ -406,47 +514,54 @@ const CodePreviewPanel: React.FC = () => {
                     language={prismLang}
                     startingLineNumber={sourceStartLine}
                     isLight={isLight}
-                    minHeight={160}
+                    minHeight={220}
                   />
                 </div>
               ) : (
-                <div className="flex-1 min-h-0 overflow-auto cm-source-full" ref={sourceScrollRef}>
-                  <SyntaxHighlighter
-                    language={prismLang}
-                    style={isLight ? oneLight : oneDark}
-                    showLineNumbers
-                    startingLineNumber={sourceStartLine}
-                    wrapLines
-                    lineProps={(lineNumber: number) => {
-                      const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
-                      const lineText =
-                        fullSource.split(/\r?\n/)[lineNumber - sourceStartLine] || '';
-                      const include = isActiveIncludeLine(lineText);
-                      return {
-                        'data-search-hit': isHit ? '1' : undefined,
-                        'data-ssi-include': include ? '1' : undefined,
-                        className: include ? 'cm-ssi-include' : undefined,
-                        style: {
-                          display: 'block',
-                          backgroundColor: isHit ? 'rgba(250, 204, 21, 0.28)' : undefined,
-                          boxShadow: isHit ? 'inset 3px 0 0 #fbbf24' : undefined,
-                        },
-                      };
-                    }}
-                    customStyle={{
-                      margin: 0,
-                      padding: '10px 0',
-                      fontSize: '13px',
-                      lineHeight: '1.55',
-                      fontFamily: FONT,
-                      backgroundColor: 'var(--cm-code-bg)',
-                      minHeight: '100%',
-                      overflow: 'visible',
-                    }}
-                    codeTagProps={{ style: { fontFamily: 'var(--font-code)' } }}
+                <div className="px-3 pb-3">
+                  <div
+                    className="rounded-lg border border-gray-700 overflow-x-auto cm-source-full"
+                    ref={sourceScrollRef}
+                    style={{ background: 'var(--cm-code-bg)' }}
                   >
-                    {fullSource || ' '}
-                  </SyntaxHighlighter>
+                    <SyntaxHighlighter
+                      language={prismLang}
+                      style={isLight ? oneLight : oneDark}
+                      showLineNumbers
+                      startingLineNumber={sourceStartLine}
+                      wrapLines
+                      lineProps={(lineNumber: number) => {
+                        const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
+                        const lineText =
+                          fullSource.split(/\r?\n/)[lineNumber - sourceStartLine] || '';
+                        const include = isActiveIncludeLine(lineText);
+                        return {
+                          'data-search-hit': isHit ? '1' : undefined,
+                          'data-ssi-include': include ? '1' : undefined,
+                          className: include ? 'cm-ssi-include' : undefined,
+                          style: {
+                            display: 'block',
+                            width: 'max-content',
+                            minWidth: '100%',
+                            backgroundColor: isHit ? 'rgba(250, 204, 21, 0.28)' : 'transparent',
+                            boxShadow: isHit ? 'inset 3px 0 0 #fbbf24' : undefined,
+                          },
+                        };
+                      }}
+                      customStyle={{
+                        margin: 0,
+                        padding: '10px 0',
+                        fontSize: '13px',
+                        lineHeight: '1.55',
+                        fontFamily: FONT,
+                        backgroundColor: 'var(--cm-code-bg)',
+                        overflow: 'visible',
+                      }}
+                      codeTagProps={{ style: { fontFamily: 'var(--font-code)', background: 'transparent' } }}
+                    >
+                      {fullSource || ' '}
+                    </SyntaxHighlighter>
+                  </div>
                 </div>
               )
             )}
