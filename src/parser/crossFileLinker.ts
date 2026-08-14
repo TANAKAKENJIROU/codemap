@@ -2,6 +2,8 @@ import { CodeBlock, extractCodeStructure } from '../utils/codeExtractor';
 
 export type DependencyKind = 'import' | 'include' | 'call' | 'resource' | 'reference';
 
+export type MissingReason = 'inactive_target' | 'path_unresolved' | 'no_path_link';
+
 export interface FileDependency {
   from: string;
   to: string;
@@ -14,6 +16,7 @@ export interface FileDependency {
   definedLine?: number;
   type: DependencyKind;
   status: 'resolved' | 'missing';
+  reason?: MissingReason;
 }
 
 function norm(p: string): string {
@@ -161,7 +164,7 @@ function collectCssUrls(content: string, out: PathHit[]) {
   }
 }
 
-function collectPythonModules(content: string, fromFile: string, loadedPaths: string[], out: PathHit[]) {
+function collectPythonModules(content: string, fromFile: string, searchPaths: string[], out: PathHit[]) {
   const fromRe = /\bfrom\s+(\.*[\w.]+)\s+import\b/g;
   const importRe = /\bimport\s+(\.*[\w.]+)/g;
   const addMod = (mod: string, index: number) => {
@@ -173,15 +176,13 @@ function collectPythonModules(content: string, fromFile: string, loadedPaths: st
     }
     const guesses = [`${dotted}.py`, `${dotted}/__init__.py`, dotted];
     for (const g of guesses) {
-      if (resolvePathReference(mod.startsWith('.') ? mod.replace(/\./g, '/') : g, fromFile, loadedPaths)) {
-        pushHit(out, mod.startsWith('.') ? mod.replace(/\./g, '/') : g, index, 'import');
+      const spec = mod.startsWith('.') ? mod.replace(/\./g, '/') : g;
+      if (resolvePathReference(spec, fromFile, searchPaths)) {
+        pushHit(out, spec, index, 'import');
         return;
       }
     }
-    // same-folder module name
-    if (!mod.includes('.') || mod.startsWith('.')) {
-      pushHit(out, dotted.endsWith('.py') ? dotted : `${dotted}.py`, index, 'import');
-    }
+    pushHit(out, dotted.endsWith('.py') ? dotted : `${dotted}.py`, index, 'import');
   };
   let m: RegExpExecArray | null;
   while ((m = fromRe.exec(content)) !== null) addMod(m[1], m.index);
@@ -196,6 +197,7 @@ function collectPathRefs(
 ): PathHit[] {
   const refs: PathHit[] = [];
   const patterns: Array<{ re: RegExp; kind: PathHit['kind'] }> = [
+    { re: /\bimport\s+['"]([^'"]+)['"]/g, kind: 'import' },
     { re: /\bimport\s+(?:type\s+)?(?:[\w*\s{},]+)\s+from\s+['"]([^'"]+)['"]/g, kind: 'import' },
     { re: /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g, kind: 'import' },
     { re: /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g, kind: 'import' },
@@ -326,12 +328,16 @@ function extractCallNames(code: string): string[] {
  * Cross-file links:
  * 1) Path refs (import/require/INCLUDE/resource/...) with caller node + target file root
  * 2) If A->B path link exists AND A calls a function/class exported by B -> type 'call'
+ * Unresolved refs are kept as status: 'missing' with a reason (inactive / path / no path-link).
  */
 export function analyzeCrossFileDependencies(
   files: Array<{ path: string; content: string }>,
+  options?: { inactiveFiles?: Array<{ path: string; content?: string }> },
 ): FileDependency[] {
-  if (files.length < 2) return [];
+  if (!files.length) return [];
   const loadedPaths = files.map((f) => f.path);
+  const inactivePaths = (options?.inactiveFiles || []).map((f) => f.path).filter((p) => !loadedPaths.includes(p));
+  const searchPaths = [...loadedPaths, ...inactivePaths];
   const dependencies: FileDependency[] = [];
   const seen = new Set<string>();
   const structures = new Map<string, CodeBlock[]>();
@@ -343,37 +349,43 @@ export function analyzeCrossFileDependencies(
   for (const file of files) {
     const structure = structures.get(file.path) || [];
     const fileRoot = structure.find((b) => b.type === 'file') || structure[0];
-    for (const { ref, index, kind } of collectPathRefs(file.content, file.path, loadedPaths)) {
-      const target = resolvePathReference(ref, file.path, loadedPaths);
-      if (!target) continue;
+    for (const { ref, index, kind } of collectPathRefs(file.content, file.path, searchPaths)) {
       const lineNumber = lineAt(file.content, index);
       const caller = findInnermostAtLine(structure, lineNumber);
-      const targetStruct = structures.get(target) || [];
-      const targetRoot = targetStruct.find((b) => b.type === 'file') || targetStruct[0];
-      const key = `${file.path}|${target}|${kind}|${norm(ref)}|${lineNumber}`;
+      const activeTarget = resolvePathReference(ref, file.path, loadedPaths);
+      const inactiveTarget = activeTarget ? null : resolvePathReference(ref, file.path, inactivePaths);
+      const target = activeTarget || inactiveTarget;
+      const missing: MissingReason | undefined = activeTarget
+        ? undefined
+        : inactiveTarget
+          ? 'inactive_target'
+          : 'path_unresolved';
+      const key = `${file.path}|${target || ref}|${kind}|${norm(ref)}|${lineNumber}|${missing || 'ok'}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      const targetStruct = target ? structures.get(target) || [] : [];
+      const targetRoot = targetStruct.find((b) => b.type === 'file') || targetStruct[0];
       dependencies.push({
         from: file.path,
-        to: target,
+        to: target || ref,
         functionName: ref,
         fromFunction: caller?.name,
         fromNodeId: caller?.id,
-        toNodeId: targetRoot?.id || fileRoot?.id,
+        toNodeId: missing ? undefined : targetRoot?.id || fileRoot?.id,
         lineNumber,
-        definedLine: targetRoot?.startLine || 1,
+        definedLine: missing ? undefined : targetRoot?.startLine || 1,
         type: kind,
-        status: 'resolved',
+        status: missing ? 'missing' : 'resolved',
+        reason: missing,
       });
     }
   }
 
   const linkedPairs = new Set(
     dependencies
-      .filter((d) => d.type !== 'call')
+      .filter((d) => d.type !== 'call' && d.status === 'resolved')
       .map((d) => `${d.from}|${d.to}`),
   );
-  if (!linkedPairs.size) return dependencies;
 
   type ExportHit = {
     filePath: string;
@@ -423,10 +435,26 @@ export function analyzeCrossFileDependencies(
           if (!targets) continue;
           for (const t of targets) {
             if (t.filePath === file.path) continue;
-            if (!linkedPairs.has(`${file.path}|${t.filePath}`)) continue;
-            const key = `${file.path}|${t.filePath}|call|${call}|${b.id}|${b.startLine}`;
+            const hasPath = linkedPairs.has(`${file.path}|${t.filePath}`);
+            const key = `${file.path}|${t.filePath}|call|${call}|${b.id}|${b.startLine}|${hasPath ? 'ok' : 'nopath'}`;
             if (seen.has(key)) continue;
             seen.add(key);
+            if (!hasPath) {
+              dependencies.push({
+                from: file.path,
+                to: t.filePath,
+                functionName: t.fullName || call,
+                fromFunction: b.name,
+                fromNodeId: b.id,
+                toNodeId: undefined,
+                lineNumber: b.startLine,
+                definedLine: t.lineNumber,
+                type: 'call',
+                status: 'missing',
+                reason: 'no_path_link',
+              });
+              continue;
+            }
             const defNode = findExportNode(structures.get(t.filePath) || [], t.fullName, t.lineNumber);
             dependencies.push({
               from: file.path,
@@ -457,7 +485,7 @@ export function annotateExternalCalls(
   deps: FileDependency[],
   currentFile: string,
 ): CodeBlock[] {
-  const outgoing = deps.filter((d) => d.from === currentFile);
+  const outgoing = deps.filter((d) => d.from === currentFile && d.status === 'resolved');
   const externalNames = new Set(outgoing.map((d) => d.functionName));
   const callerIds = new Set(outgoing.map((d) => d.fromNodeId).filter(Boolean) as string[]);
 
@@ -487,4 +515,42 @@ export function dependencyLabel(dep: FileDependency): string {
   if (dep.type === 'resource') return dest;
   if (dep.type === 'reference') return dest;
   return dest;
+}
+
+export function missingReasonLabel(reason?: MissingReason): string {
+  switch (reason) {
+    case 'inactive_target':
+      return 'file loaded but not checked';
+    case 'path_unresolved':
+      return 'path not found';
+    case 'no_path_link':
+      return 'no import/include path';
+    default:
+      return 'unresolved';
+  }
+}
+
+export function summarizeCrossFileLinks(deps: FileDependency[]): {
+  resolved: number;
+  missing: number;
+  inactive: number;
+  pathUnresolved: number;
+  noPathLink: number;
+} {
+  let resolved = 0;
+  let missing = 0;
+  let inactive = 0;
+  let pathUnresolved = 0;
+  let noPathLink = 0;
+  for (const d of deps) {
+    if (d.status === 'resolved') {
+      resolved += 1;
+      continue;
+    }
+    missing += 1;
+    if (d.reason === 'inactive_target') inactive += 1;
+    else if (d.reason === 'path_unresolved') pathUnresolved += 1;
+    else if (d.reason === 'no_path_link') noPathLink += 1;
+  }
+  return { resolved, missing, inactive, pathUnresolved, noPathLink };
 }

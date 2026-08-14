@@ -89,8 +89,45 @@ async function buildSelectedData(
 
 function rebuildDeps(files: CodeFile[]): FileDependency[] {
   const active = files.filter((f) => f.active);
-  if (active.length < 2) return [];
-  return analyzeCrossFileDependencies(active.map((f) => ({ path: f.path, content: f.content })));
+  if (!active.length) return [];
+  const inactive = files.filter((f) => !f.active);
+  return analyzeCrossFileDependencies(
+    active.map((f) => ({ path: f.path, content: f.content })),
+    { inactiveFiles: inactive.map((f) => ({ path: f.path, content: f.content })) },
+  );
+}
+
+/** After save/reparse, keep the same node: exact id, then unique translated range, then unique name. */
+export function resolveNodeAfterReparse(
+  blocks: CodeBlock[],
+  rawId: string,
+  opts: { startLine?: number; endLine?: number; name?: string } = {},
+): CodeBlock | null {
+  const all: CodeBlock[] = [];
+  const walk = (list: CodeBlock[]) => {
+    for (const b of list) {
+      all.push(b);
+      if (b.children?.length) walk(b.children);
+    }
+  };
+  walk(blocks);
+
+  const idHit = all.find((b) => b.id === rawId);
+  if (idHit) return idHit;
+
+  if (opts.startLine && opts.endLine) {
+    const rangeHits = all.filter((b) => b.startLine === opts.startLine && b.endLine === opts.endLine);
+    if (rangeHits.length === 1) return rangeHits[0];
+  }
+  if (opts.startLine) {
+    const startHits = all.filter((b) => b.startLine === opts.startLine);
+    if (startHits.length === 1) return startHits[0];
+  }
+  if (opts.name) {
+    const nameHits = all.filter((b) => b.name === opts.name);
+    if (nameHits.length === 1) return nameHits[0];
+  }
+  return null;
 }
 
 export const useAnalysisStore = create<AnalysisState>((set, get) => ({
@@ -630,21 +667,15 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       ? annotateExternalCalls(codeStructure, deps, nextPath)
       : [];
 
-    const findUpdated = (blocks: CodeBlock[]): CodeBlock | null => {
-      for (const b of blocks) {
-        if (b.id === rawId || (blockName && b.name === blockName) || (startLine && b.startLine === startLine)) {
-          return b;
-        }
-        if (b.children) {
-          const hit = findUpdated(b.children);
-          if (hit) return hit;
-        }
-      }
-      return null;
-    };
-
-    const updatedNode = annotated.length ? findUpdated(annotated) : null;
     const lineDelta = treatedAsFullFile ? 0 : newLines.length - (end - start);
+    const translatedEnd = endLine ? endLine + lineDelta : undefined;
+    const updatedNode = annotated.length
+      ? resolveNodeAfterReparse(annotated, rawId, {
+          startLine,
+          endLine: translatedEnd,
+          name: blockName,
+        })
+      : null;
     const updated: CodeFile = {
       ...file,
       path: nextPath,

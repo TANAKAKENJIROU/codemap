@@ -9,10 +9,12 @@ import { detectEncoding, decodeBytes, encodeText } from '../electron/encoding';
 import {
   analyzeCrossFileDependencies,
   resolvePathReference,
+  summarizeCrossFileLinks,
 } from '../src/parser/crossFileLinker';
 import { extractCodeStructure, CodeBlock, detectExtractLanguage, resolveNodeFullSource } from '../src/utils/codeExtractor';
 import { prettyPrintContent } from '../src/utils/prettyPrint';
 import { detectFormat, isCodeDataFormat } from '../src/parser/formatParser';
+import { resolveNodeAfterReparse } from '../src/store/analysisStore';
 
 const fixtures = path.join(__dirname, '../test-fixtures');
 const root = path.join(__dirname, '..');
@@ -120,8 +122,12 @@ section('Cross-file strict path links');
     'a.ts use() -> b.ts foo() call link when import exists',
   );
   assert(
-    !deps.some((d) => d.from === a && d.to === c),
-    'a.ts must NOT link to c.ts (only shared call name, no path)',
+    !deps.some((d) => d.from === a && d.to === c && d.status === 'resolved'),
+    'a.ts must NOT draw a resolved link to c.ts (only shared call name, no path)',
+  );
+  assert(
+    deps.some((d) => d.from === a && d.to === c && d.status === 'missing' && d.reason === 'no_path_link'),
+    'a.ts helper() without import is diagnosed as no_path_link',
   );
 
   // ASPX include
@@ -526,6 +532,104 @@ section('Node body splice (save semantics)');
   ].join('\n');
   assert(fnext.includes('return 42'), 'prefixed-id save splice updates body');
   assert(fnext.startsWith('// header'), 'header comment preserved outside node');
+}
+
+/* -------------------- Stable selection after reparse -------------------- */
+section('Selection stable after save / reparse');
+{
+  const src = [
+    'function keep() {',
+    '  return 1;',
+    '}',
+    'function twin() {',
+    '  return 2;',
+    '}',
+    'function twin() {',
+    '  return 3;',
+    '}',
+  ].join('\n');
+  const filePath = 'C:/proj/dup.ts';
+  const before = extractCodeStructure(src, filePath, 'ts');
+  const nodes: CodeBlock[] = [];
+  walkBlocks(before, (b) => nodes.push(b));
+  const keep = nodes.find((b) => b.name === 'keep');
+  const twins = nodes.filter((b) => b.name === 'twin' && b.type === 'function');
+  assert(!!keep, 'keep() extracted');
+  assert(twins.length === 2, 'two twin() functions extracted');
+
+  const extra = 'function keep() {\n  return 1;\n  return 1;\n}';
+  const lines = src.split('\n');
+  const spliced = [...lines.slice(0, keep!.startLine - 1), ...extra.split('\n'), ...lines.slice(keep!.endLine)].join('\n');
+  const after = extractCodeStructure(spliced, filePath, 'ts');
+  const lineDelta = extra.split('\n').length - (keep!.endLine - keep!.startLine + 1);
+
+  const byId = resolveNodeAfterReparse(after, keep!.id, {
+    startLine: keep!.startLine,
+    endLine: keep!.endLine + lineDelta,
+    name: 'keep',
+  });
+  assert(byId?.name === 'keep' && byId.id === keep!.id, 'save keeps the same node by id after line delta');
+
+  const firstTwin = resolveNodeAfterReparse(after, twins[0].id, {
+    startLine: twins[0].startLine + lineDelta,
+    endLine: twins[0].endLine + lineDelta,
+    name: 'twin',
+  });
+  assert(firstTwin?.id === twins[0].id || firstTwin?.startLine === twins[0].startLine + lineDelta, 'duplicate name uses id/range, not first name match');
+
+  const nameOnly = resolveNodeAfterReparse(after, 'missing-id', { name: 'twin' });
+  assert(nameOnly === null, 'ambiguous duplicate name does not steal selection');
+}
+
+/* -------------------- Cross-file diagnostics -------------------- */
+section('Cross-file missing / active / path diagnostics');
+{
+  const dir = path.join(root, 'tmp-reg-diag');
+  fs.mkdirSync(dir, { recursive: true });
+  const a = path.join(dir, 'a.ts');
+  const b = path.join(dir, 'b.ts');
+  const c = path.join(dir, 'c.ts');
+  fs.writeFileSync(a, `import { foo } from './b';\nimport './b';\nimport { missing } from './nope';\nexport function use() { foo(); helper(); }\n`);
+  fs.writeFileSync(b, `export function foo() { return 1; }\n`);
+  fs.writeFileSync(c, `export function helper() { return 2; }\n`);
+
+  const activeOnly = analyzeCrossFileDependencies(
+    [
+      { path: a, content: fs.readFileSync(a, 'utf8') },
+      { path: c, content: fs.readFileSync(c, 'utf8') },
+    ],
+    { inactiveFiles: [{ path: b, content: fs.readFileSync(b, 'utf8') }] },
+  );
+  assert(
+    activeOnly.some((d) => d.from === a && d.to === b && d.status === 'missing' && d.reason === 'inactive_target'),
+    'import of unchecked file is inactive_target',
+  );
+  assert(
+    activeOnly.some((d) => d.status === 'missing' && d.reason === 'path_unresolved' && String(d.functionName).includes('nope')),
+    'missing module path is path_unresolved',
+  );
+  assert(
+    activeOnly.some((d) => d.from === a && d.to === c && d.status === 'missing' && d.reason === 'no_path_link'),
+    'same-named helper without import is no_path_link',
+  );
+
+  const side = analyzeCrossFileDependencies([
+    { path: a, content: fs.readFileSync(a, 'utf8') },
+    { path: b, content: fs.readFileSync(b, 'utf8') },
+  ]);
+  assert(
+    side.some((d) => d.from === a && d.to === b && d.type === 'import' && d.status === 'resolved' && d.functionName.includes('./b')),
+    'side-effect import ./b resolves',
+  );
+  const summary = summarizeCrossFileLinks(side);
+  assert(summary.resolved >= 2, 'resolved import + call counted');
+  assert(side.some((d) => d.status === 'missing' && d.reason === 'path_unresolved'), 'unresolved ./nope still reported');
+
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
 }
 
 /* -------------------- Python extract -------------------- */

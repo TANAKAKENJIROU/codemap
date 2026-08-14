@@ -1,6 +1,6 @@
 {
   "name": "codemap",
-  "version": "3.2.37",
+  "version": "3.2.38",
   "productName": "CodeMap",
   "description": "Visualize code structure, cross-file links, and multi-format data - 100% offline",
   "main": "dist/electron/main.js",
@@ -23,7 +23,7 @@
     "clean:release": "node scripts/clean-release.cjs",
     "test:smoke": "node scripts/smoke-test.cjs",
     "test:regression": "npx --yes tsx scripts/regression-test.ts",
-    "test:all": "npm run test:smoke && npm run test:regression && npm run build:electron && npm run build:renderer"
+    "test:all": "npm run test:smoke && npm run test:regression && npm run build:electron && npm run build:renderer && node -e \"const fs=require('fs');const js=fs.readdirSync('dist/renderer').filter(f=>f.endsWith('.js')&&!f.endsWith('.map'));if(!js.includes('bundle.js')||js.length<2){console.error('split chunks missing',js);process.exit(1)}console.log('renderer chunks:',js.join(', '));\""
   },
   "build": {
     "appId": "com.codemap.app",

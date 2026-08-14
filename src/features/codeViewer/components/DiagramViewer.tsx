@@ -9,7 +9,7 @@ import {
   estimateDataNodeWidth,
 } from '../../../utils/diagramGenerator';
 import { CodeBlock, getBlockColor } from '../../../utils/codeExtractor';
-import { FileDependency, dependencyLabel, DependencyKind } from '../../../parser/crossFileLinker';
+import { FileDependency, dependencyLabel, DependencyKind, summarizeCrossFileLinks } from '../../../parser/crossFileLinker';
 import { buildFileStructure } from '../../../utils/fileStructure';
 import { isCodeDataFormat } from '../../../parser/formatParser';
 import { useDiagramState } from '../hooks/useDiagramState';
@@ -365,6 +365,7 @@ const DiagramViewer: React.FC = () => {
   const [structureMap, setStructureMap] = useState<Map<string, CodeBlock>>(() => new Map());
   const [forceLarge, setForceLarge] = useState(false);
   const seededKey = useRef('');
+  const cameraSeed = useRef('');
   const [transform, setTransform] = useState({ x: 24, y: 24, k: 0.7 });
   const dragRef = useRef({ active: false, sx: 0, sy: 0, ox: 0, oy: 0 });
   const searchJumpKey = useRef('');
@@ -378,7 +379,9 @@ const DiagramViewer: React.FC = () => {
 
   /** EVERY checked file becomes a diagram region */
   const activeFiles = useMemo(() => files.filter((f) => f.active), [files]);
-  const activeKey = activeFiles.map((f) => structureFingerprint(f)).join(';');
+  const checkedPathsKey = useMemo(() => activeFiles.map((f) => f.path).join('\0'), [activeFiles]);
+  const activeKey = useMemo(() => activeFiles.map((f) => structureFingerprint(f)).join(';'), [activeFiles]);
+  const activePaths = useMemo(() => activeFiles.map((f) => f.path), [checkedPathsKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -406,31 +409,20 @@ const DiagramViewer: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeKey]);
 
-  const activeDiagramFiles = useMemo(() => {
-    return activeFiles.map((f) => ({
-      ...f,
-      structure: structureMap.get(f.path) ? [structureMap.get(f.path)!] : [placeholderFileRoot(f.path)],
-    }));
-  }, [activeFiles, structureMap]);
-
-  const isCodeMode = activeFiles.length > 0;
-  const previewMode = !!selectedFile && !selectedFile.active && activeFiles.length > 0;
-
-  // Build prefixed roots for EVERY active file
   const prefixedRoots = useMemo(() => {
     const map = new Map<string, CodeBlock>();
-    for (const f of activeDiagramFiles) {
-      const root = f.structure?.[0];
-      if (!root) continue;
-      map.set(f.path, prefixTree(root, f.path));
+    for (const path of activePaths) {
+      const root = structureMap.get(path) || placeholderFileRoot(path);
+      map.set(path, prefixTree(root, path));
     }
     return map;
-  }, [activeDiagramFiles]);
+  }, [activePaths, structureMap]);
 
-  // Always expand ALL nodes to deepest leaves whenever checked set / structure changes
+  // Expand all when the checked file set changes; keep camera on ordinary save/reparse
   useEffect(() => {
     if (activeFiles.length === 0) {
       seededKey.current = '';
+      cameraSeed.current = '';
       return;
     }
     const ids: string[] = [];
@@ -438,14 +430,20 @@ const DiagramViewer: React.FC = () => {
       ids.push(...collectIds([root]));
     }
     if (!ids.length) return;
-    const key = `${activeKey}::${ids.length}::${ids[0]}::${ids[ids.length - 1]}`;
-    if (seededKey.current === key) return;
-    seededKey.current = key;
-    expandAll(ids);
-    // Reset camera only when checked files / structure seed changes (not on search pan)
-    setTransform({ x: 20, y: 30, k: Math.min(0.85, 2.2 / Math.max(1, prefixedRoots.size)) });
-    searchJumpKey.current = '';
-  }, [activeKey, activeFiles.length, prefixedRoots, expandAll]);
+    const expandKey = `${checkedPathsKey}::${ids.length}::${ids[0]}::${ids[ids.length - 1]}`;
+    if (seededKey.current !== expandKey) {
+      seededKey.current = expandKey;
+      expandAll(ids);
+    }
+    if (cameraSeed.current !== checkedPathsKey) {
+      cameraSeed.current = checkedPathsKey;
+      setTransform({ x: 20, y: 30, k: Math.min(0.85, 2.2 / Math.max(1, prefixedRoots.size)) });
+      searchJumpKey.current = '';
+    }
+  }, [checkedPathsKey, activeFiles.length, prefixedRoots, expandAll]);
+
+  const isCodeMode = activeFiles.length > 0;
+  const previewMode = !!selectedFile && !selectedFile.active && activeFiles.length > 0;
 
   const { laidOutCode, codeEdges, regions, allNodeIds } = useMemo(() => {
     const nodes: LaidOutBlock[] = [];
@@ -455,8 +453,8 @@ const DiagramViewer: React.FC = () => {
     let cursorX = 32;
 
     let fi = 0;
-    for (const f of activeDiagramFiles) {
-      const raw = prefixedRoots.get(f.path);
+    for (const filePath of activePaths) {
+      const raw = prefixedRoots.get(filePath);
       if (!raw) {
         // Should not happen ? still reserve a labeled empty region
         const color = FILE_COLORS[fi % FILE_COLORS.length];
@@ -466,9 +464,9 @@ const DiagramViewer: React.FC = () => {
           y: 8,
           w: NODE_W + 80,
           h: 100,
-          label: f.path.split(/[\\/]/).pop() || f.path,
+          label: filePath.split(/[\\/]/).pop() || filePath,
           color,
-          filePath: f.path,
+          filePath,
         });
         cursorX += NODE_W + 80 + COL_GAP;
         continue;
@@ -484,9 +482,9 @@ const DiagramViewer: React.FC = () => {
           y: 8,
           w: NODE_W + 80,
           h: 100,
-          label: `${f.path.split(/[\\/]/).pop()} (folded)`,
+          label: `${filePath.split(/[\\/]/).pop()} (folded)`,
           color,
-          filePath: f.path,
+          filePath,
         });
         cursorX += NODE_W + 80 + COL_GAP;
         continue;
@@ -497,7 +495,7 @@ const DiagramViewer: React.FC = () => {
       let maxDepth = 1;
       for (const top of filteredList) {
         maxDepth = Math.max(maxDepth, treeDepth(top));
-        const piece = layoutTreeInColumn(top, cursorX + 24, yCursor, f.path, color, raw, isHidden, top.id === raw.id);
+        const piece = layoutTreeInColumn(top, cursorX + 24, yCursor, filePath, color, raw, isHidden, top.id === raw.id);
         if (piece.length) {
           const minY = Math.min(...piece.map((n) => n.y));
           const shift = yCursor - minY;
@@ -524,15 +522,15 @@ const DiagramViewer: React.FC = () => {
         y: Math.min(minY - 44, 4),
         w,
         h: maxY - Math.min(minY - 44, 4) + 48,
-        label: f.path.split(/[\\/]/).pop() || f.path,
+        label: filePath.split(/[\\/]/).pop() || filePath,
         color,
-        filePath: f.path,
+        filePath,
       });
       cursorX += w + COL_GAP;
     }
 
     return { laidOutCode: nodes, codeEdges: edges, regions: regs, allNodeIds: ids };
-  }, [activeDiagramFiles, prefixedRoots, isExpanded, isHidden, expandedList, hiddenList]);
+  }, [activePaths, prefixedRoots, isExpanded, isHidden, expandedList, hiddenList]);
 
   const fishboneRaw = useMemo(() => {
     if (isTooLarge || isCodeMode) return null;
@@ -883,6 +881,7 @@ const DiagramViewer: React.FC = () => {
     }[] = [];
 
     for (const dep of crossFileDependencies) {
+      if (dep.status === 'missing') continue;
       const caller = resolveVisibleEndpoint(laidOutCode, dep.from, dep.fromNodeId, dep.lineNumber);
       const callee = resolveVisibleEndpoint(
         laidOutCode,
@@ -906,6 +905,11 @@ const DiagramViewer: React.FC = () => {
     }
     return links;
   }, [crossFileDependencies, laidOutCode, prefixedRoots.size]);
+
+  const linkSummary = useMemo(
+    () => summarizeCrossFileLinks(crossFileDependencies),
+    [crossFileDependencies],
+  );
 
   // No checked files -> blank canvas
   if (activeFiles.length === 0) {
@@ -1013,9 +1017,15 @@ const DiagramViewer: React.FC = () => {
           </h2>
           <p className="text-[10px] text-gray-500">
             {laidOutCode.length} nodes
-            {crossLinks.length > 0 && ` | ${crossLinks.length} cross-file`}
+            {linkSummary.resolved > 0 && ` | ${crossLinks.length} links`}
+            {linkSummary.missing > 0 && ` | ${linkSummary.missing} unresolved`}
             {hiddenList.length > 0 && ` | ${hiddenList.length} hidden`}
           </p>
+          {linkSummary.missing > 0 && (
+            <p className="text-[10px] text-amber-400/90 truncate" title="Check both files are enabled and the import/include path is correct">
+              b?t c? hai file / ki?m tra ???ng d?n
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <button type="button" onClick={() => expandAll(allNodeIds)} className="px-2 py-1 text-[10px] bg-blue-700/80 hover:bg-blue-600 rounded text-white">
@@ -1278,4 +1288,4 @@ const DiagramViewer: React.FC = () => {
   );
 };
 
-export default DiagramViewer;
+export default React.memo(DiagramViewer);

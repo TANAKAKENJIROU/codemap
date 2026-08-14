@@ -3,6 +3,7 @@ import FileManager from './components/FileManager';
 import DiagramViewer from './components/DiagramViewer';
 import CodePreviewPanel from './components/CodePreviewPanel';
 import { useAnalysisStore } from './store/analysisStore';
+import { summarizeCrossFileLinks } from './parser/crossFileLinker';
 import { ResizeHandle, usePanelWidth } from './shared/hooks/useResizable';
 import { useTheme } from './shared/hooks/useTheme';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
@@ -64,6 +65,7 @@ const App: React.FC = () => {
 
   const active = files.filter((f) => f.active).length;
   const totalBytes = files.reduce((s, f) => s + f.content.length, 0);
+  const linkSummary = summarizeCrossFileLinks(crossFileDependencies);
 
   return (
     <div className="flex flex-col h-screen overflow-hidden" style={{ background: 'var(--cm-bg)', color: 'var(--cm-text)' }}>
@@ -135,9 +137,15 @@ const App: React.FC = () => {
         <span>
           Size: <strong className="text-gray-300">{(totalBytes / 1024).toFixed(1)} KB</strong>
         </span>
-        {crossFileDependencies.length > 0 && (
+        {(linkSummary.resolved > 0 || linkSummary.missing > 0) && (
           <span>
-            Links: <strong className="text-amber-400">{crossFileDependencies.length}</strong>
+            Links: <strong className="text-amber-400">{linkSummary.resolved}</strong>
+            {linkSummary.missing > 0 && (
+              <>
+                {' | '}
+                <strong className="text-rose-400">{linkSummary.missing} unresolved</strong>
+              </>
+            )}
           </span>
         )}
         {selectedFile && (
@@ -146,7 +154,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.37</span>
+        <span className="ml-auto">v3.2.38</span>
       </footer>
     </div>
   );

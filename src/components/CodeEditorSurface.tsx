@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
-import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { useDebounce } from '../shared/hooks/useDebounce';
+import { LazySyntaxHighlighter } from './LazySyntaxHighlighter';
 
 const CODE_FONT = 'var(--font-code)';
 const HIGHLIGHT_DEBOUNCE_MS = 120;
@@ -203,9 +201,9 @@ export const CodeEditorSurface: React.FC<CodeEditorSurfaceProps> = ({
           className="absolute inset-0 overflow-auto pointer-events-none cm-prism-highlight"
           aria-hidden
         >
-          <SyntaxHighlighter
+          <LazySyntaxHighlighter
             language={language}
-            style={isLight ? oneLight : oneDark}
+            isLight={isLight}
             showLineNumbers={false}
             customStyle={{
               margin: 0,
@@ -220,7 +218,7 @@ export const CodeEditorSurface: React.FC<CodeEditorSurfaceProps> = ({
             codeTagProps={{ style: { fontFamily: CODE_FONT } }}
           >
             {displayHighlight}
-          </SyntaxHighlighter>
+          </LazySyntaxHighlighter>
         </div>
         <div ref={markRef} className="absolute inset-0 overflow-auto pointer-events-none" style={{ zIndex: 1 }} aria-hidden>
           <TokenMarkPre text={highlightValue} token={sameToken} />

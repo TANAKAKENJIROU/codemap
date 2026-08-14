@@ -6,12 +6,11 @@ import { DiagramNode } from '../utils/diagramGenerator';
 import { SearchBox } from '../features/search';
 import { useSearchHotkey } from '../features/search/hooks/useSearchHotkey';
 import { useSearchStore } from '../store/searchStore';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
-import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { ResizeHandle } from '../shared/hooks/useResizable';
 import { getStoredTheme } from '../shared/hooks/useTheme';
 import { CodeEditorSurface } from './CodeEditorSurface';
+import { LazySyntaxHighlighter } from './LazySyntaxHighlighter';
+import { missingReasonLabel, summarizeCrossFileLinks } from '../parser/crossFileLinker';
 
 const FONT = 'var(--font-ui)';
 
@@ -144,6 +143,7 @@ const CodePreviewPanel: React.FC = () => {
   }, [block, sourceFile?.content]);
   const fullSource = sourceInfo.text;
   const sourceStartLine = sourceInfo.startLine;
+  const sourceLines = useMemo(() => fullSource.split(/\r?\n/), [fullSource]);
 
   const prismLang = useMemo(
     () =>
@@ -223,6 +223,16 @@ const CodePreviewPanel: React.FC = () => {
         );
       })
     : [];
+  const fileLinkPath = (block ? nodeFilePath(block) : '') || sourceFile?.path || selectedFile?.path || '';
+  const fileLinkSummary = useMemo(
+    () =>
+      summarizeCrossFileLinks(
+        fileLinkPath
+          ? crossFileDependencies.filter((d) => d.from === fileLinkPath || d.to === fileLinkPath)
+          : [],
+      ),
+    [crossFileDependencies, fileLinkPath],
+  );
 
   const onSearchResize = (delta: number) => {
     setSearchH((h) => {
@@ -280,17 +290,29 @@ const CodePreviewPanel: React.FC = () => {
     }
   };
 
-  // Keep Details scrolled at the edited SOURCE area after save (no jump)
+  // Keep Details scrolled at the edited SOURCE area after save (wait for new DOM)
   useEffect(() => {
     const pending = pendingScrollRestore.current;
     if (!pending || editing) return;
-    const t = window.setTimeout(() => {
+    let frames = 0;
+    let cancelled = false;
+    const apply = () => {
+      if (cancelled) return;
       if (panelScrollRef.current) panelScrollRef.current.scrollTop = pending.panel;
       if (sourceScrollRef.current) sourceScrollRef.current.scrollTop = pending.source;
+      frames += 1;
+      if (frames < 4) {
+        requestAnimationFrame(apply);
+        return;
+      }
       pendingScrollRestore.current = null;
-    }, 40);
-    return () => window.clearTimeout(t);
-  }, [editing, block?.id, block?.body, block?.startLine, block?.endLine]);
+    };
+    const t = window.setTimeout(() => requestAnimationFrame(apply), 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [editing, block?.id, block?.startLine, block?.endLine, fullSource]);
 
   const prettyJsonText =
     selectedFile?.format === 'json'
@@ -478,24 +500,33 @@ const CodePreviewPanel: React.FC = () => {
                 </div>
               )}
 
-              {relatedDeps.length > 0 && (
+              {(relatedDeps.length > 0 || fileLinkSummary.resolved > 0 || fileLinkSummary.missing > 0) && (
                 <div className="rounded-lg border border-amber-700/40 bg-amber-950/20 p-3 space-y-1">
                   <p className="text-[10px] font-bold text-amber-300">CROSS-FILE</p>
+                  <p className="text-[10px] text-gray-400">
+                    {fileLinkSummary.resolved} connected
+                    {fileLinkSummary.missing > 0 ? ` ? ${fileLinkSummary.missing} unresolved` : ''}
+                  </p>
+                  {fileLinkSummary.missing > 0 && (
+                    <p className="text-[10px] text-amber-400/90">b?t c? hai file / ki?m tra ???ng d?n</p>
+                  )}
                   {relatedDeps.map((d, i) => {
                     const fromName = d.from.split(/[\\/]/).pop();
                     const toName = d.to.split(/[\\/]/).pop();
-                    const title =
-                      d.type === 'call'
+                    const missing = d.status === 'missing';
+                    const title = missing
+                      ? `${fromName} L${d.lineNumber} ${d.functionName} ? ${missingReasonLabel(d.reason)}`
+                      : d.type === 'call'
                         ? `${fromName} L${d.lineNumber} ${d.fromFunction || ''} -> ${d.functionName}() at ${toName} L${d.definedLine || '?'}`
                         : `${fromName} L${d.lineNumber} ${d.type} ${d.functionName} -> ${toName}`;
                     return (
-                    <p key={i} className="text-[10px] text-gray-300" title={title}>
+                    <p key={i} className={`text-[10px] ${missing ? 'text-rose-300' : 'text-gray-300'}`} title={title}>
                       {d.type === 'call'
                         ? `${d.fromFunction || 'call'} -> ${d.functionName}()`
                         : d.functionName.split(/[\\/]/).pop()}{' '}
                       | {fromName} L{d.lineNumber} {'->'} {toName}
                       {d.definedLine ? ` L${d.definedLine}` : ''}
-                      <span className="text-gray-500"> ({d.type})</span>
+                      <span className="text-gray-500"> ({d.type}{missing ? ` ? ${missingReasonLabel(d.reason)}` : ''})</span>
                     </p>
                     );
                   })}
@@ -544,16 +575,15 @@ const CodePreviewPanel: React.FC = () => {
                     ref={sourceScrollRef}
                     style={{ background: 'var(--cm-code-bg)' }}
                   >
-                    <SyntaxHighlighter
+                    <LazySyntaxHighlighter
                       language={prismLang}
-                      style={isLight ? oneLight : oneDark}
+                      isLight={isLight}
                       showLineNumbers
                       startingLineNumber={sourceStartLine}
                       wrapLines
                       lineProps={(lineNumber: number) => {
                         const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
-                        const lineText =
-                          fullSource.split(/\r?\n/)[lineNumber - sourceStartLine] || '';
+                        const lineText = sourceLines[lineNumber - sourceStartLine] || '';
                         const include = isActiveIncludeLine(lineText);
                         return {
                           'data-search-hit': isHit ? '1' : undefined,
@@ -580,7 +610,7 @@ const CodePreviewPanel: React.FC = () => {
                       codeTagProps={{ style: { fontFamily: 'var(--font-code)', background: 'transparent' } }}
                     >
                       {fullSource || ' '}
-                    </SyntaxHighlighter>
+                    </LazySyntaxHighlighter>
                   </div>
                 </div>
               )
