@@ -15,6 +15,7 @@ import { extractCodeStructure, CodeBlock, detectExtractLanguage, resolveNodeFull
 import { prettyPrintContent } from '../src/utils/prettyPrint';
 import { detectFormat, isCodeDataFormat } from '../src/parser/formatParser';
 import { resolveNodeAfterReparse } from '../src/store/analysisStore';
+import { buildExplorerTree, commonParentDir, flattenTree } from '../src/utils/fileTree';
 
 const fixtures = path.join(__dirname, '../test-fixtures');
 const root = path.join(__dirname, '..');
@@ -735,6 +736,59 @@ section('UI strings render without mojibake');
   assert(diagram.includes(hint), 'Diagram unresolved-link hint is plain ASCII');
 }
 
+/* -------------------- VS Code-style nested file tree -------------------- */
+section('VS Code-style nested file tree');
+{
+  const parent = commonParentDir([
+    'C:/Users/me/proj/src/a.ts',
+    'C:/Users/me/proj/src/util/b.ts',
+    'C:/Users/me/proj/readme.md',
+  ]);
+  assert(parent === 'C:/Users/me/proj', `common parent is project root (got ${parent})`);
+
+  const { roots } = buildExplorerTree([
+    { path: 'C:\\Users\\me\\proj\\src\\a.ts' },
+    { path: 'C:\\Users\\me\\proj\\src\\util\\b.ts' },
+    { path: 'C:\\Users\\me\\proj\\readme.md' },
+    { path: 'untitled://1' },
+  ]);
+  assert(roots.length === 2, 'untitled and disk roots are separate trees');
+  assert(roots[0].name === '(untitled)', 'untitled files form their own root');
+  assert(roots[1].name === 'proj', 'disk tree root shows the shared folder name, not the full path');
+  assert(roots[1].dirs.has('src'), 'nested src folder exists under proj');
+  assert(roots[1].dirs.get('src')!.dirs.has('util'), 'src/util is nested under src');
+  assert(roots[1].files.some((f) => f.name === 'readme.md'), 'files in the root folder stay at root depth');
+
+  const flat = flattenTree(roots, new Set(), [
+    { active: false },
+    { active: false },
+    { active: false },
+    { active: false },
+  ]);
+  const names = flat.map((r) => `${r.type}:${r.name}:${r.depth}`);
+  assert(names.includes('folder:proj:0'), 'proj folder is depth 0');
+  assert(names.includes('folder:src:1'), 'src folder is indented under proj');
+  assert(names.includes('folder:util:2'), 'util folder is indented under src');
+  assert(names.includes('file:b.ts:3'), 'nested file is indented under its folder');
+  assert(names.includes('file:readme.md:1'), 'root file is only one level under proj');
+  assert(!names.some((n) => n.includes('C:/Users')), 'flattened rows never show absolute path segments as labels');
+
+  const collapsed = flattenTree(roots, new Set(['C:/Users/me/proj/src']), [
+    { active: false },
+    { active: false },
+    { active: false },
+    { active: false },
+  ]);
+  assert(
+    !collapsed.some((r) => r.type === 'file' && r.name === 'b.ts'),
+    'collapsing a parent folder hides nested files',
+  );
+  assert(
+    !collapsed.some((r) => r.type === 'folder' && r.name === 'util'),
+    'collapsing a parent folder hides nested folders',
+  );
+}
+
 /* -------------------- Large workspace architecture guards -------------------- */
 section('Large workspace lazy-load guards');
 {
@@ -761,6 +815,10 @@ section('Large workspace lazy-load guards');
   assert(worker.includes('self.onmessage'), 'analysis worker receives queued parse jobs');
   assert(list.includes('visibleRows') && list.includes('rowOffsets'), 'file manager renders virtualized rows');
   assert(list.includes('metadata only'), 'file manager reports unloaded metadata rows');
+  assert(list.includes("from '../utils/fileTree'"), 'file manager uses nested folder tree helpers');
+  assert(list.includes('INDENT_PX'), 'file manager indents nested folders like VS Code');
+  assert(store.includes('matchesFolder'), 'folder checkbox activates nested descendants, not only immediate children');
+  assert(fs.existsSync(path.join(root, 'src/utils/fileTree.ts')), 'file tree helper module exists');
   assert(diagram.includes('visibleNodes') && diagram.includes('visibleCodeEdges'), 'diagram culls offscreen nodes and edges');
   assert(
     diagram.includes('files.filter((f) => f.active && f.loaded)'),

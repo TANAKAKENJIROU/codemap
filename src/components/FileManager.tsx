@@ -1,13 +1,16 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useAnalysisStore } from '../store/analysisStore';
-import { Plus, Folder, X, ChevronDown, ChevronRight } from 'lucide-react';
+import { Plus, Folder, X, ChevronDown, ChevronRight, File as FileIcon } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
+import { buildExplorerTree, flattenTree } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.45';
-const FILE_ROW_HEIGHT = 62;
-const FOLDER_ROW_HEIGHT = 48;
+const APP_VERSION = '3.2.46';
+/** Compact VS Code-style rows: one line per folder/file. */
+const FILE_ROW_HEIGHT = 24;
+const FOLDER_ROW_HEIGHT = 24;
+const INDENT_PX = 12;
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -15,20 +18,6 @@ function formatBytes(bytes: number): string {
   const sizes = ['B', 'KB', 'MB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return `${Math.round((bytes / Math.pow(k, i)) * 100) / 100} ${sizes[i]}`;
-}
-
-function parentDir(filePath: string): string {
-  const norm = filePath.replace(/\\/g, '/');
-  if (norm.startsWith('untitled://')) return '(untitled)';
-  const idx = norm.lastIndexOf('/');
-  if (idx <= 0) return '/';
-  return norm.slice(0, idx);
-}
-
-function displayDir(dir: string): string {
-  if (!dir || dir === '/') return '(root)';
-  if (dir === '(untitled)') return '(untitled)';
-  return dir.replace(/\//g, '\\');
 }
 
 function getBadge(format?: DataFormat): { label: string; color: string } {
@@ -73,18 +62,7 @@ const FileManager: React.FC = () => {
     clearAll,
   } = useAnalysisStore();
 
-  const groups = useMemo(() => {
-    const map = new Map<string, number[]>();
-    files.forEach((f, i) => {
-      const dir = parentDir(f.path);
-      const list = map.get(dir) || [];
-      list.push(i);
-      map.set(dir, list);
-    });
-    return Array.from(map.entries())
-      .map(([dir, indices]) => ({ dir, indices }))
-      .sort((a, b) => a.dir.localeCompare(b.dir));
-  }, [files]);
+  const { roots } = useMemo(() => buildExplorerTree(files), [files]);
 
   const handleAddFile = async () => {
     if (loading) return;
@@ -167,6 +145,7 @@ const FileManager: React.FC = () => {
       alert(`Encoding conversion failed: ${err}`);
     }
   };
+  void handleEncodingChange;
 
   const activeCount = files.filter((f) => f.active).length;
 
@@ -189,18 +168,11 @@ const FileManager: React.FC = () => {
     return () => observer.disconnect();
   }, []);
 
-  const rows = useMemo(() => {
-    const result: Array<
-      | { type: 'folder'; dir: string; indices: number[]; active: number; all: boolean }
-      | { type: 'file'; index: number }
-    > = [];
-    for (const { dir, indices } of groups) {
-      const active = indices.filter((i) => files[i].active).length;
-      result.push({ type: 'folder', dir, indices, active, all: active === indices.length });
-      if (!collapsedFolders.has(dir)) indices.forEach((index) => result.push({ type: 'file', index }));
-    }
-    return result;
-  }, [groups, files, collapsedFolders]);
+  const rows = useMemo(
+    () => flattenTree(roots, collapsedFolders, files),
+    [roots, files, collapsedFolders],
+  );
+
   const rowOffsets = useMemo(() => {
     const offsets: number[] = [];
     let offset = 0;
@@ -210,8 +182,9 @@ const FileManager: React.FC = () => {
     }
     return { offsets, total: offset };
   }, [rows]);
+
   const firstVisible = useMemo(() => {
-    const target = Math.max(0, scrollTop - FILE_ROW_HEIGHT * 6);
+    const target = Math.max(0, scrollTop - FILE_ROW_HEIGHT * 8);
     let low = 0;
     let high = rowOffsets.offsets.length;
     while (low < high) {
@@ -221,12 +194,14 @@ const FileManager: React.FC = () => {
     }
     return Math.max(0, low - 1);
   }, [scrollTop, rowOffsets]);
+
   const lastVisible = useMemo(() => {
-    const target = scrollTop + listHeight + FILE_ROW_HEIGHT * 6;
+    const target = scrollTop + listHeight + FILE_ROW_HEIGHT * 8;
     let index = firstVisible;
     while (index < rows.length && rowOffsets.offsets[index] < target) index += 1;
     return index;
   }, [scrollTop, listHeight, firstVisible, rowOffsets, rows.length]);
+
   const visibleRows = rows.slice(firstVisible, lastVisible);
 
   return (
@@ -278,7 +253,7 @@ const FileManager: React.FC = () => {
 
       <div
         ref={listRef}
-        className="flex-1 overflow-y-auto px-2 py-3"
+        className="flex-1 overflow-y-auto px-1 py-1"
         onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
       >
         {files.length === 0 ? (
@@ -290,11 +265,22 @@ const FileManager: React.FC = () => {
             {visibleRows.map((row, localIndex) => {
               const rowIndex = firstVisible + localIndex;
               const top = rowOffsets.offsets[rowIndex];
+              const pad = 4 + row.depth * INDENT_PX;
+
               if (row.type === 'folder') {
-                const collapsed = collapsedFolders.has(row.dir);
+                const collapsed = collapsedFolders.has(row.path);
                 return (
-                  <div key={`folder:${row.dir}`} className="absolute left-0 right-0 flex items-start gap-1.5 px-2 py-1.5 bg-gray-800/60 border border-gray-800 rounded" style={{ top, height: FOLDER_ROW_HEIGHT }}>
-                    <button type="button" onClick={() => toggleFolderCollapse(row.dir)} className="p-0.5 mt-0.5 text-gray-400 hover:text-white shrink-0" title={collapsed ? 'Expand folder' : 'Collapse folder'}>
+                  <div
+                    key={`folder:${row.path}`}
+                    className="absolute left-0 right-0 flex items-center gap-1 pr-1 rounded hover:bg-gray-800/80"
+                    style={{ top, height: FOLDER_ROW_HEIGHT, paddingLeft: pad }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleFolderCollapse(row.path)}
+                      className="p-0.5 text-gray-400 hover:text-white shrink-0"
+                      title={collapsed ? 'Expand folder' : 'Collapse folder'}
+                    >
                       {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                     </button>
                     <input
@@ -303,33 +289,67 @@ const FileManager: React.FC = () => {
                       ref={(el) => {
                         if (el) el.indeterminate = row.active > 0 && !row.all;
                       }}
-                      onChange={() => setFolderActive(row.dir, !row.all)}
-                      className="w-3.5 h-3.5 accent-blue-500 cursor-pointer shrink-0 mt-1"
+                      onChange={() => setFolderActive(row.path, !row.all)}
+                      className="w-3.5 h-3.5 accent-blue-500 cursor-pointer shrink-0"
+                      title={`${row.active}/${row.indices.length} checked`}
                     />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[10px] font-semibold text-emerald-300/90 truncate" title={displayDir(row.dir)}>{displayDir(row.dir)}</p>
-                      <p className="text-[9px] text-gray-500">{row.active}/{row.indices.length} checked</p>
-                    </div>
+                    <Folder size={13} className="text-amber-400/90 shrink-0" />
+                    <span className="truncate text-[12px] text-gray-200 font-medium" title={row.path}>
+                      {row.name}
+                    </span>
+                    <span className="ml-auto text-[9px] text-gray-500 shrink-0 tabular-nums">
+                      {row.active}/{row.indices.length}
+                    </span>
                   </div>
                 );
               }
+
               const file = files[row.index];
-              const fileName = file.path.split(/[\\/]/).pop() || file.path;
+              if (!file) return null;
               const badge = getBadge(file.format);
               const selected = selectedFile?.path === file.path;
               return (
-                <div key={file.path} className={`group absolute left-0 right-0 px-2 py-1.5 rounded-md transition ${selected ? 'bg-blue-600/25 border border-blue-500/60' : 'bg-gray-900/50 hover:bg-gray-800 border border-transparent'}`} style={{ top, height: FILE_ROW_HEIGHT }}>
-                  <div className="flex items-center gap-1.5">
-                    <input type="checkbox" checked={file.active} onChange={() => toggleFileActive(row.index)} className="w-3.5 h-3.5 accent-blue-500 cursor-pointer shrink-0" />
-                    <select value={file.format} onChange={(e) => void setFileFormat(row.index, e.target.value as DataFormat)} className={`px-1 py-0.5 rounded text-[9px] font-bold text-white border-0 cursor-pointer shrink-0 max-w-[64px] ${badge.color}`} title="File format">
-                      {FORMAT_OPTIONS.map((opt) => <option key={opt.value} value={opt.value} className="bg-gray-900 text-white">{opt.label}</option>)}
-                    </select>
-                    <button className="flex-1 truncate text-left text-xs font-mono text-[var(--cm-text)]" onClick={() => void setSelectedFile(row.index)} title={file.path}>{fileName}</button>
-                    <button onClick={() => removeFile(row.index)} className="opacity-0 group-hover:opacity-100 transition p-0.5"><X size={13} className="text-red-400 hover:text-red-300" /></button>
-                  </div>
-                  <div className="text-[10px] text-[var(--cm-muted)] ml-6 mt-0.5">
-                    {file.loaded ? `${file.lineCount || 1} lines` : 'metadata only'} | {formatBytes(file.size ?? file.content.length)}
-                  </div>
+                <div
+                  key={file.path}
+                  className={`group absolute left-0 right-0 flex items-center gap-1 pr-1 rounded transition ${
+                    selected ? 'bg-blue-600/30' : 'hover:bg-gray-800/80'
+                  }`}
+                  style={{ top, height: FILE_ROW_HEIGHT, paddingLeft: pad }}
+                >
+                  <span className="w-[18px] shrink-0" aria-hidden />
+                  <input
+                    type="checkbox"
+                    checked={file.active}
+                    onChange={() => toggleFileActive(row.index)}
+                    className="w-3.5 h-3.5 accent-blue-500 cursor-pointer shrink-0"
+                  />
+                  <select
+                    value={file.format}
+                    onChange={(e) => void setFileFormat(row.index, e.target.value as DataFormat)}
+                    className={`px-1 py-0 rounded text-[8px] font-bold text-white border-0 cursor-pointer shrink-0 max-w-[52px] leading-4 ${badge.color}`}
+                    title="File format"
+                  >
+                    {FORMAT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value} className="bg-gray-900 text-white">
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <FileIcon size={12} className="text-gray-500 shrink-0" />
+                  <button
+                    className="flex-1 min-w-0 truncate text-left text-[12px] font-mono text-[var(--cm-text)]"
+                    onClick={() => void setSelectedFile(row.index)}
+                    title={`${file.path}\n${file.loaded ? `${file.lineCount || 1} lines` : 'metadata only'} | ${formatBytes(file.size ?? file.content.length)}`}
+                  >
+                    {row.name}
+                  </button>
+                  <button
+                    onClick={() => removeFile(row.index)}
+                    className="opacity-0 group-hover:opacity-100 transition p-0.5 shrink-0"
+                    title="Remove"
+                  >
+                    <X size={12} className="text-red-400 hover:text-red-300" />
+                  </button>
                 </div>
               );
             })}

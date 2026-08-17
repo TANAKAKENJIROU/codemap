@@ -1,0 +1,130 @@
+/** VS Code-style nested file explorer helpers (pure, no React). */
+
+export type DirNode = {
+  kind: 'dir';
+  /** Normalized absolute folder path (or "(untitled)" / "(files)"). */
+  path: string;
+  name: string;
+  dirs: Map<string, DirNode>;
+  files: { name: string; index: number }[];
+};
+
+export type FlatRow =
+  | { type: 'folder'; path: string; name: string; depth: number; indices: number[]; active: number; all: boolean }
+  | { type: 'file'; index: number; name: string; depth: number };
+
+export function normalizePath(filePath: string): string {
+  return filePath.replace(/\\/g, '/');
+}
+
+export function emptyDir(path: string, name: string): DirNode {
+  return { kind: 'dir', path, name, dirs: new Map(), files: [] };
+}
+
+/** Longest common directory prefix shared by every absolute file path. */
+export function commonParentDir(paths: string[]): string {
+  if (!paths.length) return '';
+  const split = paths.map((p) => p.split('/').filter(Boolean));
+  const first = split[0];
+  let depth = first.length - 1; // exclude filename
+  for (let i = 1; i < split.length; i++) {
+    const parts = split[i];
+    let shared = 0;
+    const max = Math.min(depth, parts.length - 1);
+    while (shared < max && first[shared] === parts[shared]) shared += 1;
+    depth = shared;
+  }
+  if (depth <= 0) return '';
+  const abs = paths[0].startsWith('/');
+  return `${abs ? '/' : ''}${first.slice(0, depth).join('/')}`;
+}
+
+export function collectFileIndices(node: DirNode): number[] {
+  const out: number[] = node.files.map((f) => f.index);
+  for (const child of node.dirs.values()) out.push(...collectFileIndices(child));
+  return out;
+}
+
+export function buildExplorerTree(
+  files: { path: string }[],
+): { roots: DirNode[]; rootLabel: string } {
+  const untitled: DirNode = emptyDir('(untitled)', '(untitled)');
+  const absolute: { path: string; index: number; name: string }[] = [];
+
+  files.forEach((file, index) => {
+    const norm = normalizePath(file.path);
+    if (norm.startsWith('untitled://')) {
+      untitled.files.push({ name: norm.slice('untitled://'.length) || norm, index });
+      return;
+    }
+    const name = norm.split('/').pop() || norm;
+    absolute.push({ path: norm, index, name });
+  });
+
+  const roots: DirNode[] = [];
+  if (untitled.files.length) roots.push(untitled);
+  if (!absolute.length) return { roots, rootLabel: '' };
+
+  const parent = commonParentDir(absolute.map((f) => f.path));
+  const rootName = parent ? parent.split('/').pop() || parent : '(files)';
+  const rootPath = parent || '(files)';
+  const root = emptyDir(rootPath, rootName);
+
+  for (const file of absolute) {
+    const rel =
+      parent && file.path.startsWith(`${parent}/`)
+        ? file.path.slice(parent.length + 1)
+        : file.path.replace(/^\//, '');
+    const parts = rel.split('/').filter(Boolean);
+    if (!parts.length) continue;
+    let cursor = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      const absChild = parent
+        ? `${parent}/${parts.slice(0, i + 1).join('/')}`
+        : parts.slice(0, i + 1).join('/');
+      let next = cursor.dirs.get(seg);
+      if (!next) {
+        next = emptyDir(absChild, seg);
+        cursor.dirs.set(seg, next);
+      }
+      cursor = next;
+    }
+    cursor.files.push({ name: parts[parts.length - 1], index: file.index });
+  }
+
+  roots.push(root);
+  return { roots, rootLabel: parent };
+}
+
+export function flattenTree(
+  nodes: DirNode[],
+  collapsed: Set<string>,
+  files: { active: boolean }[],
+  depth = 0,
+  out: FlatRow[] = [],
+): FlatRow[] {
+  const sortedDirs = [...nodes].sort((a, b) => a.name.localeCompare(b.name));
+  for (const dir of sortedDirs) {
+    const indices = collectFileIndices(dir);
+    if (!indices.length && !dir.dirs.size) continue;
+    const active = indices.filter((i) => files[i]?.active).length;
+    out.push({
+      type: 'folder',
+      path: dir.path,
+      name: dir.name,
+      depth,
+      indices,
+      active,
+      all: indices.length > 0 && active === indices.length,
+    });
+    if (collapsed.has(dir.path)) continue;
+    const childDirs = Array.from(dir.dirs.values()).sort((a, b) => a.name.localeCompare(b.name));
+    flattenTree(childDirs, collapsed, files, depth + 1, out);
+    const childFiles = [...dir.files].sort((a, b) => a.name.localeCompare(b.name));
+    for (const file of childFiles) {
+      out.push({ type: 'file', index: file.index, name: file.name, depth: depth + 1 });
+    }
+  }
+  return out;
+}

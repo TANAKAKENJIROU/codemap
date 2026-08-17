@@ -480,17 +480,19 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
 
   setFolderActive: (folderPath, active) => {
     const norm = folderPath.replace(/\\/g, '/').replace(/\/+$/, '');
-    const indices = get().files
-      .map((file, index) => ({ file, index }))
-      .filter(({ file }) => (file.path.replace(/\\/g, '/').replace(/\/[^/]+$/, '') || '/') === norm)
+    const matchesFolder = (filePath: string) => {
+      const p = filePath.replace(/\\/g, '/');
+      if (norm === '(untitled)') return p.startsWith('untitled://');
+      if (!norm || norm === '(files)') return true;
+      return p === norm || p.startsWith(`${norm}/`);
+    };
+    const indices = get()
+      .files.map((file, index) => ({ file, index }))
+      .filter(({ file }) => matchesFolder(file.path))
       .map(({ index }) => index);
-    set((state) => {
-      const files = state.files.map((f) => {
-        const dir = f.path.replace(/\\/g, '/').replace(/\/[^/]+$/, '') || '/';
-        return dir === norm ? { ...f, active } : f;
-      });
-      return { files };
-    });
+    set((state) => ({
+      files: state.files.map((f) => (matchesFolder(f.path) ? { ...f, active } : f)),
+    }));
     if (active) void get().hydrateFiles(indices, true);
     else get().rebuildCrossFileLinks();
   },
