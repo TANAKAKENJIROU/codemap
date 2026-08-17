@@ -819,6 +819,64 @@ section('Checked file loads full content and structure');
   assert(markupStructure[0].endLine >= lastItem - 1, 'markup file root spans the whole file');
 }
 
+/* -------------------- Diagram culling / startup panel behaviour -------------------- */
+section('Stable diagram culling and manual-open startup');
+{
+  const diagram = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'src/store/analysisStore.ts'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  const panel = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
+  const resizable = fs.readFileSync(path.join(root, 'src/shared/hooks/useResizable.tsx'), 'utf8');
+
+  // The pan/zoom container mounts after early-return branches, so a mount effect would
+  // measure a null ref once and leave the viewport at 0x0 forever.
+  assert(diagram.includes('ref={attachContainer}'), 'diagram measures its viewport through a callback ref');
+  assert(
+    !/const el = containerRef\.current;\s*\n\s*if \(!el\) return;\s*\n\s*const sync/.test(diagram),
+    'diagram no longer measures the viewport in a one-shot mount effect',
+  );
+  assert(
+    diagram.includes('if (!(viewport.width > 0 && viewport.height > 0))'),
+    'culling is skipped until the viewport has been measured',
+  );
+  assert(
+    /visibleRegions: regions,\s*\n\s*};/.test(diagram),
+    'unmeasured viewport renders every region instead of hiding them',
+  );
+  assert(
+    /\}, \[laidOutCode, regions, visibleWorld, viewport\]\);/.test(diagram),
+    'culling recomputes when the measured viewport changes',
+  );
+
+  // Opening a folder must stay metadata-only.
+  const batchStart = store.indexOf('addFileMetadataBatch: async');
+  assert(batchStart > 0, 'addFileMetadataBatch implementation found');
+  const batchBody = store.slice(batchStart, store.indexOf('\n  },', batchStart));
+  assert(!batchBody.includes('setSelectedFile'), 'folder import does not auto-open any file');
+  assert(!batchBody.includes('active: true'), 'folder import does not auto-check any file');
+  assert(batchBody.includes('Import stays metadata-only'), 'folder import records the metadata-only intent');
+  assert(store.includes('toggleFileActive'), 'files still become active through an explicit check');
+
+  // Details panel is hidden until the user asks for it.
+  assert(
+    app.includes("usePanelWidth('codemap-right-w', 340, 48, true)"),
+    'details panel starts collapsed on launch',
+  );
+  assert(resizable.includes('initialCollapsed = false'), 'panel hook supports a collapsed default');
+  assert(
+    app.includes('if (selectedNode) right.setCollapsed(false);'),
+    'clicking a node opens the details panel',
+  );
+  assert(
+    app.includes('setOpenSearchSignal((n) => n + 1);'),
+    'Ctrl+F opens the collapsed details panel',
+  );
+  assert(
+    panel.includes('if (openSearchSignal > 0) setSearchOpen(true);'),
+    'details panel opens search when summoned by Ctrl+F',
+  );
+}
+
 /* -------------------- New untitled buffer stays editable -------------------- */
 section('Untitled buffer keeps the New file editor mounted');
 {

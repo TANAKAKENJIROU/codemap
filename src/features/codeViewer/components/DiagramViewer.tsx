@@ -376,7 +376,8 @@ const DiagramViewer: React.FC = () => {
   } = useDiagramState();
 
   const svgRef = useRef<SVGSVGElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewportObserver = useRef<ResizeObserver | null>(null);
   const [structureMap, setStructureMap] = useState<Map<string, CodeBlock>>(() => new Map());
   const [forceLarge, setForceLarge] = useState(false);
   const seededKey = useRef('');
@@ -390,8 +391,16 @@ const DiagramViewer: React.FC = () => {
     setForceLarge(false);
   }, [selectedFile?.path]);
 
-  useEffect(() => {
-    const el = containerRef.current;
+  /**
+   * Measured through a callback ref, not a mount effect: this component has early-return
+   * branches, so the pan/zoom container can mount well after first render. A mount effect
+   * would bail on the still-null ref and never retry, leaving the viewport at 0x0 and
+   * culling nearly every node.
+   */
+  const attachContainer = useCallback((el: HTMLDivElement | null) => {
+    containerRef.current = el;
+    viewportObserver.current?.disconnect();
+    viewportObserver.current = null;
     if (!el) return;
     const sync = () => {
       const rect = el.getBoundingClientRect();
@@ -400,8 +409,10 @@ const DiagramViewer: React.FC = () => {
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(el);
-    return () => observer.disconnect();
+    viewportObserver.current = observer;
   }, []);
+
+  useEffect(() => () => viewportObserver.current?.disconnect(), []);
 
   const MAX_SAFE_SIZE = 10 * 1024 * 1024;
   const isTooLarge = !!selectedFile && selectedFile.content.length > MAX_SAFE_SIZE && !forceLarge;
@@ -578,6 +589,14 @@ const DiagramViewer: React.FC = () => {
   }, [transform, viewport]);
 
   const { visibleNodes, visibleNodeIds, visibleRegions } = useMemo(() => {
+    // Culling against an unmeasured viewport would hide almost the whole diagram.
+    if (!(viewport.width > 0 && viewport.height > 0)) {
+      return {
+        visibleNodes: laidOutCode,
+        visibleNodeIds: new Set(laidOutCode.map((n) => n.id)),
+        visibleRegions: regions,
+      };
+    }
     const intersects = (x: number, y: number, w: number, h: number) =>
       x + w >= visibleWorld.left &&
       x <= visibleWorld.right &&
@@ -589,7 +608,7 @@ const DiagramViewer: React.FC = () => {
       visibleNodeIds: new Set(nodes.map((n) => n.id)),
       visibleRegions: regions.filter((r) => intersects(r.x, r.y, r.w, r.h)),
     };
-  }, [laidOutCode, regions, visibleWorld]);
+  }, [laidOutCode, regions, visibleWorld, viewport]);
 
   const visibleCodeEdges = useMemo(
     () => codeEdges.filter((edge) => visibleNodeIds.has(edge.sourceId) || visibleNodeIds.has(edge.targetId)),
@@ -1138,7 +1157,7 @@ const DiagramViewer: React.FC = () => {
       </div>
 
       <div
-        ref={containerRef}
+        ref={attachContainer}
         className="flex-1 overflow-hidden relative touch-none select-none"
         style={{ cursor: 'grab', userSelect: 'none', WebkitUserSelect: 'none' }}
         onPointerDown={onPointerDown}

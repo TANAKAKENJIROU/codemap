@@ -44,7 +44,7 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({ direction, onDrag })
 };
 
 /** Panel width with a soft minimum only ? no hard max (caller clamps vs sibling). */
-export function usePanelWidth(key: string, initial: number, min = 48) {
+export function usePanelWidth(key: string, initial: number, min = 48, initialCollapsed = false) {
   const [width, setWidth] = useState(() => {
     try {
       const v = localStorage.getItem(key);
@@ -53,7 +53,7 @@ export function usePanelWidth(key: string, initial: number, min = 48) {
       return initial;
     }
   });
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(initialCollapsed);
 
   const setAndStore = useCallback(
     (w: number) => {

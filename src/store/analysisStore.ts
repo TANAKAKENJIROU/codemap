@@ -351,11 +351,8 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       }));
     if (!incoming.length) return;
 
-    const files = [...state.files, ...incoming];
-    const firstNewIndex = state.files.length;
-    set({ files });
-    // Metadata import is intentionally cheap; only hydrate the first file for immediate use.
-    await get().setSelectedFile(firstNewIndex);
+    // Import stays metadata-only: nothing is opened or checked until the user picks a file.
+    set({ files: [...state.files, ...incoming] });
   },
 
   createUntitledFile: async () => {

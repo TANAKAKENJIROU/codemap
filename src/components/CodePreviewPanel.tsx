@@ -79,7 +79,12 @@ function nodeMatchesSearch(block: CodeBlock, nodeId: string, filePath: string): 
   return false;
 }
 
-const CodePreviewPanel: React.FC = () => {
+interface CodePreviewPanelProps {
+  /** Bumped by the shell when Ctrl+F arrives while this panel is collapsed. */
+  openSearchSignal?: number;
+}
+
+const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 0 }) => {
   const {
     selectedNode,
     selectedFile,
@@ -122,6 +127,10 @@ const CodePreviewPanel: React.FC = () => {
     setSearchOpen(false);
     clear();
   }, [clear]);
+
+  useEffect(() => {
+    if (openSearchSignal > 0) setSearchOpen(true);
+  }, [openSearchSignal]);
 
   useSearchHotkey({
     onToggleSearch: openSearch,

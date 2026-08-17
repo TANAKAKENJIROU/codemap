@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import FileManager from './components/FileManager';
 import DiagramViewer from './components/DiagramViewer';
 import CodePreviewPanel from './components/CodePreviewPanel';
@@ -9,9 +9,11 @@ import { useTheme } from './shared/hooks/useTheme';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 
 const App: React.FC = () => {
-  const { files, selectedFile, selectedData, crossFileDependencies } = useAnalysisStore();
+  const { files, selectedFile, selectedData, selectedNode, crossFileDependencies } = useAnalysisStore();
   const left = usePanelWidth('codemap-left-w', 280, 48);
-  const right = usePanelWidth('codemap-right-w', 340, 48);
+  // Details starts hidden every launch; it opens on a node click, Ctrl+F, or the toggle.
+  const right = usePanelWidth('codemap-right-w', 340, 48, true);
+  const [openSearchSignal, setOpenSearchSignal] = useState(0);
   useTheme();
 
   const MIN_CENTER = 80;
@@ -28,8 +30,20 @@ const App: React.FC = () => {
   };
 
   useEffect(() => {
+    if (selectedNode) right.setCollapsed(false);
+  }, [selectedNode]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        // The panel owns the shortcut, but it is unmounted while collapsed.
+        if (right.collapsed) {
+          e.preventDefault();
+          right.setCollapsed(false);
+          setOpenSearchSignal((n) => n + 1);
+        }
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey)) return;
       const t = e.target as HTMLElement | null;
       const tag = t?.tagName?.toLowerCase();
@@ -61,7 +75,7 @@ const App: React.FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [left]);
+  }, [left, right]);
 
   const active = files.filter((f) => f.active).length;
   const totalBytes = files.reduce((s, f) => s + f.content.length, 0);
@@ -123,7 +137,7 @@ const App: React.FC = () => {
                 </button>
               </div>
               <div className="flex-1 min-h-0 overflow-hidden">
-                <CodePreviewPanel />
+                <CodePreviewPanel openSearchSignal={openSearchSignal} />
               </div>
             </div>
           </>
@@ -154,7 +168,7 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.44</span>
+        <span className="ml-auto">v3.2.45</span>
       </footer>
     </div>
   );
