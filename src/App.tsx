@@ -9,6 +9,9 @@ import { useTheme } from './shared/hooks/useTheme';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { QuickOpenPalette } from './features/quickOpen';
 
+const DETAILS_ZOOM_KEY = 'codemap-details-zoom';
+const clampDetailsZoom = (value: number) => Math.min(2.5, Math.max(0.6, value));
+
 const App: React.FC = () => {
   const { files, selectedFile, selectedData, selectedNode, crossFileDependencies, loadProgress } = useAnalysisStore();
   const left = usePanelWidth('codemap-left-w', 280, 48);
@@ -16,6 +19,10 @@ const App: React.FC = () => {
   const right = usePanelWidth('codemap-right-w', 340, 48, true);
   const [openSearchSignal, setOpenSearchSignal] = useState(0);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [detailsZoom, setDetailsZoom] = useState(() => {
+    const stored = Number(localStorage.getItem(DETAILS_ZOOM_KEY));
+    return Number.isFinite(stored) && stored > 0 ? clampDetailsZoom(stored) : 1;
+  });
   useTheme();
 
   const MIN_CENTER = 80;
@@ -34,6 +41,10 @@ const App: React.FC = () => {
   useEffect(() => {
     if (selectedNode) right.setCollapsed(false);
   }, [selectedNode]);
+
+  useEffect(() => {
+    localStorage.setItem(DETAILS_ZOOM_KEY, String(detailsZoom));
+  }, [detailsZoom]);
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -61,6 +72,15 @@ const App: React.FC = () => {
       const t = e.target as HTMLElement | null;
       const tag = t?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || t?.isContentEditable) {
+        return;
+      }
+      // Ctrl +/- zooms the diagram (owned by DiagramViewer) and the Details panel together.
+      const zoomIn = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
+      const zoomOut = e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract';
+      const zoomReset = e.key === '0' || e.code === 'Numpad0';
+      if (zoomIn || zoomOut || zoomReset) {
+        e.preventDefault();
+        setDetailsZoom((z) => (zoomReset ? 1 : clampDetailsZoom(z * (zoomIn ? 1.1 : 1 / 1.1))));
         return;
       }
       switch (e.key.toLowerCase()) {
@@ -149,11 +169,18 @@ const App: React.FC = () => {
             <div className="shrink-0 overflow-hidden flex flex-col border-l border-gray-800" style={{ width: right.width }}>
               <div className="flex items-center justify-between px-2 py-1 border-b border-gray-800 bg-gray-900/80">
                 <span className="text-[10px] text-gray-500">Details / Search</span>
-                <button type="button" onClick={() => right.setCollapsed(true)} className="p-1 hover:bg-gray-800 rounded" title="Hide panel">
-                  <PanelRightClose size={14} className="text-gray-400" />
-                </button>
+                <div className="flex items-center gap-1">
+                  {detailsZoom !== 1 && (
+                    <span className="text-[10px] text-gray-500 tabular-nums" title="Ctrl+0 resets details zoom">
+                      {Math.round(detailsZoom * 100)}%
+                    </span>
+                  )}
+                  <button type="button" onClick={() => right.setCollapsed(true)} className="p-1 hover:bg-gray-800 rounded" title="Hide panel">
+                    <PanelRightClose size={14} className="text-gray-400" />
+                  </button>
+                </div>
               </div>
-              <div className="flex-1 min-h-0 overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-hidden" data-details-zoom={detailsZoom} style={{ zoom: detailsZoom }}>
                 <CodePreviewPanel openSearchSignal={openSearchSignal} />
               </div>
             </div>
@@ -202,7 +229,7 @@ const App: React.FC = () => {
               </span>
             </>
           )}
-          <span>v3.2.50</span>
+          <span>v3.2.51</span>
         </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}

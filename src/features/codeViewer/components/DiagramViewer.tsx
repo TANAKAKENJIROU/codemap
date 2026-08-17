@@ -127,6 +127,11 @@ function resolveVisibleEndpoint(
   return inFile.find((n) => n.isFileRoot) || inFile[0];
 }
 
+/** Clustered link-comment metrics (world units, so they scale with the diagram zoom). */
+const LINK_LABEL_ROW_H = 15;
+const LINK_LABEL_CHAR_W = 5.4;
+const LINK_LABEL_PAD = 8;
+
 function linkVisual(kind: DependencyKind): {
   stroke: string;
   width: number;
@@ -1032,35 +1037,66 @@ const DiagramViewer: React.FC = () => {
     () => summarizeCrossFileLinks(crossFileDependencies),
     [crossFileDependencies],
   );
+  // Curve geometry is bound to the link itself so selection re-ordering never moves a line.
+  const positionedCrossLinks = useMemo(
+    () =>
+      crossLinks.map((link, i) => {
+        const bump = (i % 5) * 8 + (link.kind === 'call' ? 18 : 32);
+        return {
+          ...link,
+          key: crossLinkKey(link.dep),
+          bump,
+          ctrlX: (link.x1 + link.x2) / 2,
+          ctrlY: (link.y1 + link.y2) / 2 - bump,
+          midX: (link.x1 + link.x2) / 2,
+          midY: (link.y1 + link.y2) / 2 - bump / 2,
+        };
+      }),
+    [crossLinks],
+  );
   // Cross-file links stay visible at every zoom level (never viewport-culled).
   const orderedCrossLinks = useMemo(() => {
-    if (!selectedLinkKey) return crossLinks;
-    const rest: typeof crossLinks = [];
-    let selected: (typeof crossLinks)[number] | null = null;
-    for (const link of crossLinks) {
-      if (crossLinkKey(link.dep) === selectedLinkKey) selected = link;
+    if (!selectedLinkKey) return positionedCrossLinks;
+    const rest: typeof positionedCrossLinks = [];
+    let selected: (typeof positionedCrossLinks)[number] | null = null;
+    for (const link of positionedCrossLinks) {
+      if (link.key === selectedLinkKey) selected = link;
       else rest.push(link);
     }
     return selected ? [...rest, selected] : rest;
-  }, [crossLinks, selectedLinkKey]);
-  const linkAnnotations = useMemo(() => {
-    const annotations = crossLinks.map((link) => ({
-        key: crossLinkKey(link.dep),
-        label: link.label,
-        tooltip: link.tooltip,
-        caller: link.caller,
-        callee: link.callee,
-        dep: link.dep,
-      }));
-    annotations.sort(
+  }, [positionedCrossLinks, selectedLinkKey]);
+  // Comments live on the links, stacked into one tight cluster so a single zoom-in reads them all.
+  const linkLabelCluster = useMemo(() => {
+    if (!positionedCrossLinks.length) return null;
+    const rows = [...positionedCrossLinks].sort(
       (a, b) =>
         a.dep.from.localeCompare(b.dep.from) ||
         a.dep.lineNumber - b.dep.lineNumber ||
         a.dep.to.localeCompare(b.dep.to) ||
         a.label.localeCompare(b.label),
     );
-    return annotations;
-  }, [crossLinks]);
+    const centerX = rows.reduce((sum, r) => sum + r.midX, 0) / rows.length;
+    const centerY = rows.reduce((sum, r) => sum + r.midY, 0) / rows.length;
+    const laidOut = rows.map((row) => ({
+      ...row,
+      text: `${row.dep.from.split(/[\\/]/).pop()}:${row.dep.lineNumber}  ${row.label}`,
+    }));
+    const width =
+      Math.max(200, ...laidOut.map((row) => row.text.length * LINK_LABEL_CHAR_W)) + LINK_LABEL_PAD * 2;
+    const height = laidOut.length * LINK_LABEL_ROW_H + LINK_LABEL_PAD * 2 + LINK_LABEL_ROW_H;
+    const x = centerX - width / 2;
+    const y = centerY - height / 2;
+    return {
+      x,
+      y,
+      width,
+      height,
+      rows: laidOut.map((row, i) => ({
+        ...row,
+        rowY: y + LINK_LABEL_PAD + LINK_LABEL_ROW_H * (i + 1),
+      })),
+    };
+  }, [positionedCrossLinks]);
 
   // No checked files -> blank canvas
   if (activeFiles.length === 0) {
@@ -1309,11 +1345,10 @@ const DiagramViewer: React.FC = () => {
                 })}
 
                 {orderedCrossLinks.map((l, i) => {
-                  const selected = selectedLinkKey === crossLinkKey(l.dep);
+                  const selected = selectedLinkKey === l.key;
                   const vis = linkVisual(l.kind);
-                  const bump = (i % 5) * 8 + (l.kind === 'call' ? 18 : 32);
-                  const mx = (l.x1 + l.x2) / 2;
-                  const my = (l.y1 + l.y2) / 2 - bump;
+                  const mx = l.ctrlX;
+                  const my = l.ctrlY;
                   const dimmed = !!selectedLinkKey && !selected;
                   return (
                     <g
@@ -1469,6 +1504,97 @@ const DiagramViewer: React.FC = () => {
                   </g>
                   );
                 })}
+
+                {linkLabelCluster && (
+                  <g data-link-annotations="1">
+                    {linkLabelCluster.rows.map((row) => {
+                      const selected = selectedLinkKey === row.key;
+                      const vis = linkVisual(row.kind);
+                      const fromRight = row.midX >= linkLabelCluster.x + linkLabelCluster.width / 2;
+                      return (
+                        <line
+                          key={`lead-${row.key}`}
+                          x1={fromRight ? linkLabelCluster.x + linkLabelCluster.width : linkLabelCluster.x}
+                          y1={row.rowY - LINK_LABEL_ROW_H / 3}
+                          x2={row.midX}
+                          y2={row.midY}
+                          stroke={selected ? '#fde047' : vis.stroke}
+                          strokeWidth={selected ? 1.4 : 0.7}
+                          strokeOpacity={selected ? 0.95 : 0.22}
+                          strokeDasharray="3 4"
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      );
+                    })}
+                    <rect
+                      x={linkLabelCluster.x}
+                      y={linkLabelCluster.y}
+                      width={linkLabelCluster.width}
+                      height={linkLabelCluster.height}
+                      rx={5}
+                      fill="#030712"
+                      fillOpacity={0.86}
+                      stroke="#374151"
+                      strokeWidth={0.8}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    />
+                    <text
+                      x={linkLabelCluster.x + LINK_LABEL_PAD}
+                      y={linkLabelCluster.y + LINK_LABEL_PAD + LINK_LABEL_ROW_H - 4}
+                      fill="#9ca3af"
+                      fontSize={9}
+                      fontFamily={FONT}
+                      fontWeight={600}
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {`Link comments (${linkLabelCluster.rows.length}) - ordered by file and line`}
+                    </text>
+                    {linkLabelCluster.rows.map((row) => {
+                      const selected = selectedLinkKey === row.key;
+                      const vis = linkVisual(row.kind);
+                      return (
+                        <g
+                          key={`label-${row.key}`}
+                          data-cross-link="1"
+                          style={{ cursor: 'pointer' }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            focusCrossLink(row.dep, row.caller, row.callee);
+                          }}
+                        >
+                          <title>{row.tooltip}</title>
+                          <rect
+                            x={linkLabelCluster.x + 2}
+                            y={row.rowY - LINK_LABEL_ROW_H + 3}
+                            width={linkLabelCluster.width - 4}
+                            height={LINK_LABEL_ROW_H}
+                            rx={3}
+                            fill={selected ? '#fde047' : '#ffffff'}
+                            fillOpacity={selected ? 0.16 : 0.02}
+                          />
+                          <circle
+                            cx={linkLabelCluster.x + LINK_LABEL_PAD}
+                            cy={row.rowY - LINK_LABEL_ROW_H / 3}
+                            r={2.4}
+                            fill={selected ? '#fde047' : vis.stroke}
+                          />
+                          <text
+                            x={linkLabelCluster.x + LINK_LABEL_PAD + 8}
+                            y={row.rowY}
+                            fill={selected ? '#fef9c3' : '#d1d5db'}
+                            fontSize={10}
+                            fontFamily={FONT}
+                            fontWeight={selected ? 700 : 400}
+                            style={{ pointerEvents: 'none' }}
+                          >
+                            {row.text}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
               </>
             ) : (
               <text x={40} y={40} fill="#9ca3af" fontFamily={FONT}>
@@ -1477,34 +1603,6 @@ const DiagramViewer: React.FC = () => {
             )}
           </g>
         </svg>
-        {linkAnnotations.length > 0 && (
-          <div
-            className="absolute left-3 bottom-3 w-[min(420px,calc(100%-24px))] max-h-[44%] overflow-y-auto rounded border border-gray-700/90 bg-gray-950/90 shadow-lg"
-            data-link-annotations="1"
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <p className="sticky top-0 px-2 py-1 text-[10px] font-semibold text-gray-400 bg-gray-950/95 border-b border-gray-800">
-              Link comments ({linkAnnotations.length}) ? ordered by file and line
-            </p>
-            {linkAnnotations.map((link) => {
-              const selected = selectedLinkKey === link.key;
-              return (
-                <button
-                  key={link.key}
-                  type="button"
-                  className={`block w-full px-2 py-1 text-left text-[10px] leading-snug border-b border-gray-800/70 last:border-0 ${
-                    selected ? 'bg-yellow-300/15 text-yellow-100' : 'text-gray-300 hover:bg-gray-800'
-                  }`}
-                  title={link.tooltip}
-                  onClick={() => focusCrossLink(link.dep, link.caller, link.callee)}
-                >
-                  <span className="font-medium">{link.dep.from.split(/[\\/]/).pop()}:{link.dep.lineNumber} ? {link.label}</span>
-                  <span className="text-gray-500"> ? {link.tooltip}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
     </div>
   );

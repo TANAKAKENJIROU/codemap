@@ -863,9 +863,19 @@ section('Quick Open ranking and diagram link selection');
   );
   assert(diagram.includes('dragRef.current.active && !dragRef.current.moved'), 'background click clears a link only when not panning');
   assert(diagram.includes("cursor: isDragging ? 'grabbing' : 'grab'"), 'diagram uses native grab/grabbing cursor states');
-  assert(diagram.includes('data-link-annotations="1"'), 'link comments stay together in a fixed annotation list');
-  assert(diagram.includes('ordered by file and line'), 'link comments are explicitly ordered in their fixed panel');
+  assert(diagram.includes('data-link-annotations="1"'), 'link comments stay together in one cluster');
+  assert(diagram.includes('linkLabelCluster'), 'link comments are laid out on the canvas next to their links');
+  assert(diagram.includes('ordered by file and line'), 'link comments are explicitly ordered in their cluster');
+  assert(
+    !diagram.includes('absolute left-3 bottom-3 w-[min(420px,calc(100%-24px))]'),
+    'link comments no longer live in a fixed HTML overlay',
+  );
+  assert(diagram.includes('key={`lead-${row.key}`}'), 'each clustered comment keeps a leader line to its link');
+  assert(diagram.includes('positionedCrossLinks'), 'link curve geometry is stable across selection changes');
   assert(diagram.includes("e.key === '+'") && diagram.includes("e.key === '-'"), 'Ctrl+plus/minus zooms the diagram');
+  assert(app.includes("e.key === '+'") && app.includes('setDetailsZoom'), 'Ctrl+plus/minus also zooms the Details panel');
+  assert(app.includes('zoom: detailsZoom'), 'details zoom is applied to the panel content');
+  assert(app.includes('zoomReset ? 1'), 'Ctrl+0 resets the details zoom');
   assert(!list.includes('data-action="quick-open"'), 'sidebar no longer renders the Go button');
   assert(diagram.includes('data-region-btn'), 'diagram file regions expose collapse/close controls');
   assert(diagram.includes('Hide file (uncheck)'), 'region X unchecks the file');
