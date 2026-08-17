@@ -1,6 +1,6 @@
 import { CodeBlock, extractCodeStructure } from '../utils/codeExtractor';
 
-export type DependencyKind = 'import' | 'include' | 'call' | 'resource' | 'reference';
+export type DependencyKind = 'import' | 'include' | 'call' | 'resource' | 'reference' | 'anchor';
 
 export type MissingReason = 'inactive_target' | 'path_unresolved' | 'no_path_link';
 
@@ -162,6 +162,38 @@ function collectCssUrls(content: string, out: PathHit[]) {
   while ((m = re.exec(content)) !== null) {
     pushHit(out, m[2], m.index, 'resource');
   }
+}
+
+type AnchorHit = { anchor: string; index: number };
+
+/** Resolve in-document #anchors without treating them as external URLs. */
+function collectAnchorRefs(content: string): AnchorHit[] {
+  const hits: AnchorHit[] = [];
+  const seen = new Set<string>();
+  const patterns = [
+    /\b(?:href|data-target|data-bs-target)\s*=\s*["']#([^"'#\s]+)["']/gi,
+    /\b(?:window\.)?location\.hash\s*=\s*["']#?([^"'#\s]+)["']/gi,
+    /\b(?:getElementById|querySelector)\s*\(\s*["']#?([^"'#\s]+)["']/gi,
+  ];
+  for (const re of patterns) {
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(content)) !== null) {
+      const anchor = match[1];
+      const key = `${anchor}\0${match.index}`;
+      if (anchor && !seen.has(key)) {
+        seen.add(key);
+        hits.push({ anchor, index: match.index });
+      }
+    }
+  }
+  return hits;
+}
+
+function findAnchorIndex(content: string, anchor: string): number {
+  const escaped = anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\b(?:id|name)\\s*=\\s*["']${escaped}["']`, 'i');
+  const match = re.exec(content);
+  return match?.index ?? -1;
 }
 
 function collectPythonModules(content: string, fromFile: string, searchPaths: string[], out: PathHit[]) {
@@ -379,6 +411,28 @@ export function analyzeCrossFileDependencies(
         reason: missing,
       });
     }
+    for (const { anchor, index } of collectAnchorRefs(file.content)) {
+      const lineNumber = lineAt(file.content, index);
+      const caller = findInnermostAtLine(structure, lineNumber);
+      const targetIndex = findAnchorIndex(file.content, anchor);
+      const target = targetIndex >= 0 ? findInnermostAtLine(structure, lineAt(file.content, targetIndex)) : undefined;
+      const key = `${file.path}|#${anchor}|anchor|${lineNumber}|${target ? 'ok' : 'missing'}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      dependencies.push({
+        from: file.path,
+        to: file.path,
+        functionName: `#${anchor}`,
+        fromFunction: caller?.name,
+        fromNodeId: caller?.id,
+        toNodeId: target?.id,
+        lineNumber,
+        definedLine: target?.startLine,
+        type: 'anchor',
+        status: target ? 'resolved' : 'missing',
+        reason: target ? undefined : 'path_unresolved',
+      });
+    }
   }
 
   const linkedPairs = new Set(
@@ -434,8 +488,10 @@ export function analyzeCrossFileDependencies(
           const targets = exportIndex.get(call) || exportIndex.get(call.split('.').pop() || call);
           if (!targets) continue;
           for (const t of targets) {
-            if (t.filePath === file.path) continue;
-            const hasPath = linkedPairs.has(`${file.path}|${t.filePath}`);
+            // Calls resolved inside the current file need no import/include path.
+            // This supports the common "main calls a function defined below" layout.
+            const sameFile = t.filePath === file.path;
+            const hasPath = sameFile || linkedPairs.has(`${file.path}|${t.filePath}`);
             const key = `${file.path}|${t.filePath}|call|${call}|${b.id}|${b.startLine}|${hasPath ? 'ok' : 'nopath'}`;
             if (seen.has(key)) continue;
             seen.add(key);
@@ -516,6 +572,7 @@ export function dependencyLabel(dep: FileDependency): string {
     return `${from} -> ${to}`;
   }
   if (dep.type === 'include') return `#INCLUDE ${dest}`;
+  if (dep.type === 'anchor') return dep.functionName;
   if (dep.type === 'resource') return dest;
   if (dep.type === 'reference') return dest;
   return dest;

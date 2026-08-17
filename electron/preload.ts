@@ -2,6 +2,19 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   readFile: (filePath: string) => ipcRenderer.invoke('read-file', filePath),
+  readFileWithProgress: (
+    filePath: string,
+    onProgress: (completedBytes: number, totalBytes: number) => void,
+  ) => {
+    const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const listener = (_event: unknown, progressId: string, completedBytes: number, totalBytes: number) => {
+      if (progressId === requestId) onProgress(completedBytes, totalBytes);
+    };
+    ipcRenderer.on('file-read-progress', listener);
+    return ipcRenderer
+      .invoke('read-file-with-progress', filePath, requestId)
+      .finally(() => ipcRenderer.removeListener('file-read-progress', listener));
+  },
   readFileEncoded: (filePath: string, encoding?: string) =>
     ipcRenderer.invoke('read-file-encoded', filePath, encoding),
   readFileBuffer: (filePath: string) => ipcRenderer.invoke('read-file-buffer', filePath),

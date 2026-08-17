@@ -529,13 +529,19 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const total = targetIndices.length;
     const totalBytes = targetIndices.reduce((sum, index) => Math.max(1, get().files[index]?.size || 0) + sum, 0);
     let done = 0;
-    let completedBytes = 0;
-    const reportCompleted = (file: CodeFile | undefined) => {
-      done += 1;
-      completedBytes += Math.max(1, file?.size || 0);
+    const fileProgress = new Map<number, number>();
+    const reportProgress = () => {
+      const completedBytes = targetIndices.reduce(
+        (sum, index) => sum + Math.max(1, get().files[index]?.size || 0) * (fileProgress.get(index) || 0),
+        0,
+      );
       set({ loadProgress: { done, total, completedBytes, totalBytes } });
     };
-    set({ loadProgress: { done: 0, total, completedBytes: 0, totalBytes } });
+    const updateFileProgress = (index: number, progress: number) => {
+      fileProgress.set(index, Math.max(fileProgress.get(index) || 0, Math.min(1, progress)));
+      reportProgress();
+    };
+    reportProgress();
     try {
       // Read in small batches: checkbox actions remain responsive even for a large folder.
       for (let start = 0; start < targetIndices.length; start += 16) {
@@ -546,27 +552,45 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
             try {
               file = get().files[index];
               if (!file) return null;
-              const result = await api.readFile(file.path);
+              const result = api.readFileWithProgress
+                ? await api.readFileWithProgress(file.path, (readBytes, readTotal) => {
+                    // I/O consumes 80%; parsing and structure extraction completes the remaining 20%.
+                    updateFileProgress(index, (readBytes / Math.max(1, readTotal)) * 0.8);
+                  })
+                : await api.readFile(file.path);
               if (!result.success || result.content == null) {
                 console.error('Failed to read checked file:', file.path, result.error);
                 return null;
               }
+              updateFileProgress(index, 0.8);
               const encoding = (result.encoding as Encoding) || file.encoding;
               // A provisional (path-only) format must not suppress content-based detection.
               const formatHint = file.formatProvisional ? undefined : file.format;
               const parsed = await buildSelectedData(file.path, result.content, encoding, formatHint);
+              updateFileProgress(index, 1);
               return { index, file, encoding, parsed };
             } catch (error) {
               console.error('Failed to hydrate checked file at index', index, error);
               return null;
             } finally {
-              reportCompleted(file);
+              if (file) {
+                done += 1;
+                updateFileProgress(index, 1);
+              }
             }
           }),
         );
         const byIndex = new Map(prepared.filter(Boolean).map((item) => [item!.index, item!]));
         set((state) => ({
-          loadProgress: { done, total, completedBytes, totalBytes },
+          loadProgress: {
+            done,
+            total,
+            completedBytes: targetIndices.reduce(
+              (sum, index) => sum + Math.max(1, get().files[index]?.size || 0) * (fileProgress.get(index) || 0),
+              0,
+            ),
+            totalBytes,
+          },
           files: byIndex.size
             ? state.files.map((file, index) => {
                 const item = byIndex.get(index);
@@ -605,7 +629,18 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       const totalBytes = Math.max(1, file.size || 0);
       set({ loadProgress: { done: 0, total: 1, completedBytes: 0, totalBytes } });
       try {
-        const result = await window.electronAPI?.readFile(file.path);
+        const result = window.electronAPI?.readFileWithProgress
+          ? await window.electronAPI.readFileWithProgress(file.path, (readBytes, readTotal) => {
+              set({
+                loadProgress: {
+                  done: 0,
+                  total: 1,
+                  completedBytes: Math.min(totalBytes * 0.8, (readBytes / Math.max(1, readTotal)) * totalBytes * 0.8),
+                  totalBytes,
+                },
+              });
+            })
+          : await window.electronAPI?.readFile(file.path);
         if (!result?.success || result.content == null) return;
         file = {
           ...file,

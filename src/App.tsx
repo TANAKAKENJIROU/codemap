@@ -217,9 +217,9 @@ const App: React.FC = () => {
             <>
               <span
                 className="text-blue-300 tabular-nums"
-                title={`Loaded ${loadProgress!.done}/${loadProgress!.total} files ? ${loadProgress!.completedBytes.toLocaleString()}/${loadProgress!.totalBytes.toLocaleString()} bytes complete`}
+                title={`Loading ${loadPct}%`}
               >
-                Loading {loadPct}% ({loadProgress!.done}/{loadProgress!.total})
+                Loading {loadPct}%
               </span>
               <span className="w-28 h-1.5 rounded-full bg-gray-800 overflow-hidden border border-gray-700" aria-hidden>
                 <span
@@ -229,7 +229,7 @@ const App: React.FC = () => {
               </span>
             </>
           )}
-          <span>v3.2.51</span>
+          <span>v3.2.52</span>
         </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}

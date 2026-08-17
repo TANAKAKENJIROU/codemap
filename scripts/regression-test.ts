@@ -132,6 +132,20 @@ section('Cross-file strict path links');
     deps.some((d) => d.from === a && d.to === c && d.status === 'missing' && d.reason === 'no_path_link'),
     'a.ts helper() without import is diagnosed as no_path_link',
   );
+  const local = path.join(dir, 'local.ts');
+  fs.writeFileSync(local, `function main() { later(); }\nfunction later() { return 1; }\n`);
+  const localDeps = analyzeCrossFileDependencies([{ path: local, content: fs.readFileSync(local, 'utf8') }]);
+  assert(
+    localDeps.some((d) => d.from === local && d.to === local && d.type === 'call' && d.functionName === 'later' && d.status === 'resolved'),
+    'same-file call resolves even when the target function is defined below',
+  );
+  const anchors = path.join(dir, 'anchors.html');
+  fs.writeFileSync(anchors, `<a href="#details">Open</a>\n<section id="details">Details</section>\n`);
+  const anchorDeps = analyzeCrossFileDependencies([{ path: anchors, content: fs.readFileSync(anchors, 'utf8') }]);
+  assert(
+    anchorDeps.some((d) => d.from === anchors && d.to === anchors && d.type === 'anchor' && d.functionName === '#details' && d.status === 'resolved'),
+    '#hash anchor references resolve to their local target',
+  );
 
   // ASPX include
   const page = path.join(dir, 'page.aspx');
@@ -863,14 +877,11 @@ section('Quick Open ranking and diagram link selection');
   );
   assert(diagram.includes('dragRef.current.active && !dragRef.current.moved'), 'background click clears a link only when not panning');
   assert(diagram.includes("cursor: isDragging ? 'grabbing' : 'grab'"), 'diagram uses native grab/grabbing cursor states');
-  assert(diagram.includes('data-link-annotations="1"'), 'link comments stay together in one cluster');
-  assert(diagram.includes('linkLabelCluster'), 'link comments are laid out on the canvas next to their links');
-  assert(diagram.includes('ordered by file and line'), 'link comments are explicitly ordered in their cluster');
-  assert(
-    !diagram.includes('absolute left-3 bottom-3 w-[min(420px,calc(100%-24px))]'),
-    'link comments no longer live in a fixed HTML overlay',
-  );
-  assert(diagram.includes('key={`lead-${row.key}`}'), 'each clustered comment keeps a leader line to its link');
+  assert(diagram.includes('data-link-annotations="1"'), 'link markers are rendered on the diagram canvas');
+  assert(diagram.includes("stroke={selected ? '#fde047' : '#f43f5e'}"), 'each link has a red horizontal marker');
+  assert(diagram.includes('x1={link.tickX - 9}') && diagram.includes('x2={link.tickX + 9}'), 'link marker is a horizontal tick');
+  assert(diagram.includes('a.caller.y - b.caller.y') && diagram.includes('a.dep.lineNumber - b.dep.lineNumber'), 'link ticks follow source code order from top to bottom');
+  assert(!diagram.includes('linkLabelCluster'), 'link comments no longer render as a detached cluster');
   assert(diagram.includes('positionedCrossLinks'), 'link curve geometry is stable across selection changes');
   assert(diagram.includes("e.key === '+'") && diagram.includes("e.key === '-'"), 'Ctrl+plus/minus zooms the diagram');
   assert(app.includes("e.key === '+'") && app.includes('setDetailsZoom'), 'Ctrl+plus/minus also zooms the Details panel');
@@ -881,7 +892,7 @@ section('Quick Open ranking and diagram link selection');
   assert(diagram.includes('Hide file (uncheck)'), 'region X unchecks the file');
   assert(diagram.includes('Collapse file'), 'region minus collapses the file');
   assert(store.includes('loadProgress'), 'store tracks file load progress for the status bar');
-  assert(store.includes('completedBytes') && store.includes('totalBytes'), 'load progress tracks actual completed source bytes');
+  assert(store.includes('readFileWithProgress') && store.includes('readBytes / Math.max(1, readTotal)'), 'load progress follows actual streamed source bytes');
   assert(app.includes('Loading {loadPct}%') || app.includes('Loading {loadPct}'), 'status bar shows load percent next to the version');
 }
 
@@ -907,7 +918,7 @@ section('Large workspace lazy-load guards');
   assert(store.includes("new Worker(new URL('../workers/analysisWorker.ts'"), 'store uses background analysis worker');
   assert(store.includes('hydrateFiles: async'), 'checking an unloaded file hydrates its source');
   assert(store.includes('window.electronAPI?.readFile(file.path)'), 'lazy selection auto-detects file encoding');
-  assert(store.includes('const result = await api.readFile(file.path)'), 'checked files auto-detect file encoding');
+  assert(store.includes('api.readFileWithProgress') && store.includes('await api.readFile(file.path)'), 'checked files stream content while retaining automatic encoding detection');
   assert(worker.includes('self.onmessage'), 'analysis worker receives queued parse jobs');
   assert(list.includes('visibleRows') && list.includes('rowOffsets'), 'file manager renders virtualized rows');
   assert(list.includes('metadata only'), 'file manager reports unloaded metadata rows');

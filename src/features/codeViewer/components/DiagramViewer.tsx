@@ -127,11 +127,6 @@ function resolveVisibleEndpoint(
   return inFile.find((n) => n.isFileRoot) || inFile[0];
 }
 
-/** Clustered link-comment metrics (world units, so they scale with the diagram zoom). */
-const LINK_LABEL_ROW_H = 15;
-const LINK_LABEL_CHAR_W = 5.4;
-const LINK_LABEL_PAD = 8;
-
 function linkVisual(kind: DependencyKind): {
   stroke: string;
   width: number;
@@ -992,7 +987,6 @@ const DiagramViewer: React.FC = () => {
   }, [laidOutCode, codeEdges, selectedId, setSelectedNode, expandNode, panToLaidOut, findBlockById]);
 
   const crossLinks = useMemo(() => {
-    if (prefixedRoots.size < 2) return [];
     const links: {
       x1: number;
       y1: number;
@@ -1031,7 +1025,7 @@ const DiagramViewer: React.FC = () => {
       });
     }
     return links;
-  }, [crossFileDependencies, laidOutCode, prefixedRoots.size, nodesByFile]);
+  }, [crossFileDependencies, laidOutCode, nodesByFile]);
 
   const linkSummary = useMemo(
     () => summarizeCrossFileLinks(crossFileDependencies),
@@ -1040,16 +1034,27 @@ const DiagramViewer: React.FC = () => {
   // Curve geometry is bound to the link itself so selection re-ordering never moves a line.
   const positionedCrossLinks = useMemo(
     () =>
-      crossLinks.map((link, i) => {
+      [...crossLinks]
+        .sort(
+          (a, b) =>
+            a.caller.y - b.caller.y ||
+            a.dep.lineNumber - b.dep.lineNumber ||
+            a.callee.y - b.callee.y ||
+            a.label.localeCompare(b.label),
+        )
+        .map((link, i) => {
         const bump = (i % 5) * 8 + (link.kind === 'call' ? 18 : 32);
+        // Quadratic B?zier midpoint: this places the horizontal tick directly on its link.
+        const tickX = (link.x1 + 2 * ((link.x1 + link.x2) / 2) + link.x2) / 4;
+        const tickY = (link.y1 + 2 * ((link.y1 + link.y2) / 2 - bump) + link.y2) / 4;
         return {
           ...link,
           key: crossLinkKey(link.dep),
           bump,
           ctrlX: (link.x1 + link.x2) / 2,
           ctrlY: (link.y1 + link.y2) / 2 - bump,
-          midX: (link.x1 + link.x2) / 2,
-          midY: (link.y1 + link.y2) / 2 - bump / 2,
+          tickX,
+          tickY,
         };
       }),
     [crossLinks],
@@ -1065,39 +1070,6 @@ const DiagramViewer: React.FC = () => {
     }
     return selected ? [...rest, selected] : rest;
   }, [positionedCrossLinks, selectedLinkKey]);
-  // Comments live on the links, stacked into one tight cluster so a single zoom-in reads them all.
-  const linkLabelCluster = useMemo(() => {
-    if (!positionedCrossLinks.length) return null;
-    const rows = [...positionedCrossLinks].sort(
-      (a, b) =>
-        a.dep.from.localeCompare(b.dep.from) ||
-        a.dep.lineNumber - b.dep.lineNumber ||
-        a.dep.to.localeCompare(b.dep.to) ||
-        a.label.localeCompare(b.label),
-    );
-    const centerX = rows.reduce((sum, r) => sum + r.midX, 0) / rows.length;
-    const centerY = rows.reduce((sum, r) => sum + r.midY, 0) / rows.length;
-    const laidOut = rows.map((row) => ({
-      ...row,
-      text: `${row.dep.from.split(/[\\/]/).pop()}:${row.dep.lineNumber}  ${row.label}`,
-    }));
-    const width =
-      Math.max(200, ...laidOut.map((row) => row.text.length * LINK_LABEL_CHAR_W)) + LINK_LABEL_PAD * 2;
-    const height = laidOut.length * LINK_LABEL_ROW_H + LINK_LABEL_PAD * 2 + LINK_LABEL_ROW_H;
-    const x = centerX - width / 2;
-    const y = centerY - height / 2;
-    return {
-      x,
-      y,
-      width,
-      height,
-      rows: laidOut.map((row, i) => ({
-        ...row,
-        rowY: y + LINK_LABEL_PAD + LINK_LABEL_ROW_H * (i + 1),
-      })),
-    };
-  }, [positionedCrossLinks]);
-
   // No checked files -> blank canvas
   if (activeFiles.length === 0) {
     return <div className="flex-1 bg-gray-950 min-w-0" />;
@@ -1505,96 +1477,36 @@ const DiagramViewer: React.FC = () => {
                   );
                 })}
 
-                {linkLabelCluster && (
-                  <g data-link-annotations="1">
-                    {linkLabelCluster.rows.map((row) => {
-                      const selected = selectedLinkKey === row.key;
-                      const vis = linkVisual(row.kind);
-                      const fromRight = row.midX >= linkLabelCluster.x + linkLabelCluster.width / 2;
-                      return (
-                        <line
-                          key={`lead-${row.key}`}
-                          x1={fromRight ? linkLabelCluster.x + linkLabelCluster.width : linkLabelCluster.x}
-                          y1={row.rowY - LINK_LABEL_ROW_H / 3}
-                          x2={row.midX}
-                          y2={row.midY}
-                          stroke={selected ? '#fde047' : vis.stroke}
-                          strokeWidth={selected ? 1.4 : 0.7}
-                          strokeOpacity={selected ? 0.95 : 0.22}
-                          strokeDasharray="3 4"
-                          style={{ pointerEvents: 'none' }}
-                        />
-                      );
-                    })}
-                    <rect
-                      x={linkLabelCluster.x}
-                      y={linkLabelCluster.y}
-                      width={linkLabelCluster.width}
-                      height={linkLabelCluster.height}
-                      rx={5}
-                      fill="#030712"
-                      fillOpacity={0.86}
-                      stroke="#374151"
-                      strokeWidth={0.8}
+                {/* One red horizontal tick is stamped directly on every link.
+                    The source-code order is retained in positionedCrossLinks, so
+                    earlier calls appear above later calls when the diagram is read top-to-bottom. */}
+                {positionedCrossLinks.map((link) => {
+                  const selected = selectedLinkKey === link.key;
+                  return (
+                    <g
+                      key={`tick-${link.key}`}
+                      data-link-annotations="1"
+                      data-cross-link="1"
+                      style={{ cursor: 'pointer' }}
                       onPointerDown={(e) => e.stopPropagation()}
-                    />
-                    <text
-                      x={linkLabelCluster.x + LINK_LABEL_PAD}
-                      y={linkLabelCluster.y + LINK_LABEL_PAD + LINK_LABEL_ROW_H - 4}
-                      fill="#9ca3af"
-                      fontSize={9}
-                      fontFamily={FONT}
-                      fontWeight={600}
-                      style={{ pointerEvents: 'none' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        focusCrossLink(link.dep, link.caller, link.callee);
+                      }}
                     >
-                      {`Link comments (${linkLabelCluster.rows.length}) - ordered by file and line`}
-                    </text>
-                    {linkLabelCluster.rows.map((row) => {
-                      const selected = selectedLinkKey === row.key;
-                      const vis = linkVisual(row.kind);
-                      return (
-                        <g
-                          key={`label-${row.key}`}
-                          data-cross-link="1"
-                          style={{ cursor: 'pointer' }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            focusCrossLink(row.dep, row.caller, row.callee);
-                          }}
-                        >
-                          <title>{row.tooltip}</title>
-                          <rect
-                            x={linkLabelCluster.x + 2}
-                            y={row.rowY - LINK_LABEL_ROW_H + 3}
-                            width={linkLabelCluster.width - 4}
-                            height={LINK_LABEL_ROW_H}
-                            rx={3}
-                            fill={selected ? '#fde047' : '#ffffff'}
-                            fillOpacity={selected ? 0.16 : 0.02}
-                          />
-                          <circle
-                            cx={linkLabelCluster.x + LINK_LABEL_PAD}
-                            cy={row.rowY - LINK_LABEL_ROW_H / 3}
-                            r={2.4}
-                            fill={selected ? '#fde047' : vis.stroke}
-                          />
-                          <text
-                            x={linkLabelCluster.x + LINK_LABEL_PAD + 8}
-                            y={row.rowY}
-                            fill={selected ? '#fef9c3' : '#d1d5db'}
-                            fontSize={10}
-                            fontFamily={FONT}
-                            fontWeight={selected ? 700 : 400}
-                            style={{ pointerEvents: 'none' }}
-                          >
-                            {row.text}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </g>
-                )}
+                      <title>{link.tooltip}</title>
+                      <line
+                        x1={link.tickX - 9}
+                        y1={link.tickY}
+                        x2={link.tickX + 9}
+                        y2={link.tickY}
+                        stroke={selected ? '#fde047' : '#f43f5e'}
+                        strokeWidth={selected ? 3.2 : 2}
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  );
+                })}
               </>
             ) : (
               <text x={40} y={40} fill="#9ca3af" fontFamily={FONT}>

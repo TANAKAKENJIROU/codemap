@@ -6,7 +6,7 @@ import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import { buildExplorerTree, flattenTree, revealFoldersForFile } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.51';
+const APP_VERSION = '3.2.52';
 /** Compact VS Code-style rows: one line per folder/file. */
 const FILE_ROW_HEIGHT = 24;
 const FOLDER_ROW_HEIGHT = 24;

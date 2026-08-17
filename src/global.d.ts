@@ -18,6 +18,10 @@ declare module '*.ico' {
 
 interface ElectronAPI {
   readFile: (filePath: string) => Promise<{ success: boolean; content?: string; encoding?: string; error?: string }>;
+  readFileWithProgress: (
+    filePath: string,
+    onProgress: (completedBytes: number, totalBytes: number) => void,
+  ) => Promise<{ success: boolean; content?: string; encoding?: string; error?: string }>;
   readFileEncoded: (
     filePath: string,
     encoding?: string,

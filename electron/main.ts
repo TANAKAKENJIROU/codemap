@@ -219,6 +219,38 @@ ipcMain.handle('read-file', async (_event, filePath: string) => {
   }
 });
 
+/**
+ * Stream a source file so the renderer can show genuine byte-level progress.
+ * The final decoding intentionally remains here: encoding detection requires the
+ * complete byte sequence.
+ */
+ipcMain.handle('read-file-with-progress', async (event, filePath: string, requestId: string) => {
+  try {
+    const stat = await fs.promises.stat(filePath);
+    const totalBytes = Math.max(1, stat.size);
+    const chunks: Buffer[] = [];
+    let completedBytes = 0;
+    await new Promise<void>((resolve, reject) => {
+      const stream = fs.createReadStream(filePath);
+      stream.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+        completedBytes += chunk.length;
+        event.sender.send('file-read-progress', requestId, Math.min(completedBytes, totalBytes), totalBytes);
+      });
+      stream.once('error', reject);
+      stream.once('end', resolve);
+    });
+    const buffer = Buffer.concat(chunks);
+    const bytes = new Uint8Array(buffer);
+    const encoding = detectEncoding(bytes, filePath);
+    const content = decodeBytes(bytes, encoding);
+    event.sender.send('file-read-progress', requestId, totalBytes, totalBytes);
+    return { success: true, content, encoding };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+});
+
 ipcMain.handle('read-file-encoded', async (_event, filePath: string, forceEncoding?: Encoding) => {
   try {
     const buffer = fs.readFileSync(filePath);
