@@ -158,8 +158,8 @@ interface AnalysisState {
   crossFileDependencies: FileDependency[];
   /** Sidebar expands these ancestors then clears the path. */
   pendingRevealPath: string | null;
-  /** File hydration progress for the status bar (null when idle). */
-  loadProgress: { done: number; total: number } | null;
+  /** Actual completed source bytes/files for the status bar (null when idle). */
+  loadProgress: { done: number; total: number; completedBytes: number; totalBytes: number } | null;
 
   addFile: (path: string, content: string, encoding?: Encoding) => Promise<void>;
   addFileMetadataBatch: (files: FileMetadata[]) => Promise<void>;
@@ -527,15 +527,24 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     }
 
     const total = targetIndices.length;
-    set({ loadProgress: { done: 0, total } });
+    const totalBytes = targetIndices.reduce((sum, index) => Math.max(1, get().files[index]?.size || 0) + sum, 0);
+    let done = 0;
+    let completedBytes = 0;
+    const reportCompleted = (file: CodeFile | undefined) => {
+      done += 1;
+      completedBytes += Math.max(1, file?.size || 0);
+      set({ loadProgress: { done, total, completedBytes, totalBytes } });
+    };
+    set({ loadProgress: { done: 0, total, completedBytes: 0, totalBytes } });
     try {
       // Read in small batches: checkbox actions remain responsive even for a large folder.
       for (let start = 0; start < targetIndices.length; start += 16) {
         const batch = targetIndices.slice(start, start + 16);
         const prepared = await Promise.all(
           batch.map(async (index) => {
+            let file: CodeFile | undefined;
             try {
-              const file = get().files[index];
+              file = get().files[index];
               if (!file) return null;
               const result = await api.readFile(file.path);
               if (!result.success || result.content == null) {
@@ -550,13 +559,14 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
             } catch (error) {
               console.error('Failed to hydrate checked file at index', index, error);
               return null;
+            } finally {
+              reportCompleted(file);
             }
           }),
         );
         const byIndex = new Map(prepared.filter(Boolean).map((item) => [item!.index, item!]));
-        const done = Math.min(total, start + batch.length);
         set((state) => ({
-          loadProgress: { done, total },
+          loadProgress: { done, total, completedBytes, totalBytes },
           files: byIndex.size
             ? state.files.map((file, index) => {
                 const item = byIndex.get(index);
@@ -592,7 +602,8 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       return;
     }
     if (!file.loaded && !file.path.startsWith('untitled://')) {
-      set({ loadProgress: { done: 0, total: 1 } });
+      const totalBytes = Math.max(1, file.size || 0);
+      set({ loadProgress: { done: 0, total: 1, completedBytes: 0, totalBytes } });
       try {
         const result = await window.electronAPI?.readFile(file.path);
         if (!result?.success || result.content == null) return;
@@ -606,7 +617,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
           encodingDetected: (result.encoding as Encoding) || file.encodingDetected,
         };
         set((state) => ({
-          loadProgress: { done: 1, total: 1 },
+          loadProgress: { done: 1, total: 1, completedBytes: totalBytes, totalBytes },
           files: state.files.map((f, i) => (i === index ? file! : f)),
         }));
       } finally {

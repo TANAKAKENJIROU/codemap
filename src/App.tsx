@@ -94,8 +94,8 @@ const App: React.FC = () => {
   const totalBytes = files.reduce((s, f) => s + f.content.length, 0);
   const linkSummary = summarizeCrossFileLinks(crossFileDependencies);
   const loadPct =
-    loadProgress && loadProgress.total > 0
-      ? Math.min(100, Math.round((loadProgress.done / loadProgress.total) * 100))
+    loadProgress && loadProgress.totalBytes > 0
+      ? Math.min(100, Math.round((loadProgress.completedBytes / loadProgress.totalBytes) * 100))
       : null;
 
   return (
@@ -188,8 +188,11 @@ const App: React.FC = () => {
         <span className="ml-auto flex items-center gap-2 shrink-0">
           {loadPct != null && (
             <>
-              <span className="text-blue-300 tabular-nums" title={`Loading files ${loadProgress!.done}/${loadProgress!.total}`}>
-                Loading {loadPct}%
+              <span
+                className="text-blue-300 tabular-nums"
+                title={`Loaded ${loadProgress!.done}/${loadProgress!.total} files ? ${loadProgress!.completedBytes.toLocaleString()}/${loadProgress!.totalBytes.toLocaleString()} bytes complete`}
+              >
+                Loading {loadPct}% ({loadProgress!.done}/{loadProgress!.total})
               </span>
               <span className="w-28 h-1.5 rounded-full bg-gray-800 overflow-hidden border border-gray-700" aria-hidden>
                 <span
@@ -199,7 +202,7 @@ const App: React.FC = () => {
               </span>
             </>
           )}
-          <span>v3.2.49</span>
+          <span>v3.2.50</span>
         </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}

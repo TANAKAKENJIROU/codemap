@@ -864,11 +864,14 @@ section('Quick Open ranking and diagram link selection');
   assert(diagram.includes('dragRef.current.active && !dragRef.current.moved'), 'background click clears a link only when not panning');
   assert(diagram.includes("cursor: isDragging ? 'grabbing' : 'grab'"), 'diagram uses native grab/grabbing cursor states');
   assert(diagram.includes('data-link-annotations="1"'), 'link comments stay together in a fixed annotation list');
+  assert(diagram.includes('ordered by file and line'), 'link comments are explicitly ordered in their fixed panel');
+  assert(diagram.includes("e.key === '+'") && diagram.includes("e.key === '-'"), 'Ctrl+plus/minus zooms the diagram');
   assert(!list.includes('data-action="quick-open"'), 'sidebar no longer renders the Go button');
   assert(diagram.includes('data-region-btn'), 'diagram file regions expose collapse/close controls');
   assert(diagram.includes('Hide file (uncheck)'), 'region X unchecks the file');
   assert(diagram.includes('Collapse file'), 'region minus collapses the file');
   assert(store.includes('loadProgress'), 'store tracks file load progress for the status bar');
+  assert(store.includes('completedBytes') && store.includes('totalBytes'), 'load progress tracks actual completed source bytes');
   assert(app.includes('Loading {loadPct}%') || app.includes('Loading {loadPct}'), 'status bar shows load percent next to the version');
 }
 

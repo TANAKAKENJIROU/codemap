@@ -718,6 +718,25 @@ const DiagramViewer: React.FC = () => {
   }, [activeFiles.length, isCodeMode, previewMode]);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      const zoomIn = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
+      const zoomOut = e.key === '-' || e.code === 'NumpadSubtract';
+      if (!zoomIn && !zoomOut) return;
+      e.preventDefault();
+      setTransform((t) => ({
+        ...t,
+        k: Math.min(3.5, Math.max(0.08, t.k * (zoomIn ? 1.15 : 1 / 1.15))),
+      }));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
     const m = matches[currentMatchIndex];
     if (!m || !isCodeMode) return;
     const rawId = m.nodeId.includes('::') ? m.nodeId.split('::').slice(1).join('::') : m.nodeId;
@@ -1024,18 +1043,24 @@ const DiagramViewer: React.FC = () => {
     }
     return selected ? [...rest, selected] : rest;
   }, [crossLinks, selectedLinkKey]);
-  const linkAnnotations = useMemo(
-    () =>
-      crossLinks.map((link) => ({
+  const linkAnnotations = useMemo(() => {
+    const annotations = crossLinks.map((link) => ({
         key: crossLinkKey(link.dep),
         label: link.label,
         tooltip: link.tooltip,
         caller: link.caller,
         callee: link.callee,
         dep: link.dep,
-      })),
-    [crossLinks],
-  );
+      }));
+    annotations.sort(
+      (a, b) =>
+        a.dep.from.localeCompare(b.dep.from) ||
+        a.dep.lineNumber - b.dep.lineNumber ||
+        a.dep.to.localeCompare(b.dep.to) ||
+        a.label.localeCompare(b.label),
+    );
+    return annotations;
+  }, [crossLinks]);
 
   // No checked files -> blank canvas
   if (activeFiles.length === 0) {
@@ -1319,19 +1344,6 @@ const DiagramViewer: React.FC = () => {
                         strokeDasharray={selected ? undefined : vis.dash}
                         markerEnd={selected ? 'url(#arrow-selected)' : vis.marker}
                       />
-                      <text
-                        x={mx}
-                        y={my - 4}
-                        textAnchor="middle"
-                        fill={selected ? '#fef9c3' : vis.fill}
-                        fillOpacity={dimmed ? 0.25 : 1}
-                        fontSize={selected ? 12 : l.kind === 'call' ? 10 : 11}
-                        fontFamily={FONT}
-                        fontWeight={selected ? 700 : 400}
-                        style={{ pointerEvents: 'none' }}
-                      >
-                        {l.label}
-                      </text>
                     </g>
                   );
                 })}
@@ -1467,12 +1479,12 @@ const DiagramViewer: React.FC = () => {
         </svg>
         {linkAnnotations.length > 0 && (
           <div
-            className="absolute left-3 bottom-3 w-[min(360px,calc(100%-24px))] max-h-32 overflow-y-auto rounded border border-gray-700/90 bg-gray-950/90 shadow-lg"
+            className="absolute left-3 bottom-3 w-[min(420px,calc(100%-24px))] max-h-[44%] overflow-y-auto rounded border border-gray-700/90 bg-gray-950/90 shadow-lg"
             data-link-annotations="1"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <p className="sticky top-0 px-2 py-1 text-[10px] font-semibold text-gray-400 bg-gray-950/95 border-b border-gray-800">
-              Link comments ({linkAnnotations.length})
+              Link comments ({linkAnnotations.length}) ? ordered by file and line
             </p>
             {linkAnnotations.map((link) => {
               const selected = selectedLinkKey === link.key;
@@ -1486,7 +1498,7 @@ const DiagramViewer: React.FC = () => {
                   title={link.tooltip}
                   onClick={() => focusCrossLink(link.dep, link.caller, link.callee)}
                 >
-                  <span className="font-medium">{link.label}</span>
+                  <span className="font-medium">{link.dep.from.split(/[\\/]/).pop()}:{link.dep.lineNumber} ? {link.label}</span>
                   <span className="text-gray-500"> ? {link.tooltip}</span>
                 </button>
               );
