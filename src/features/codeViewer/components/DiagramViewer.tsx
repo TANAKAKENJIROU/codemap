@@ -385,7 +385,8 @@ const DiagramViewer: React.FC = () => {
   const [transform, setTransform] = useState({ x: 24, y: 24, k: 0.7 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [selectedLinkKey, setSelectedLinkKey] = useState<string | null>(null);
-  const dragRef = useRef({ active: false, sx: 0, sy: 0, ox: 0, oy: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const dragRef = useRef({ active: false, moved: false, sx: 0, sy: 0, ox: 0, oy: 0 });
   const searchJumpKey = useRef('');
 
   useEffect(() => {
@@ -773,20 +774,25 @@ const DiagramViewer: React.FC = () => {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if ((e.target as Element).closest?.('[data-expand-btn],[data-hide-btn],[data-node],[data-cross-link],[data-region-btn]')) return;
-    setSelectedLinkKey(null);
-    dragRef.current = { active: true, sx: e.clientX, sy: e.clientY, ox: transform.x, oy: transform.y };
+    dragRef.current = { active: true, moved: false, sx: e.clientX, sy: e.clientY, ox: transform.x, oy: transform.y };
+    setIsDragging(true);
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (!dragRef.current.active) return;
+    const dx = e.clientX - dragRef.current.sx;
+    const dy = e.clientY - dragRef.current.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 3) dragRef.current.moved = true;
     setTransform((t) => ({
       ...t,
-      x: dragRef.current.ox + (e.clientX - dragRef.current.sx),
-      y: dragRef.current.oy + (e.clientY - dragRef.current.sy),
+      x: dragRef.current.ox + dx,
+      y: dragRef.current.oy + dy,
     }));
   };
   const onPointerUp = () => {
+    if (dragRef.current.active && !dragRef.current.moved) setSelectedLinkKey(null);
     dragRef.current.active = false;
+    setIsDragging(false);
   };
 
   const selectedId = selectedNode && 'id' in selectedNode ? selectedNode.id : null;
@@ -1018,6 +1024,18 @@ const DiagramViewer: React.FC = () => {
     }
     return selected ? [...rest, selected] : rest;
   }, [crossLinks, selectedLinkKey]);
+  const linkAnnotations = useMemo(
+    () =>
+      crossLinks.map((link) => ({
+        key: crossLinkKey(link.dep),
+        label: link.label,
+        tooltip: link.tooltip,
+        caller: link.caller,
+        callee: link.callee,
+        dep: link.dep,
+      })),
+    [crossLinks],
+  );
 
   // No checked files -> blank canvas
   if (activeFiles.length === 0) {
@@ -1166,7 +1184,7 @@ const DiagramViewer: React.FC = () => {
       <div
         ref={attachContainer}
         className="flex-1 overflow-hidden relative touch-none select-none"
-        style={{ cursor: 'grab', userSelect: 'none', WebkitUserSelect: 'none' }}
+        style={{ cursor: isDragging ? 'grabbing' : 'grab', userSelect: 'none', WebkitUserSelect: 'none' }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -1447,6 +1465,34 @@ const DiagramViewer: React.FC = () => {
             )}
           </g>
         </svg>
+        {linkAnnotations.length > 0 && (
+          <div
+            className="absolute left-3 bottom-3 w-[min(360px,calc(100%-24px))] max-h-32 overflow-y-auto rounded border border-gray-700/90 bg-gray-950/90 shadow-lg"
+            data-link-annotations="1"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <p className="sticky top-0 px-2 py-1 text-[10px] font-semibold text-gray-400 bg-gray-950/95 border-b border-gray-800">
+              Link comments ({linkAnnotations.length})
+            </p>
+            {linkAnnotations.map((link) => {
+              const selected = selectedLinkKey === link.key;
+              return (
+                <button
+                  key={link.key}
+                  type="button"
+                  className={`block w-full px-2 py-1 text-left text-[10px] leading-snug border-b border-gray-800/70 last:border-0 ${
+                    selected ? 'bg-yellow-300/15 text-yellow-100' : 'text-gray-300 hover:bg-gray-800'
+                  }`}
+                  title={link.tooltip}
+                  onClick={() => focusCrossLink(link.dep, link.caller, link.callee)}
+                >
+                  <span className="font-medium">{link.label}</span>
+                  <span className="text-gray-500"> ? {link.tooltip}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

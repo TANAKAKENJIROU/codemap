@@ -199,7 +199,7 @@ const App: React.FC = () => {
               </span>
             </>
           )}
-          <span>v3.2.48</span>
+          <span>v3.2.49</span>
         </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}

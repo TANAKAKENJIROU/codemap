@@ -842,6 +842,7 @@ section('Quick Open ranking and diagram link selection');
   const diagram = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
   const store = fs.readFileSync(path.join(root, 'src/store/analysisStore.ts'), 'utf8');
   const app = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  const list = fs.readFileSync(path.join(root, 'src/components/FileManager.tsx'), 'utf8');
   const palette = fs.readFileSync(path.join(root, 'src/features/quickOpen/QuickOpenPalette.tsx'), 'utf8');
   assert(app.includes('QuickOpenPalette'), 'App mounts the Ctrl+P palette');
   assert(app.includes("e.key.toLowerCase() === 'p'"), 'Ctrl+P opens Quick Open');
@@ -860,6 +861,10 @@ section('Quick Open ranking and diagram link selection');
     !diagram.includes('panToLaidOut(caller)'),
     'clicking a cross-file link highlights without panning the camera',
   );
+  assert(diagram.includes('dragRef.current.active && !dragRef.current.moved'), 'background click clears a link only when not panning');
+  assert(diagram.includes("cursor: isDragging ? 'grabbing' : 'grab'"), 'diagram uses native grab/grabbing cursor states');
+  assert(diagram.includes('data-link-annotations="1"'), 'link comments stay together in a fixed annotation list');
+  assert(!list.includes('data-action="quick-open"'), 'sidebar no longer renders the Go button');
   assert(diagram.includes('data-region-btn'), 'diagram file regions expose collapse/close controls');
   assert(diagram.includes('Hide file (uncheck)'), 'region X unchecks the file');
   assert(diagram.includes('Collapse file'), 'region minus collapses the file');

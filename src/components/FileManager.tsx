@@ -1,12 +1,12 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useAnalysisStore } from '../store/analysisStore';
-import { Plus, Folder, X, ChevronDown, ChevronRight, File as FileIcon, Search } from 'lucide-react';
+import { Plus, Folder, X, ChevronDown, ChevronRight, File as FileIcon } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import { buildExplorerTree, flattenTree, revealFoldersForFile } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.48';
+const APP_VERSION = '3.2.49';
 /** Compact VS Code-style rows: one line per folder/file. */
 const FILE_ROW_HEIGHT = 24;
 const FOLDER_ROW_HEIGHT = 24;
@@ -244,7 +244,7 @@ const FileManager: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <button
             onClick={() => void handleNewFile()}
             disabled={loading}
@@ -271,18 +271,6 @@ const FileManager: React.FC = () => {
           >
             <Folder size={14} />
             Folder
-          </button>
-          <button
-            type="button"
-            data-action="quick-open"
-            onClick={() =>
-              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true, cancelable: true }))
-            }
-            className="flex items-center justify-center gap-1 px-2 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg text-xs font-medium transition"
-            title="Go to file (Ctrl+P)"
-          >
-            <Search size={14} />
-            Go
           </button>
         </div>
       </div>
