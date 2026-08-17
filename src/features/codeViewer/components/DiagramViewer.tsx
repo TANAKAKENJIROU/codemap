@@ -33,6 +33,13 @@ const COL_GAP = 160;
 /** Use shared CSS stack - never SVG textLength (that stretches glyphs) */
 const FONT = 'var(--font-ui)';
 const FILE_COLORS = ['#3b82f6', '#a855f7', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
+/** High-contrast vector cursors stay sharp on every DPI scale and dark canvas. */
+const OPEN_HAND_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M9 16V7a2 2 0 0 1 4 0v6V5a2 2 0 0 1 4 0v8V6a2 2 0 0 1 4 0v8V8a2 2 0 0 1 4 0v10c0 7-4 11-10 11h-2c-4 0-6-2-8-5l-3-5a2 2 0 0 1 3-3l4 4Z" fill="#f8fafc" stroke="#111827" stroke-width="2" stroke-linejoin="round"/></svg>',
+)}) 16 16, grab`;
+const GRABBING_HAND_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M7 13V9a2 2 0 0 1 4 0v3V8a2 2 0 0 1 4 0v4V8a2 2 0 0 1 4 0v4V9a2 2 0 0 1 4 0v6c0 8-4 12-10 12h-2c-4 0-6-3-6-7v-7Z" fill="#f8fafc" stroke="#111827" stroke-width="2" stroke-linejoin="round"/></svg>',
+)}) 16 16, grabbing`;
 
 function estimateNodeWidth(label: string): number {
   const len = Math.min(48, (label || '').length);
@@ -1217,7 +1224,11 @@ const DiagramViewer: React.FC = () => {
       <div
         ref={attachContainer}
         className="flex-1 overflow-hidden relative touch-none select-none"
-        style={{ cursor: isDragging ? 'grabbing' : 'grab', userSelect: 'none', WebkitUserSelect: 'none' }}
+        style={{
+          cursor: isDragging ? GRABBING_HAND_CURSOR : OPEN_HAND_CURSOR,
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+        }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

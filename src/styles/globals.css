@@ -172,6 +172,24 @@ html.theme-light .cm-prism-highlight {
   color: inherit;
 }
 
+/* Comments are always green, across Prism languages and the code/details panels. */
+html.theme-dark .cm-prism-highlight .token.comment,
+html.theme-dark .cm-prism-highlight .token.prolog,
+html.theme-dark .cm-prism-highlight .token.doctype,
+html.theme-dark .cm-prism-highlight .token.cdata,
+html.theme-dark .cm-prism-highlight [class*='comment'] {
+  color: #4ade80 !important;
+  opacity: 1 !important;
+}
+html.theme-light .cm-prism-highlight .token.comment,
+html.theme-light .cm-prism-highlight .token.prolog,
+html.theme-light .cm-prism-highlight .token.doctype,
+html.theme-light .cm-prism-highlight .token.cdata,
+html.theme-light .cm-prism-highlight [class*='comment'] {
+  color: #15803d !important;
+  opacity: 1 !important;
+}
+
 /* Transparent overlay textarea: keep Prism colors visible underneath */
 html.theme-dark textarea.cm-code-editor-overlay,
 html.theme-light textarea.cm-code-editor-overlay {

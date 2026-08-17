@@ -73,9 +73,9 @@ export const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = ({ node, onSele
         )}
 
         {node.comment && (
-          <div className="bg-violet-950/30 border border-violet-800/50 rounded-lg p-3">
-            <p className="text-[10px] font-bold text-violet-300 mb-1">COMMENT</p>
-            <p className="text-[11px] text-violet-100/90 leading-relaxed whitespace-pre-wrap">{node.comment}</p>
+          <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-lg p-3">
+            <p className="text-[10px] font-bold text-emerald-300 mb-1">COMMENT</p>
+            <p className="text-[11px] text-emerald-100/90 leading-relaxed whitespace-pre-wrap">{node.comment}</p>
           </div>
         )}
 

@@ -512,9 +512,9 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
               </div>
 
               {block.comment && (
-                <div className="rounded-lg border border-violet-700/50 bg-violet-950/40 p-3">
-                  <p className="text-[10px] font-bold text-violet-300 mb-1">COMMENT</p>
-                  <p className="text-[12px] text-violet-50 whitespace-pre-wrap leading-relaxed">{block.comment}</p>
+                <div className="rounded-lg border border-emerald-700/50 bg-emerald-950/40 p-3">
+                  <p className="text-[10px] font-bold text-emerald-300 mb-1">COMMENT</p>
+                  <p className="text-[12px] text-emerald-50 whitespace-pre-wrap leading-relaxed">{block.comment}</p>
                 </div>
               )}
 

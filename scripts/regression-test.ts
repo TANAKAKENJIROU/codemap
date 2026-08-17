@@ -841,6 +841,8 @@ section('Quick Open ranking and diagram link selection');
   assert(byName[0]?.dir === 'src' || byName[0]?.dir.endsWith('src'), `Quick Open shows a relative path (got ${byName[0]?.dir})`);
   const helper = rankQuickOpen(files, 'helper');
   assert(helper[0]?.name === 'helper.ts', 'Quick Open finds files in nested folders');
+  const pathMatch = rankQuickOpen(files, 'util/helper');
+  assert(pathMatch[0]?.path.endsWith('util/helper.ts'), 'Quick Open ranks combined folder path and filename matches first');
   const empty = rankQuickOpen(files, '');
   assert(empty.length === files.length, 'empty query lists scanned files');
 
@@ -860,7 +862,7 @@ section('Quick Open ranking and diagram link selection');
   const palette = fs.readFileSync(path.join(root, 'src/features/quickOpen/QuickOpenPalette.tsx'), 'utf8');
   assert(app.includes('QuickOpenPalette'), 'App mounts the Ctrl+P palette');
   assert(app.includes("e.key.toLowerCase() === 'p'"), 'Ctrl+P opens Quick Open');
-  assert(palette.includes('Go to file'), 'palette matches VS Code Go to File copy');
+  assert(palette.includes('Search file name or path'), 'palette prompts for a filename or path');
   assert(palette.includes('hit.name') && palette.includes('hit.dir'), 'palette shows filename and path');
   assert(store.includes('await get().setSelectedFile(index)'), 'openFile selects the chosen file');
   assert(store.includes('hydrateFiles([index], true)'), 'openFile hydrates and checks the chosen file');
@@ -876,7 +878,7 @@ section('Quick Open ranking and diagram link selection');
     'clicking a cross-file link highlights without panning the camera',
   );
   assert(diagram.includes('dragRef.current.active && !dragRef.current.moved'), 'background click clears a link only when not panning');
-  assert(diagram.includes("cursor: isDragging ? 'grabbing' : 'grab'"), 'diagram uses native grab/grabbing cursor states');
+  assert(diagram.includes('OPEN_HAND_CURSOR') && diagram.includes('GRABBING_HAND_CURSOR'), 'diagram uses crisp open/grabbing hand cursor states');
   assert(diagram.includes('data-link-annotations="1"'), 'link markers are rendered on the diagram canvas');
   assert(diagram.includes("stroke={selected ? '#fde047' : '#f43f5e'}"), 'each link has a red horizontal marker');
   assert(diagram.includes('x1={link.tickX - 9}') && diagram.includes('x2={link.tickX + 9}'), 'link marker is a horizontal tick');
@@ -894,6 +896,11 @@ section('Quick Open ranking and diagram link selection');
   assert(store.includes('loadProgress'), 'store tracks file load progress for the status bar');
   assert(store.includes('readFileWithProgress') && store.includes('readBytes / Math.max(1, readTotal)'), 'load progress follows actual streamed source bytes');
   assert(app.includes('Loading {loadPct}%') || app.includes('Loading {loadPct}'), 'status bar shows load percent next to the version');
+  const css = fs.readFileSync(path.join(root, 'src/styles/globals.css'), 'utf8');
+  const detailsPanel = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/NodeDetailsPanel.tsx'), 'utf8');
+  const preview = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
+  assert(css.includes('.token.comment') && css.includes('#4ade80'), 'syntax comments use the dedicated green color');
+  assert(detailsPanel.includes('text-emerald-100') && preview.includes('text-emerald-50'), 'comment detail panels use the green treatment');
 }
 
 /* -------------------- Large workspace architecture guards -------------------- */

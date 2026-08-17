@@ -41,6 +41,26 @@ function fuzzyScore(query: string, text: string): number {
   return Math.max(1, 60 - gaps);
 }
 
+/** Score path segments in order, so `src/util helper` is more precise than a name-only match. */
+function pathScore(query: string, text: string): number {
+  const terms = query
+    .toLowerCase()
+    .replace(/\\/g, '/')
+    .split(/[\s/]+/)
+    .filter(Boolean);
+  if (!terms.length) return 1;
+  const haystack = text.toLowerCase().replace(/\\/g, '/');
+  let cursor = 0;
+  let score = 0;
+  for (const term of terms) {
+    const index = haystack.indexOf(term, cursor);
+    if (index < 0) return 0;
+    score += 120 - Math.min(90, index - cursor) + Math.min(30, term.length * 3);
+    cursor = index + term.length;
+  }
+  return score;
+}
+
 export function rankQuickOpen(
   files: { path: string }[],
   query: string,
@@ -61,8 +81,15 @@ export function rankQuickOpen(
           ? absDir.slice(root.length).replace(/^\//, '') || '.'
           : absDir.replace(/\//g, '/');
     const nameScore = fuzzyScore(q, name);
-    const pathScore = fuzzyScore(q, path);
-    const score = q ? Math.max(nameScore * 2, pathScore) : 1;
+    const relativePath = dir === '.' ? name : `${dir}/${name}`;
+    const relativePathScore = pathScore(q, relativePath);
+    const absolutePathScore = pathScore(q, path);
+    const hasPathIntent = /[\\/\s]/.test(q);
+    const score = q
+      ? hasPathIntent
+        ? Math.max(relativePathScore * 3, absolutePathScore * 2, nameScore)
+        : Math.max(nameScore * 3, relativePathScore * 2, absolutePathScore)
+      : 1;
     if (q && score <= 0) continue;
     hits.push({ path: file.path, name, dir, score });
   }

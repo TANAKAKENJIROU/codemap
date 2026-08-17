@@ -7,7 +7,7 @@ interface QuickOpenPaletteProps {
   onClose: () => void;
 }
 
-/** VS Code-style Ctrl+P: filename + relative path, Enter opens/checks the file. */
+/** VS Code-style Ctrl+P: search filename or path; Enter opens/checks the file. */
 export const QuickOpenPalette: React.FC<QuickOpenPaletteProps> = ({ onClose }) => {
   const { files, openFile } = useAnalysisStore();
   const [query, setQuery] = useState('');
@@ -63,7 +63,7 @@ export const QuickOpenPalette: React.FC<QuickOpenPaletteProps> = ({ onClose }) =
                 void choose(hits[index].path);
               }
             }}
-            placeholder="Go to file"
+            placeholder="Search file name or path (e.g. src/util helper)"
             className="flex-1 bg-transparent text-sm text-white placeholder-gray-500 outline-none py-1"
           />
           <kbd className="text-[10px] text-gray-500 border border-gray-700 rounded px-1">Esc</kbd>
