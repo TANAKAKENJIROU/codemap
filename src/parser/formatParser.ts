@@ -65,7 +65,7 @@ export function detectFormat(content: string, filePath = ''): DataFormat {
   const base = filePath.replace(/^untitled:\/\//i, '').split(/[\\/]/).pop() || filePath;
   const ext = base.includes('.') ? base.split('.').pop()?.toLowerCase() || '' : '';
 
-  if (ext === 'aspx' || ext === 'ascx' || ext === 'ashx') return 'aspx';
+  if (ext === 'aspx' || ext === 'ascx' || ext === 'ashx' || ext === 'asp') return 'aspx';
   if (ext === 'cs') return 'cs';
   if (ext === 'java') return 'java';
   if (['js', 'jsx', 'mjs', 'cjs'].includes(ext)) return 'js';

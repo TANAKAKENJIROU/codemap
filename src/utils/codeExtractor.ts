@@ -1371,7 +1371,7 @@ const HTML_VOID = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
 ]);
 
-const MARKUP_MAX_NODES = 5000;
+const MARKUP_MAX_NODES = 20000;
 
 type MarkupMode = 'html' | 'xml' | 'aspx';
 

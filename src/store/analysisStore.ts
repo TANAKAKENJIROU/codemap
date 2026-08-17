@@ -123,6 +123,12 @@ export interface CodeFile {
   active: boolean;
   /** Metadata-first folder imports begin unloaded; content is fetched on selection/scope activation. */
   loaded?: boolean;
+  /**
+   * Format was guessed from the path alone during a metadata scan. Extensions outside the
+   * known map (.txt, .asp, ...) guess "custom", which would suppress code-structure
+   * extraction, so the format must be re-detected against real content on first load.
+   */
+  formatProvisional?: boolean;
   size?: number;
   modified?: number;
   lineCount?: number;
@@ -341,6 +347,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         encoding: 'UTF-8',
         encodingDetected: 'UTF-8',
         format: detectFormat('', f.path),
+        formatProvisional: true,
       }));
     if (!incoming.length) return;
 
@@ -526,7 +533,9 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
               return null;
             }
             const encoding = (result.encoding as Encoding) || file.encoding;
-            const parsed = await buildSelectedData(file.path, result.content, encoding, file.format);
+            // A provisional (path-only) format must not suppress content-based detection.
+            const formatHint = file.formatProvisional ? undefined : file.format;
+            const parsed = await buildSelectedData(file.path, result.content, encoding, formatHint);
             return { index, file, encoding, parsed };
           } catch (error) {
             console.error('Failed to hydrate checked file at index', index, error);
@@ -551,6 +560,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
             lineCount: Math.max(1, item.parsed.content.split(/\r?\n/).length),
             analysis: item.parsed.analysis,
             format: item.parsed.format,
+            formatProvisional: false,
             codeStructure: item.parsed.codeStructure,
           };
         }),
@@ -583,7 +593,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     }
 
     // Fast path after checkbox hydrate: reuse parsed structure instead of parsing twice.
-    if (file.loaded && file.codeStructure?.length) {
+    if (file.loaded && !file.formatProvisional && file.codeStructure?.length) {
       const filesWithSelected = get().files.map((f, i) =>
         i === index ? { ...file!, active: true, loaded: true } : f,
       );
@@ -612,7 +622,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       file.path,
       file.content,
       file.encoding,
-      file.format,
+      file.formatProvisional ? undefined : file.format,
     );
     const filesWithSelected = get().files.map((f, i) =>
       i === index ? { ...file!, active: true, loaded: true } : f,
@@ -630,6 +640,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       lineCount: Math.max(1, nextContent.split(/\r?\n/).length),
       analysis,
       format,
+      formatProvisional: false,
       codeStructure: annotated,
     };
     set((state) => ({
@@ -714,6 +725,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       ...file,
       content: nextContent,
       format,
+      formatProvisional: false,
       analysis,
       codeStructure: annotated,
     };

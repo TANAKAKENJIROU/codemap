@@ -780,6 +780,45 @@ section('Large workspace lazy-load guards');
   assert(!store.includes('const directPaths = ['), 'selection no longer auto-loads only a dependency neighborhood');
 }
 
+/* -------------------- Checked file loads its full structure -------------------- */
+section('Checked file loads full content and structure');
+{
+  const store = fs.readFileSync(path.join(root, 'src/store/analysisStore.ts'), 'utf8');
+
+  // Metadata scans guess the format from the path with empty content. Extensions outside
+  // the known map guess "custom", which suppresses code-structure extraction entirely.
+  assert(detectFormat('', 'legacy/report.txt') === 'custom', 'path-only guess for .txt is custom');
+  assert(detectFormat('', 'legacy/default.asp') === 'aspx', 'path-only guess maps .asp to aspx');
+
+  const jsInTxt = 'function alpha() {\n  return 1;\n}\nexport function beta() {\n  return alpha();\n}\n';
+  assert(isCodeDataFormat(detectFormat(jsInTxt, 'legacy/report.txt')), '.txt with code content detects a code format');
+
+  const txtStructure = extractCodeStructure(jsInTxt, 'legacy/report.txt', detectFormat(jsInTxt, 'legacy/report.txt'));
+  const txtNames: string[] = [];
+  walkBlocks(txtStructure, (b) => txtNames.push(b.name));
+  assert(txtNames.includes('alpha') && txtNames.includes('beta'), 'content-detected .txt yields full structure');
+
+  assert(store.includes('formatProvisional'), 'store tracks path-only guessed formats');
+  assert(
+    store.includes('const formatHint = file.formatProvisional ? undefined : file.format;'),
+    'hydrate re-detects format from real content instead of reusing the path-only guess',
+  );
+  assert(
+    store.includes('file.formatProvisional ? undefined : file.format,'),
+    'selection re-detects format for metadata-only files',
+  );
+  assert(store.includes('formatProvisional: false'), 'resolved format clears the provisional flag');
+
+  // Large markup must not silently stop emitting nodes partway through the file.
+  const bigMarkup = `<root>\n${Array.from({ length: 6000 }, (_, i) => `  <item id="${i}">v${i}</item>`).join('\n')}\n</root>\n`;
+  const markupStructure = extractCodeStructure(bigMarkup, 'big.xml', 'xml');
+  let markupNodes = 0;
+  walkBlocks(markupStructure, () => markupNodes++);
+  assert(markupNodes > 5000, `large markup keeps emitting past the old 5000-node cap (got ${markupNodes})`);
+  const lastItem = bigMarkup.split(/\r?\n/).length;
+  assert(markupStructure[0].endLine >= lastItem - 1, 'markup file root spans the whole file');
+}
+
 /* -------------------- New untitled buffer stays editable -------------------- */
 section('Untitled buffer keeps the New file editor mounted');
 {
