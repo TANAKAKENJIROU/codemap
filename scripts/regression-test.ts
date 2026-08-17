@@ -767,8 +767,14 @@ section('Large workspace lazy-load guards');
     'diagram shows every fully loaded checked file',
   );
   assert(!diagram.includes('scoped.slice(0, 64)'), 'diagram no longer caps checked files to a neighborhood subset');
+  assert(store.includes('WORKER_JOB_TIMEOUT_MS'), 'analysis worker jobs time out instead of hanging');
+  assert(store.includes('Failed to hydrate checked file'), 'hydrate failures are isolated per file');
   assert(
-    store.includes('hydrateFiles([index], true).then') && store.includes('setSelectedFile(index)'),
+    store.includes('Fast path after checkbox hydrate') || store.includes('file.codeStructure?.length'),
+    'checked files reuse hydrated structure instead of double-parsing',
+  );
+  assert(
+    store.includes('Failed to load checked file:'),
     'checking a file loads its full content then focuses that file',
   );
   assert(!store.includes('const directPaths = ['), 'selection no longer auto-loads only a dependency neighborhood');

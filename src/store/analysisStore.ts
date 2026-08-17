@@ -73,6 +73,8 @@ function getAnalysisWorker(): Worker | null {
   }
 }
 
+const WORKER_JOB_TIMEOUT_MS = 8000;
+
 function analyzeInWorker(
   path: string,
   content: string,
@@ -83,7 +85,34 @@ function analyzeInWorker(
   if (!worker) return null;
   const id = nextAnalysisJob++;
   return new Promise<WorkerAnalysisResult>((resolve, reject) => {
-    queuedAnalysisJobs.push({ id, payload: { path, content, encoding, format }, resolve, reject });
+    const timer = setTimeout(() => {
+      const running = analysisJobs.get(id);
+      if (running) {
+        analysisJobs.delete(id);
+        runningAnalysisJobs = Math.max(0, runningAnalysisJobs - 1);
+        running.reject(new Error('Analysis worker timeout'));
+        dispatchAnalysisJobs();
+        return;
+      }
+      const queuedIndex = queuedAnalysisJobs.findIndex((job) => job.id === id);
+      if (queuedIndex >= 0) {
+        const [queued] = queuedAnalysisJobs.splice(queuedIndex, 1);
+        queued.reject(new Error('Analysis worker timeout'));
+      }
+    }, WORKER_JOB_TIMEOUT_MS);
+
+    queuedAnalysisJobs.push({
+      id,
+      payload: { path, content, encoding, format },
+      resolve: (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      },
+      reject: (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    });
     dispatchAnalysisJobs();
   });
 }
@@ -412,18 +441,28 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   },
 
   toggleFileActive: (index) => {
-    const nextActive = !get().files[index]?.active;
-    set((state) => {
-      const files = state.files.map((f, i) => (i === index ? { ...f, active: nextActive } : f));
-      return { files };
-    });
-    if (nextActive) {
-      // Check = load the complete file content/structure, then focus it in Details.
-      void get().hydrateFiles([index], true).then(() => {
+    const current = get().files[index];
+    if (!current) return;
+    const nextActive = !current.active;
+    set((state) => ({
+      files: state.files.map((f, i) => (i === index ? { ...f, active: nextActive } : f)),
+    }));
+    if (!nextActive) {
+      get().rebuildCrossFileLinks();
+      return;
+    }
+    // Check = one full load pass (content + structure + selection). Avoid chaining
+    // hydrate -> setSelectedFile which could hang on a stuck worker and double-parse.
+    void (async () => {
+      try {
+        await get().hydrateFiles([index], true);
         const file = get().files[index];
-        if (file?.loaded) void get().setSelectedFile(index);
-      });
-    } else get().rebuildCrossFileLinks();
+        if (!file?.loaded) return;
+        await get().setSelectedFile(index);
+      } catch (error) {
+        console.error('Failed to load checked file:', current.path, error);
+      }
+    })();
   },
 
   setAllActive: (active) => {
@@ -454,7 +493,10 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
 
   hydrateFiles: async (indices, activate = false) => {
     const api = window.electronAPI;
-    if (!api?.readFile) return;
+    if (!api?.readFile) {
+      get().rebuildCrossFileLinks();
+      return;
+    }
     if (activate) {
       const requested = new Set(indices);
       set((state) => ({
@@ -475,13 +517,21 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       const batch = targetIndices.slice(start, start + 16);
       const prepared = await Promise.all(
         batch.map(async (index) => {
-          const file = get().files[index];
-          if (!file) return null;
-          const result = await api.readFile(file.path);
-          if (!result.success || result.content == null) return null;
-          const encoding = (result.encoding as Encoding) || file.encoding;
-          const parsed = await buildSelectedData(file.path, result.content, encoding, file.format);
-          return { index, file, encoding, parsed };
+          try {
+            const file = get().files[index];
+            if (!file) return null;
+            const result = await api.readFile(file.path);
+            if (!result.success || result.content == null) {
+              console.error('Failed to read checked file:', file.path, result.error);
+              return null;
+            }
+            const encoding = (result.encoding as Encoding) || file.encoding;
+            const parsed = await buildSelectedData(file.path, result.content, encoding, file.format);
+            return { index, file, encoding, parsed };
+          } catch (error) {
+            console.error('Failed to hydrate checked file at index', index, error);
+            return null;
+          }
         }),
       );
       const byIndex = new Map(prepared.filter(Boolean).map((item) => [item!.index, item!]));
@@ -531,6 +581,33 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         files: state.files.map((f, i) => (i === index ? file! : f)),
       }));
     }
+
+    // Fast path after checkbox hydrate: reuse parsed structure instead of parsing twice.
+    if (file.loaded && file.codeStructure?.length) {
+      const filesWithSelected = get().files.map((f, i) =>
+        i === index ? { ...file!, active: true, loaded: true } : f,
+      );
+      const deps = rebuildDeps(filesWithSelected);
+      const annotated = annotateExternalCalls(file.codeStructure, deps, file.path);
+      const updated = { ...file, active: true, loaded: true, codeStructure: annotated };
+      set((state) => ({
+        files: state.files.map((f, i) => (i === index ? updated : f)),
+        selectedFile: updated,
+        selectedData: {
+          format: file.format,
+          data: file.analysis
+            ? codeToDiagramData(file.content, file.path, file.analysis)
+            : { type: 'CustomText', lines: file.lineCount || 1, preview: file.content.slice(0, 500) },
+          raw: file.content,
+          encoding: file.encoding,
+        },
+        selectedNode: null,
+        codeStructure: annotated,
+        crossFileDependencies: deps,
+      }));
+      return;
+    }
+
     const { data, analysis, format, codeStructure, content: nextContent } = await buildSelectedData(
       file.path,
       file.content,
