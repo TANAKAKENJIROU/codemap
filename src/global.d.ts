@@ -45,6 +45,7 @@ interface ElectronAPI {
   onMenuPasteCode: (callback: () => void) => void;
   onMenuExport: (callback: () => void) => void;
   onMenuOpenFolder: (callback: () => void) => void;
+  onMenuQuickOpen: (callback: () => void) => void;
   onSetTheme: (callback: (mode: 'dark' | 'light') => void) => void;
 }
 

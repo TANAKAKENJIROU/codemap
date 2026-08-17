@@ -9,7 +9,7 @@ import {
   estimateDataNodeWidth,
 } from '../../../utils/diagramGenerator';
 import { CodeBlock, getBlockColor } from '../../../utils/codeExtractor';
-import { FileDependency, dependencyLabel, DependencyKind, summarizeCrossFileLinks } from '../../../parser/crossFileLinker';
+import { FileDependency, dependencyLabel, DependencyKind, summarizeCrossFileLinks, crossLinkKey } from '../../../parser/crossFileLinker';
 import { buildFileStructure } from '../../../utils/fileStructure';
 import { isCodeDataFormat } from '../../../parser/formatParser';
 import { useDiagramState } from '../hooks/useDiagramState';
@@ -358,7 +358,7 @@ function wrapFileRoot(path: string, blocks: CodeBlock[], fullContent?: string): 
 }
 
 const DiagramViewer: React.FC = () => {
-  const { selectedData, selectedFile, selectedNode, setSelectedNode, files, crossFileDependencies } =
+  const { selectedData, selectedFile, selectedNode, setSelectedNode, files, crossFileDependencies, toggleFileActive } =
     useAnalysisStore();
   const { highlightedNodeIds, matches, currentMatchIndex } = useSearchStore();
   const {
@@ -384,6 +384,7 @@ const DiagramViewer: React.FC = () => {
   const cameraSeed = useRef('');
   const [transform, setTransform] = useState({ x: 24, y: 24, k: 0.7 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [selectedLinkKey, setSelectedLinkKey] = useState<string | null>(null);
   const dragRef = useRef({ active: false, sx: 0, sy: 0, ox: 0, oy: 0 });
   const searchJumpKey = useRef('');
 
@@ -771,7 +772,8 @@ const DiagramViewer: React.FC = () => {
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if ((e.target as Element).closest?.('[data-expand-btn],[data-hide-btn],[data-node],[data-cross-link]')) return;
+    if ((e.target as Element).closest?.('[data-expand-btn],[data-hide-btn],[data-node],[data-cross-link],[data-region-btn]')) return;
+    setSelectedLinkKey(null);
     dragRef.current = { active: true, sx: e.clientX, sy: e.clientY, ox: transform.x, oy: transform.y };
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
   };
@@ -803,6 +805,7 @@ const DiagramViewer: React.FC = () => {
 
   const focusCrossLink = useCallback(
     (dep: FileDependency, caller: LaidOutBlock, callee: LaidOutBlock) => {
+      setSelectedLinkKey(crossLinkKey(dep));
       for (const root of prefixedRoots.values()) {
         const fromWant = dep.fromNodeId ? `${dep.from}::${dep.fromNodeId}` : '';
         const toWant = dep.toNodeId ? `${dep.to}::${dep.toNodeId}` : '';
@@ -1011,6 +1014,16 @@ const DiagramViewer: React.FC = () => {
       ),
     [crossLinks, visibleNodeIds],
   );
+  const orderedCrossLinks = useMemo(() => {
+    if (!selectedLinkKey) return visibleCrossLinks;
+    const rest: typeof visibleCrossLinks = [];
+    let selected: (typeof visibleCrossLinks)[number] | null = null;
+    for (const link of visibleCrossLinks) {
+      if (crossLinkKey(link.dep) === selectedLinkKey) selected = link;
+      else rest.push(link);
+    }
+    return selected ? [...rest, selected] : rest;
+  }, [visibleCrossLinks, selectedLinkKey]);
 
   // No checked files -> blank canvas
   if (activeFiles.length === 0) {
@@ -1193,6 +1206,9 @@ const DiagramViewer: React.FC = () => {
             <marker id="arrow-ref" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
               <polygon points="0 0, 8 3, 0 6" fill="#c084fc" />
             </marker>
+            <marker id="arrow-selected" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
+              <polygon points="0 0, 9 3.5, 0 7" fill="#fde047" />
+            </marker>
             <filter id="nodeShadow">
               <feDropShadow dx="0" dy="1" stdDeviation="2" floodOpacity="0.35" />
             </filter>
@@ -1200,14 +1216,46 @@ const DiagramViewer: React.FC = () => {
           <g transform={`translate(${transform.x},${transform.y}) scale(${transform.k})`}>
             {isCodeMode ? (
               <>
-                {visibleRegions.map((r) => (
+                {visibleRegions.map((r) => {
+                  const root = prefixedRoots.get(r.filePath);
+                  const fileIndex = files.findIndex((f) => f.path === r.filePath);
+                  return (
                   <g key={r.filePath}>
                     <rect x={r.x} y={r.y} width={r.w} height={r.h} rx={10} fill={`${r.color}18`} stroke={r.color} strokeWidth={1.5} strokeDasharray="5 3" />
                     <text x={r.x + 12} y={r.y + 22} fill={r.color} fontSize={14} fontWeight="700" fontFamily={FONT}>
                       {r.label}
                     </text>
+                    <g
+                      data-region-btn="1"
+                      transform={`translate(${r.x + r.w - 40}, ${r.y + 14})`}
+                      style={{ cursor: 'pointer' }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (root) collapseAllRecursive(root.id, allNodeIds);
+                      }}
+                    >
+                      <title>Collapse file</title>
+                      <rect x={-8} y={-8} width={16} height={16} rx={3} fill="#111827" stroke="#9ca3af" strokeWidth={1} />
+                      <path d="M-4 0 H4" stroke="#e5e7eb" strokeWidth={1.6} strokeLinecap="round" />
+                    </g>
+                    <g
+                      data-region-btn="1"
+                      transform={`translate(${r.x + r.w - 18}, ${r.y + 14})`}
+                      style={{ cursor: 'pointer' }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (fileIndex >= 0 && files[fileIndex]?.active) toggleFileActive(fileIndex);
+                      }}
+                    >
+                      <title>Hide file (uncheck)</title>
+                      <rect x={-8} y={-8} width={16} height={16} rx={3} fill="#111827" stroke="#f87171" strokeWidth={1} />
+                      <path d="M-3.5 -3.5 L3.5 3.5 M3.5 -3.5 L-3.5 3.5" stroke="#fca5a5" strokeWidth={1.6} strokeLinecap="round" />
+                    </g>
                   </g>
-                ))}
+                  );
+                })}
 
                 {visibleCodeEdges.map(({ sourceId, targetId }) => {
                   const s = nodeById.get(sourceId);
@@ -1223,15 +1271,18 @@ const DiagramViewer: React.FC = () => {
                   );
                 })}
 
-                {visibleCrossLinks.map((l, i) => {
+                {orderedCrossLinks.map((l, i) => {
+                  const selected = selectedLinkKey === crossLinkKey(l.dep);
                   const vis = linkVisual(l.kind);
                   const bump = (i % 5) * 8 + (l.kind === 'call' ? 18 : 32);
                   const mx = (l.x1 + l.x2) / 2;
                   const my = (l.y1 + l.y2) / 2 - bump;
+                  const dimmed = !!selectedLinkKey && !selected;
                   return (
                     <g
                       key={`x-${i}-${l.kind}-${l.dep.from}-${l.dep.to}-${l.label}`}
                       data-cross-link="1"
+                      data-selected-link={selected ? '1' : undefined}
                       style={{ cursor: 'pointer' }}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
@@ -1243,27 +1294,28 @@ const DiagramViewer: React.FC = () => {
                       <path
                         d={`M${l.x1},${l.y1} Q${mx},${my} ${l.x2},${l.y2}`}
                         fill="none"
-                        stroke={vis.stroke}
-                        strokeWidth={vis.width + 8}
+                        stroke={selected ? '#fde047' : vis.stroke}
+                        strokeWidth={(selected ? vis.width + 6 : vis.width) + 8}
                         strokeOpacity={0}
                       />
                       <path
                         d={`M${l.x1},${l.y1} Q${mx},${my} ${l.x2},${l.y2}`}
                         fill="none"
-                        stroke={vis.stroke}
-                        strokeWidth={vis.width}
-                        strokeOpacity={vis.opacity}
-                        strokeDasharray={vis.dash}
-                        markerEnd={vis.marker}
+                        stroke={selected ? '#fde047' : vis.stroke}
+                        strokeWidth={selected ? vis.width + 2.2 : vis.width}
+                        strokeOpacity={dimmed ? 0.18 : 1}
+                        strokeDasharray={selected ? undefined : vis.dash}
+                        markerEnd={selected ? 'url(#arrow-selected)' : vis.marker}
                       />
                       <text
                         x={mx}
                         y={my - 4}
                         textAnchor="middle"
-                        fill={vis.fill}
-                        fillOpacity={vis.opacity}
-                        fontSize={l.kind === 'call' ? 10 : 11}
+                        fill={selected ? '#fef9c3' : vis.fill}
+                        fillOpacity={dimmed ? 0.25 : 1}
+                        fontSize={selected ? 12 : l.kind === 'call' ? 10 : 11}
                         fontFamily={FONT}
+                        fontWeight={selected ? 700 : 400}
                         style={{ pointerEvents: 'none' }}
                       >
                         {l.label}
@@ -1274,6 +1326,13 @@ const DiagramViewer: React.FC = () => {
 
                 {visibleNodes.map((node) => {
                   const selected = selectedId === node.id;
+                  const onSelectedLink =
+                    !!selectedLinkKey &&
+                    orderedCrossLinks.some(
+                      (l) =>
+                        crossLinkKey(l.dep) === selectedLinkKey &&
+                        (l.caller.id === node.id || l.callee.id === node.id),
+                    );
                   const highlighted =
                     highlightedNodeIdSet.has(node.id) ||
                     [...highlightedNodeIdSet].some((hid) => node.id.endsWith(`::${hid}`));
@@ -1309,8 +1368,16 @@ const DiagramViewer: React.FC = () => {
                               ? 'var(--cm-panel-2)'
                               : 'var(--cm-node-fill)'
                         }
-                        stroke={isSearchCurrent ? '#fbbf24' : highlighted ? '#60a5fa' : color}
-                        strokeWidth={selected || isSearchCurrent || highlighted ? 3 : 1.5}
+                        stroke={
+                          onSelectedLink
+                            ? '#fde047'
+                            : isSearchCurrent
+                              ? '#fbbf24'
+                              : highlighted
+                                ? '#60a5fa'
+                                : color
+                        }
+                        strokeWidth={selected || isSearchCurrent || highlighted || onSelectedLink ? 3 : 1.5}
                         filter="url(#nodeShadow)"
                       />
                       {renderBtns(node)}

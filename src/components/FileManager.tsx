@@ -1,12 +1,12 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useAnalysisStore } from '../store/analysisStore';
-import { Plus, Folder, X, ChevronDown, ChevronRight, File as FileIcon } from 'lucide-react';
+import { Plus, Folder, X, ChevronDown, ChevronRight, File as FileIcon, Search } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
-import { buildExplorerTree, flattenTree } from '../utils/fileTree';
+import { buildExplorerTree, flattenTree, revealFoldersForFile } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.46';
+const APP_VERSION = '3.2.47';
 /** Compact VS Code-style rows: one line per folder/file. */
 const FILE_ROW_HEIGHT = 24;
 const FOLDER_ROW_HEIGHT = 24;
@@ -43,7 +43,7 @@ function getBadge(format?: DataFormat): { label: string; color: string } {
 
 const FileManager: React.FC = () => {
   const [loading, setLoading] = useState(false);
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [listHeight, setListHeight] = useState(480);
@@ -60,6 +60,8 @@ const FileManager: React.FC = () => {
     setFileEncoding,
     setFileFormat,
     clearAll,
+    pendingRevealPath,
+    clearPendingReveal,
   } = useAnalysisStore();
 
   const { roots } = useMemo(() => buildExplorerTree(files), [files]);
@@ -149,14 +151,36 @@ const FileManager: React.FC = () => {
 
   const activeCount = files.filter((f) => f.active).length;
 
-  const toggleFolderCollapse = (dir: string) => {
-    setCollapsedFolders((prev) => {
+  const toggleFolderExpand = (dir: string) => {
+    setExpandedFolders((prev) => {
       const next = new Set(prev);
       if (next.has(dir)) next.delete(dir);
       else next.add(dir);
       return next;
     });
   };
+
+  useEffect(() => {
+    const target = pendingRevealPath || selectedFile?.path;
+    if (!target) return;
+    const folders = revealFoldersForFile(target, roots);
+    if (!folders.length) {
+      if (pendingRevealPath) clearPendingReveal();
+      return;
+    }
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+      for (const folder of folders) {
+        if (!next.has(folder)) {
+          next.add(folder);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    if (pendingRevealPath) clearPendingReveal();
+  }, [pendingRevealPath, selectedFile?.path, roots, clearPendingReveal]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -169,8 +193,8 @@ const FileManager: React.FC = () => {
   }, []);
 
   const rows = useMemo(
-    () => flattenTree(roots, collapsedFolders, files),
-    [roots, files, collapsedFolders],
+    () => flattenTree(roots, expandedFolders, files),
+    [roots, files, expandedFolders],
   );
 
   const rowOffsets = useMemo(() => {
@@ -220,7 +244,7 @@ const FileManager: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-4 gap-2">
           <button
             onClick={() => void handleNewFile()}
             disabled={loading}
@@ -248,6 +272,18 @@ const FileManager: React.FC = () => {
             <Folder size={14} />
             Folder
           </button>
+          <button
+            type="button"
+            data-action="quick-open"
+            onClick={() =>
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true, cancelable: true }))
+            }
+            className="flex items-center justify-center gap-1 px-2 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg text-xs font-medium transition"
+            title="Go to file (Ctrl+P)"
+          >
+            <Search size={14} />
+            Go
+          </button>
         </div>
       </div>
 
@@ -268,7 +304,7 @@ const FileManager: React.FC = () => {
               const pad = 4 + row.depth * INDENT_PX;
 
               if (row.type === 'folder') {
-                const collapsed = collapsedFolders.has(row.path);
+                const expanded = expandedFolders.has(row.path);
                 return (
                   <div
                     key={`folder:${row.path}`}
@@ -277,11 +313,11 @@ const FileManager: React.FC = () => {
                   >
                     <button
                       type="button"
-                      onClick={() => toggleFolderCollapse(row.path)}
+                      onClick={() => toggleFolderExpand(row.path)}
                       className="p-0.5 text-gray-400 hover:text-white shrink-0"
-                      title={collapsed ? 'Expand folder' : 'Collapse folder'}
+                      title={expanded ? 'Collapse folder' : 'Expand folder'}
                     >
-                      {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                      {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     </button>
                     <input
                       type="checkbox"
@@ -294,9 +330,14 @@ const FileManager: React.FC = () => {
                       title={`${row.active}/${row.indices.length} checked`}
                     />
                     <Folder size={13} className="text-amber-400/90 shrink-0" />
-                    <span className="truncate text-[12px] text-gray-200 font-medium" title={row.path}>
+                    <button
+                      type="button"
+                      className="truncate text-[12px] text-gray-200 font-medium text-left min-w-0 flex-1"
+                      title={row.path}
+                      onClick={() => toggleFolderExpand(row.path)}
+                    >
                       {row.name}
-                    </span>
+                    </button>
                     <span className="ml-auto text-[9px] text-gray-500 shrink-0 tabular-nums">
                       {row.active}/{row.indices.length}
                     </span>

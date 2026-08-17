@@ -504,6 +504,10 @@ export function annotateExternalCalls(
   return walk(blocks);
 }
 
+export function crossLinkKey(dep: Pick<FileDependency, 'from' | 'to' | 'type' | 'lineNumber' | 'functionName'>): string {
+  return `${dep.from}\0${dep.to}\0${dep.type}\0${dep.lineNumber}\0${dep.functionName}`;
+}
+
 export function dependencyLabel(dep: FileDependency): string {
   const dest = basename(dep.functionName).replace(/['"]/g, '') || basename(dep.to);
   if (dep.type === 'call') {

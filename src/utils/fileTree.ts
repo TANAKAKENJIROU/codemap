@@ -97,9 +97,40 @@ export function buildExplorerTree(
   return { roots, rootLabel: parent };
 }
 
+export function collectFolderPaths(nodes: DirNode[]): string[] {
+  const out: string[] = [];
+  const walk = (n: DirNode) => {
+    out.push(n.path);
+    for (const child of n.dirs.values()) walk(child);
+  };
+  for (const n of nodes) walk(n);
+  return out;
+}
+
+/**
+ * Folder paths that must be expanded to make `filePath` visible under `roots`.
+ * Imported trees start collapsed; Quick Open / selection reveal these ancestors.
+ */
+export function revealFoldersForFile(filePath: string, roots: DirNode[]): string[] {
+  const norm = normalizePath(filePath);
+  if (norm.startsWith('untitled://')) return ['(untitled)'];
+  const disk = roots.find((r) => r.path !== '(untitled)');
+  if (!disk) return [];
+  const out: string[] = [disk.path];
+  if (!norm.startsWith(`${disk.path}/`)) return out;
+  const parts = norm.slice(disk.path.length + 1).split('/').filter(Boolean);
+  parts.pop();
+  let acc = disk.path;
+  for (const seg of parts) {
+    acc = `${acc}/${seg}`;
+    out.push(acc);
+  }
+  return out;
+}
+
 export function flattenTree(
   nodes: DirNode[],
-  collapsed: Set<string>,
+  expanded: Set<string>,
   files: { active: boolean }[],
   depth = 0,
   out: FlatRow[] = [],
@@ -118,9 +149,9 @@ export function flattenTree(
       active,
       all: indices.length > 0 && active === indices.length,
     });
-    if (collapsed.has(dir.path)) continue;
+    if (!expanded.has(dir.path)) continue;
     const childDirs = Array.from(dir.dirs.values()).sort((a, b) => a.name.localeCompare(b.name));
-    flattenTree(childDirs, collapsed, files, depth + 1, out);
+    flattenTree(childDirs, expanded, files, depth + 1, out);
     const childFiles = [...dir.files].sort((a, b) => a.name.localeCompare(b.name));
     for (const file of childFiles) {
       out.push({ type: 'file', index: file.index, name: file.name, depth: depth + 1 });

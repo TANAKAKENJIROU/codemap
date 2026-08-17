@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onMenuPasteCode: (callback: () => void) => ipcRenderer.on('menu-paste-code', callback),
   onMenuExport: (callback: () => void) => ipcRenderer.on('menu-export', callback),
   onMenuOpenFolder: (callback: () => void) => ipcRenderer.on('menu-open-folder', callback),
+  onMenuQuickOpen: (callback: () => void) => ipcRenderer.on('menu-quick-open', callback),
   onSetTheme: (callback: (mode: 'dark' | 'light') => void) =>
     ipcRenderer.on('set-theme', (_e, mode: 'dark' | 'light') => callback(mode)),
 });

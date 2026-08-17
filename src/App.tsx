@@ -7,6 +7,7 @@ import { summarizeCrossFileLinks } from './parser/crossFileLinker';
 import { ResizeHandle, usePanelWidth } from './shared/hooks/useResizable';
 import { useTheme } from './shared/hooks/useTheme';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { QuickOpenPalette } from './features/quickOpen';
 
 const App: React.FC = () => {
   const { files, selectedFile, selectedData, selectedNode, crossFileDependencies } = useAnalysisStore();
@@ -14,6 +15,7 @@ const App: React.FC = () => {
   // Details starts hidden every launch; it opens on a node click, Ctrl+F, or the toggle.
   const right = usePanelWidth('codemap-right-w', 340, 48, true);
   const [openSearchSignal, setOpenSearchSignal] = useState(0);
+  const [quickOpen, setQuickOpen] = useState(false);
   useTheme();
 
   const MIN_CENTER = 80;
@@ -34,7 +36,18 @@ const App: React.FC = () => {
   }, [selectedNode]);
 
   useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.onMenuQuickOpen) return;
+    api.onMenuQuickOpen(() => setQuickOpen(true));
+  }, []);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setQuickOpen(true);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         // The panel owns the shortcut, but it is unmounted while collapsed.
         if (right.collapsed) {
@@ -82,7 +95,7 @@ const App: React.FC = () => {
   const linkSummary = summarizeCrossFileLinks(crossFileDependencies);
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden" style={{ background: 'var(--cm-bg)', color: 'var(--cm-text)' }}>
+    <div className="flex flex-col h-screen overflow-hidden relative" style={{ background: 'var(--cm-bg)', color: 'var(--cm-text)' }}>
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Left panel */}
         {left.collapsed ? (
@@ -168,8 +181,9 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.46</span>
+        <span className="ml-auto">v3.2.47</span>
       </footer>
+      {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}
     </div>
   );
 };

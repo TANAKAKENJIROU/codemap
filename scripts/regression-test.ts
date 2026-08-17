@@ -15,7 +15,9 @@ import { extractCodeStructure, CodeBlock, detectExtractLanguage, resolveNodeFull
 import { prettyPrintContent } from '../src/utils/prettyPrint';
 import { detectFormat, isCodeDataFormat } from '../src/parser/formatParser';
 import { resolveNodeAfterReparse } from '../src/store/analysisStore';
-import { buildExplorerTree, commonParentDir, flattenTree } from '../src/utils/fileTree';
+import { buildExplorerTree, commonParentDir, flattenTree, collectFolderPaths, revealFoldersForFile } from '../src/utils/fileTree';
+import { rankQuickOpen } from '../src/utils/quickOpen';
+import { crossLinkKey } from '../src/parser/crossFileLinker';
 
 const fixtures = path.join(__dirname, '../test-fixtures');
 const root = path.join(__dirname, '..');
@@ -759,34 +761,100 @@ section('VS Code-style nested file tree');
   assert(roots[1].dirs.get('src')!.dirs.has('util'), 'src/util is nested under src');
   assert(roots[1].files.some((f) => f.name === 'readme.md'), 'files in the root folder stay at root depth');
 
-  const flat = flattenTree(roots, new Set(), [
+  const inactive = [
     { active: false },
     { active: false },
     { active: false },
     { active: false },
-  ]);
+  ];
+
+  const collapsedDefault = flattenTree(roots, new Set(), inactive);
+  const collapsedNames = collapsedDefault.map((r) => `${r.type}:${r.name}:${r.depth}`);
+  assert(collapsedNames.includes('folder:proj:0'), 'proj folder is depth 0');
+  assert(collapsedNames.includes('folder:(untitled):0'), 'untitled root is visible while collapsed');
+  assert(
+    !collapsedDefault.some((r) => r.type === 'file'),
+    'imported tree starts collapsed: no files until a folder is expanded',
+  );
+  assert(
+    !collapsedNames.includes('folder:src:1'),
+    'imported tree starts collapsed: nested folders stay hidden',
+  );
+
+  const expandedAll = new Set(collectFolderPaths(roots));
+  const flat = flattenTree(roots, expandedAll, inactive);
   const names = flat.map((r) => `${r.type}:${r.name}:${r.depth}`);
-  assert(names.includes('folder:proj:0'), 'proj folder is depth 0');
   assert(names.includes('folder:src:1'), 'src folder is indented under proj');
   assert(names.includes('folder:util:2'), 'util folder is indented under src');
   assert(names.includes('file:b.ts:3'), 'nested file is indented under its folder');
   assert(names.includes('file:readme.md:1'), 'root file is only one level under proj');
   assert(!names.some((n) => n.includes('C:/Users')), 'flattened rows never show absolute path segments as labels');
 
-  const collapsed = flattenTree(roots, new Set(['C:/Users/me/proj/src']), [
-    { active: false },
-    { active: false },
-    { active: false },
-    { active: false },
-  ]);
+  const partial = flattenTree(roots, new Set(['C:/Users/me/proj']), inactive);
   assert(
-    !collapsed.some((r) => r.type === 'file' && r.name === 'b.ts'),
+    !partial.some((r) => r.type === 'file' && r.name === 'b.ts'),
     'collapsing a parent folder hides nested files',
   );
   assert(
-    !collapsed.some((r) => r.type === 'folder' && r.name === 'util'),
+    !partial.some((r) => r.type === 'folder' && r.name === 'util'),
     'collapsing a parent folder hides nested folders',
   );
+  assert(partial.some((r) => r.type === 'file' && r.name === 'readme.md'), 'expanding the root reveals its own files');
+  assert(partial.some((r) => r.type === 'folder' && r.name === 'src'), 'expanding the root reveals child folders');
+
+  const ancestors = revealFoldersForFile('C:/Users/me/proj/src/util/b.ts', roots);
+  assert(ancestors.includes('C:/Users/me/proj'), 'reveal includes project root');
+  assert(ancestors.includes('C:/Users/me/proj/src'), 'reveal includes src');
+  assert(ancestors.includes('C:/Users/me/proj/src/util'), 'reveal includes util');
+  const revealed = flattenTree(roots, new Set(ancestors), inactive);
+  assert(
+    revealed.some((r) => r.type === 'file' && r.name === 'b.ts'),
+    'revealing ancestors makes the target file visible',
+  );
+}
+
+/* -------------------- Quick Open ranking + diagram link selection -------------------- */
+section('Quick Open ranking and diagram link selection');
+{
+  const files = [
+    { path: 'C:/proj/src/regist.aspx' },
+    { path: 'C:/proj/src/Condition.xml' },
+    { path: 'C:/proj/readme.md' },
+    { path: 'C:/proj/util/helper.ts' },
+  ];
+  const byName = rankQuickOpen(files, 'regist');
+  assert(byName[0]?.name === 'regist.aspx', 'Quick Open ranks basename matches first');
+  assert(byName[0]?.dir === 'src' || byName[0]?.dir.endsWith('src'), `Quick Open shows a relative path (got ${byName[0]?.dir})`);
+  const helper = rankQuickOpen(files, 'helper');
+  assert(helper[0]?.name === 'helper.ts', 'Quick Open finds files in nested folders');
+  const empty = rankQuickOpen(files, '');
+  assert(empty.length === files.length, 'empty query lists scanned files');
+
+  const key = crossLinkKey({
+    from: 'a.aspx',
+    to: 'b.aspx',
+    type: 'include',
+    lineNumber: 12,
+    functionName: 'partial.aspx',
+  });
+  assert(key.includes('a.aspx') && key.includes('b.aspx'), 'cross-link key includes both endpoints');
+
+  const diagram = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'src/store/analysisStore.ts'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  const palette = fs.readFileSync(path.join(root, 'src/features/quickOpen/QuickOpenPalette.tsx'), 'utf8');
+  assert(app.includes('QuickOpenPalette'), 'App mounts the Ctrl+P palette');
+  assert(app.includes("e.key.toLowerCase() === 'p'"), 'Ctrl+P opens Quick Open');
+  assert(palette.includes('Go to file'), 'palette matches VS Code Go to File copy');
+  assert(palette.includes('hit.name') && palette.includes('hit.dir'), 'palette shows filename and path');
+  assert(store.includes('await get().setSelectedFile(index)'), 'openFile selects the chosen file');
+  assert(store.includes('hydrateFiles([index], true)'), 'openFile hydrates and checks the chosen file');
+  assert(diagram.includes('selectedLinkKey'), 'diagram keeps the selected cross-file link');
+  assert(diagram.includes('orderedCrossLinks'), 'selected cross-file link is painted last / on top');
+  assert(diagram.includes("data-selected-link={selected ? '1' : undefined}"), 'selected link is marked for highlight');
+  assert(diagram.includes('data-region-btn'), 'diagram file regions expose collapse/close controls');
+  assert(diagram.includes('Hide file (uncheck)'), 'region X unchecks the file');
+  assert(diagram.includes('Collapse file'), 'region minus collapses the file');
 }
 
 /* -------------------- Large workspace architecture guards -------------------- */
@@ -819,6 +887,10 @@ section('Large workspace lazy-load guards');
   assert(list.includes('INDENT_PX'), 'file manager indents nested folders like VS Code');
   assert(store.includes('matchesFolder'), 'folder checkbox activates nested descendants, not only immediate children');
   assert(fs.existsSync(path.join(root, 'src/utils/fileTree.ts')), 'file tree helper module exists');
+  assert(list.includes('expandedFolders'), 'file manager tracks expanded folders instead of starting fully open');
+  assert(list.includes('revealFoldersForFile'), 'file manager reveals ancestors for Quick Open / selection');
+  assert(store.includes('openFile: async'), 'store has an atomic openFile action for Quick Open');
+  assert(store.includes('pendingRevealPath'), 'store asks the sidebar to reveal an opened file');
   assert(diagram.includes('visibleNodes') && diagram.includes('visibleCodeEdges'), 'diagram culls offscreen nodes and edges');
   assert(
     diagram.includes('files.filter((f) => f.active && f.loaded)'),

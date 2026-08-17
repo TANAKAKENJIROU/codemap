@@ -156,6 +156,8 @@ interface AnalysisState {
   selectedData: SelectedData | null;
   codeStructure: CodeBlock[];
   crossFileDependencies: FileDependency[];
+  /** Sidebar expands these ancestors then clears the path. */
+  pendingRevealPath: string | null;
 
   addFile: (path: string, content: string, encoding?: Encoding) => Promise<void>;
   addFileMetadataBatch: (files: FileMetadata[]) => Promise<void>;
@@ -167,6 +169,8 @@ interface AnalysisState {
   setFolderActive: (folderPath: string, active: boolean) => void;
   hydrateFiles: (indices: number[], activate?: boolean) => Promise<void>;
   setSelectedFile: (index: number) => Promise<void>;
+  openFile: (path: string) => Promise<void>;
+  clearPendingReveal: () => void;
   setSelectedNode: (node: SelectedNode | null) => void;
   setSelectedData: (data: SelectedData | null) => void;
   reparseSelected: (format?: DataFormat) => Promise<void>;
@@ -279,6 +283,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   selectedData: null,
   codeStructure: [],
   crossFileDependencies: [],
+  pendingRevealPath: null,
 
   addFile: async (path, content, encoding = 'UTF-8') => {
     const state = get();
@@ -651,6 +656,27 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       crossFileDependencies: deps,
     }));
   },
+
+  openFile: async (path) => {
+    const norm = path.replace(/\\/g, '/');
+    const index = get().files.findIndex((f) => f.path.replace(/\\/g, '/') === norm);
+    if (index < 0) return;
+    const file = get().files[index];
+    set({ pendingRevealPath: file.path });
+    if (!file.active) {
+      set((state) => ({
+        files: state.files.map((f, i) => (i === index ? { ...f, active: true } : f)),
+      }));
+    }
+    try {
+      if (!file.loaded) await get().hydrateFiles([index], true);
+      await get().setSelectedFile(index);
+    } catch (error) {
+      console.error('Failed to open file:', path, error);
+    }
+  },
+
+  clearPendingReveal: () => set({ pendingRevealPath: null }),
 
   setSelectedNode: (node) => {
     if (!node) {

@@ -27,6 +27,11 @@ function createMenu() {
           accelerator: 'CmdOrCtrl+Shift+O',
           click: () => mainWindow?.webContents.send('menu-open-folder'),
         },
+        {
+          label: 'Go to File',
+          accelerator: 'CmdOrCtrl+P',
+          click: () => mainWindow?.webContents.send('menu-quick-open'),
+        },
         { type: 'separator' },
         {
           label: 'Export as SVG',
