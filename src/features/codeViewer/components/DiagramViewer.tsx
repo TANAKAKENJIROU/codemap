@@ -407,26 +407,13 @@ const DiagramViewer: React.FC = () => {
   const isTooLarge = !!selectedFile && selectedFile.content.length > MAX_SAFE_SIZE && !forceLarge;
 
   /**
-   * Large-workspace default: selected file + its one-hop loaded dependencies.
-   * Explicitly checked files are also shown once their source has loaded, capped to keep the SVG bounded.
+   * Checked files only: once a file is checked it is fully hydrated, so the diagram
+   * shows that complete file (not a selected-neighborhood / capped subset).
    */
-  const activeFiles = useMemo(() => {
-    const selectedPath = selectedFile?.path;
-    const neighbors = new Set<string>();
-    if (selectedPath) {
-      for (const dep of crossFileDependencies) {
-        if (dep.status !== 'resolved') continue;
-        if (dep.from === selectedPath) neighbors.add(dep.to);
-        if (dep.to === selectedPath) neighbors.add(dep.from);
-      }
-    }
-    const scoped = files.filter(
-      (f) =>
-        f.loaded &&
-        (f.path === selectedPath || neighbors.has(f.path) || f.active),
-    );
-    return scoped.slice(0, 64);
-  }, [files, selectedFile?.path, crossFileDependencies]);
+  const activeFiles = useMemo(
+    () => files.filter((f) => f.active && f.loaded),
+    [files],
+  );
   const checkedPathsKey = useMemo(() => activeFiles.map((f) => f.path).join('\0'), [activeFiles]);
   const activeKey = useMemo(() => activeFiles.map((f) => structureFingerprint(f)).join(';'), [activeFiles]);
   const activePaths = useMemo(() => activeFiles.map((f) => f.path), [checkedPathsKey]);

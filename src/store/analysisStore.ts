@@ -417,8 +417,13 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       const files = state.files.map((f, i) => (i === index ? { ...f, active: nextActive } : f));
       return { files };
     });
-    if (nextActive) void get().hydrateFiles([index], true);
-    else get().rebuildCrossFileLinks();
+    if (nextActive) {
+      // Check = load the complete file content/structure, then focus it in Details.
+      void get().hydrateFiles([index], true).then(() => {
+        const file = get().files[index];
+        if (file?.loaded) void get().setSelectedFile(index);
+      });
+    } else get().rebuildCrossFileLinks();
   },
 
   setAllActive: (active) => {
@@ -558,22 +563,6 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       codeStructure: annotated,
       crossFileDependencies: deps,
     }));
-
-    // Selected-neighborhood mode: hydrate direct path targets in the background.
-    // A cap prevents a barrel file from immediately expanding into a whole project.
-    const directPaths = [
-      ...new Set(
-        deps
-          .filter((dep) => dep.from === updated.path && dep.reason === 'inactive_target')
-          .map((dep) => dep.to),
-      ),
-    ].slice(0, 16);
-    if (directPaths.length) {
-      const directIndices = directPaths
-        .map((targetPath) => get().files.findIndex((candidate) => candidate.path === targetPath))
-        .filter((targetIndex) => targetIndex >= 0);
-      void get().hydrateFiles(directIndices, true);
-    }
   },
 
   setSelectedNode: (node) => {

@@ -5,7 +5,7 @@ import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.41';
+const APP_VERSION = '3.2.42';
 const FILE_ROW_HEIGHT = 62;
 const FOLDER_ROW_HEIGHT = 48;
 

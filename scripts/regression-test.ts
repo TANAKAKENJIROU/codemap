@@ -762,8 +762,16 @@ section('Large workspace lazy-load guards');
   assert(list.includes('visibleRows') && list.includes('rowOffsets'), 'file manager renders virtualized rows');
   assert(list.includes('metadata only'), 'file manager reports unloaded metadata rows');
   assert(diagram.includes('visibleNodes') && diagram.includes('visibleCodeEdges'), 'diagram culls offscreen nodes and edges');
-  assert(diagram.includes('|| f.active'), 'explicitly checked loaded files are rendered');
-  assert(store.includes('const directPaths = ['), 'selected file hydrates direct dependency neighborhood');
+  assert(
+    diagram.includes('files.filter((f) => f.active && f.loaded)'),
+    'diagram shows every fully loaded checked file',
+  );
+  assert(!diagram.includes('scoped.slice(0, 64)'), 'diagram no longer caps checked files to a neighborhood subset');
+  assert(
+    store.includes('hydrateFiles([index], true).then') && store.includes('setSelectedFile(index)'),
+    'checking a file loads its full content then focuses that file',
+  );
+  assert(!store.includes('const directPaths = ['), 'selection no longer auto-loads only a dependency neighborhood');
 }
 
 /* -------------------- New untitled buffer stays editable -------------------- */
