@@ -805,6 +805,7 @@ const DiagramViewer: React.FC = () => {
 
   const focusCrossLink = useCallback(
     (dep: FileDependency, caller: LaidOutBlock, callee: LaidOutBlock) => {
+      // Highlight only: do not pan the camera away from the user's current view.
       setSelectedLinkKey(crossLinkKey(dep));
       for (const root of prefixedRoots.values()) {
         const fromWant = dep.fromNodeId ? `${dep.from}::${dep.fromNodeId}` : '';
@@ -815,10 +816,9 @@ const DiagramViewer: React.FC = () => {
         if (dep.toNodeId) findAncestorIds(root, dep.toNodeId).forEach(expandNode);
       }
       setSelectedNode(caller);
-      panToLaidOut(caller);
       void callee;
     },
-    [prefixedRoots, expandNode, setSelectedNode, panToLaidOut],
+    [prefixedRoots, expandNode, setSelectedNode],
   );
 
   const findBlockById = useCallback(
@@ -1007,23 +1007,17 @@ const DiagramViewer: React.FC = () => {
     () => summarizeCrossFileLinks(crossFileDependencies),
     [crossFileDependencies],
   );
-  const visibleCrossLinks = useMemo(
-    () =>
-      crossLinks.filter(
-        (link) => visibleNodeIds.has(link.caller.id) || visibleNodeIds.has(link.callee.id),
-      ),
-    [crossLinks, visibleNodeIds],
-  );
+  // Cross-file links stay visible at every zoom level (never viewport-culled).
   const orderedCrossLinks = useMemo(() => {
-    if (!selectedLinkKey) return visibleCrossLinks;
-    const rest: typeof visibleCrossLinks = [];
-    let selected: (typeof visibleCrossLinks)[number] | null = null;
-    for (const link of visibleCrossLinks) {
+    if (!selectedLinkKey) return crossLinks;
+    const rest: typeof crossLinks = [];
+    let selected: (typeof crossLinks)[number] | null = null;
+    for (const link of crossLinks) {
       if (crossLinkKey(link.dep) === selectedLinkKey) selected = link;
       else rest.push(link);
     }
     return selected ? [...rest, selected] : rest;
-  }, [visibleCrossLinks, selectedLinkKey]);
+  }, [crossLinks, selectedLinkKey]);
 
   // No checked files -> blank canvas
   if (activeFiles.length === 0) {

@@ -852,9 +852,19 @@ section('Quick Open ranking and diagram link selection');
   assert(diagram.includes('selectedLinkKey'), 'diagram keeps the selected cross-file link');
   assert(diagram.includes('orderedCrossLinks'), 'selected cross-file link is painted last / on top');
   assert(diagram.includes("data-selected-link={selected ? '1' : undefined}"), 'selected link is marked for highlight');
+  assert(
+    diagram.includes('Cross-file links stay visible at every zoom level'),
+    'cross-file links are not culled when zooming',
+  );
+  assert(
+    !diagram.includes('panToLaidOut(caller)'),
+    'clicking a cross-file link highlights without panning the camera',
+  );
   assert(diagram.includes('data-region-btn'), 'diagram file regions expose collapse/close controls');
   assert(diagram.includes('Hide file (uncheck)'), 'region X unchecks the file');
   assert(diagram.includes('Collapse file'), 'region minus collapses the file');
+  assert(store.includes('loadProgress'), 'store tracks file load progress for the status bar');
+  assert(app.includes('Loading {loadPct}%') || app.includes('Loading {loadPct}'), 'status bar shows load percent next to the version');
 }
 
 /* -------------------- Large workspace architecture guards -------------------- */

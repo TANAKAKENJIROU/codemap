@@ -10,7 +10,7 @@ import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from '
 import { QuickOpenPalette } from './features/quickOpen';
 
 const App: React.FC = () => {
-  const { files, selectedFile, selectedData, selectedNode, crossFileDependencies } = useAnalysisStore();
+  const { files, selectedFile, selectedData, selectedNode, crossFileDependencies, loadProgress } = useAnalysisStore();
   const left = usePanelWidth('codemap-left-w', 280, 48);
   // Details starts hidden every launch; it opens on a node click, Ctrl+F, or the toggle.
   const right = usePanelWidth('codemap-right-w', 340, 48, true);
@@ -93,6 +93,10 @@ const App: React.FC = () => {
   const active = files.filter((f) => f.active).length;
   const totalBytes = files.reduce((s, f) => s + f.content.length, 0);
   const linkSummary = summarizeCrossFileLinks(crossFileDependencies);
+  const loadPct =
+    loadProgress && loadProgress.total > 0
+      ? Math.min(100, Math.round((loadProgress.done / loadProgress.total) * 100))
+      : null;
 
   return (
     <div className="flex flex-col h-screen overflow-hidden relative" style={{ background: 'var(--cm-bg)', color: 'var(--cm-text)' }}>
@@ -181,7 +185,22 @@ const App: React.FC = () => {
             {selectedFile.encoding === selectedFile.encodingDetected ? ' (Detected)' : ''}
           </span>
         )}
-        <span className="ml-auto">v3.2.47</span>
+        <span className="ml-auto flex items-center gap-2 shrink-0">
+          {loadPct != null && (
+            <>
+              <span className="text-blue-300 tabular-nums" title={`Loading files ${loadProgress!.done}/${loadProgress!.total}`}>
+                Loading {loadPct}%
+              </span>
+              <span className="w-28 h-1.5 rounded-full bg-gray-800 overflow-hidden border border-gray-700" aria-hidden>
+                <span
+                  className="block h-full bg-blue-500 transition-[width] duration-150"
+                  style={{ width: `${loadPct}%` }}
+                />
+              </span>
+            </>
+          )}
+          <span>v3.2.48</span>
+        </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}
     </div>

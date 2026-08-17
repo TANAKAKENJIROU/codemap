@@ -158,6 +158,8 @@ interface AnalysisState {
   crossFileDependencies: FileDependency[];
   /** Sidebar expands these ancestors then clears the path. */
   pendingRevealPath: string | null;
+  /** File hydration progress for the status bar (null when idle). */
+  loadProgress: { done: number; total: number } | null;
 
   addFile: (path: string, content: string, encoding?: Encoding) => Promise<void>;
   addFileMetadataBatch: (files: FileMetadata[]) => Promise<void>;
@@ -284,6 +286,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   codeStructure: [],
   crossFileDependencies: [],
   pendingRevealPath: null,
+  loadProgress: null,
 
   addFile: async (path, content, encoding = 'UTF-8') => {
     const state = get();
@@ -523,52 +526,61 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       return;
     }
 
-    // Read in small batches: checkbox actions remain responsive even for a large folder.
-    for (let start = 0; start < targetIndices.length; start += 16) {
-      const batch = targetIndices.slice(start, start + 16);
-      const prepared = await Promise.all(
-        batch.map(async (index) => {
-          try {
-            const file = get().files[index];
-            if (!file) return null;
-            const result = await api.readFile(file.path);
-            if (!result.success || result.content == null) {
-              console.error('Failed to read checked file:', file.path, result.error);
+    const total = targetIndices.length;
+    set({ loadProgress: { done: 0, total } });
+    try {
+      // Read in small batches: checkbox actions remain responsive even for a large folder.
+      for (let start = 0; start < targetIndices.length; start += 16) {
+        const batch = targetIndices.slice(start, start + 16);
+        const prepared = await Promise.all(
+          batch.map(async (index) => {
+            try {
+              const file = get().files[index];
+              if (!file) return null;
+              const result = await api.readFile(file.path);
+              if (!result.success || result.content == null) {
+                console.error('Failed to read checked file:', file.path, result.error);
+                return null;
+              }
+              const encoding = (result.encoding as Encoding) || file.encoding;
+              // A provisional (path-only) format must not suppress content-based detection.
+              const formatHint = file.formatProvisional ? undefined : file.format;
+              const parsed = await buildSelectedData(file.path, result.content, encoding, formatHint);
+              return { index, file, encoding, parsed };
+            } catch (error) {
+              console.error('Failed to hydrate checked file at index', index, error);
               return null;
             }
-            const encoding = (result.encoding as Encoding) || file.encoding;
-            // A provisional (path-only) format must not suppress content-based detection.
-            const formatHint = file.formatProvisional ? undefined : file.format;
-            const parsed = await buildSelectedData(file.path, result.content, encoding, formatHint);
-            return { index, file, encoding, parsed };
-          } catch (error) {
-            console.error('Failed to hydrate checked file at index', index, error);
-            return null;
-          }
-        }),
-      );
-      const byIndex = new Map(prepared.filter(Boolean).map((item) => [item!.index, item!]));
-      if (!byIndex.size) continue;
-      set((state) => ({
-        files: state.files.map((file, index) => {
-          const item = byIndex.get(index);
-          if (!item) return file;
-          return {
-            ...file,
-            content: item.parsed.content,
-            loaded: true,
-            active: activate ? true : file.active,
-            encoding: item.encoding,
-            encodingDetected: item.encoding,
-            size: file.size ?? item.parsed.content.length,
-            lineCount: Math.max(1, item.parsed.content.split(/\r?\n/).length),
-            analysis: item.parsed.analysis,
-            format: item.parsed.format,
-            formatProvisional: false,
-            codeStructure: item.parsed.codeStructure,
-          };
-        }),
-      }));
+          }),
+        );
+        const byIndex = new Map(prepared.filter(Boolean).map((item) => [item!.index, item!]));
+        const done = Math.min(total, start + batch.length);
+        set((state) => ({
+          loadProgress: { done, total },
+          files: byIndex.size
+            ? state.files.map((file, index) => {
+                const item = byIndex.get(index);
+                if (!item) return file;
+                return {
+                  ...file,
+                  content: item.parsed.content,
+                  loaded: true,
+                  active: activate ? true : file.active,
+                  encoding: item.encoding,
+                  encodingDetected: item.encoding,
+                  size: file.size ?? item.parsed.content.length,
+                  lineCount: Math.max(1, item.parsed.content.split(/\r?\n/).length),
+                  analysis: item.parsed.analysis,
+                  format: item.parsed.format,
+                  formatProvisional: false,
+                  codeStructure: item.parsed.codeStructure,
+                };
+              })
+            : state.files,
+        }));
+      }
+    } finally {
+      set({ loadProgress: null });
     }
     get().rebuildCrossFileLinks();
   },
@@ -580,20 +592,26 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       return;
     }
     if (!file.loaded && !file.path.startsWith('untitled://')) {
-      const result = await window.electronAPI?.readFile(file.path);
-      if (!result?.success || result.content == null) return;
-      file = {
-        ...file,
-        content: result.content,
-        loaded: true,
-        size: file.size ?? result.content.length,
-        lineCount: Math.max(1, result.content.split(/\r?\n/).length),
-        encoding: (result.encoding as Encoding) || file.encoding,
-        encodingDetected: (result.encoding as Encoding) || file.encodingDetected,
-      };
-      set((state) => ({
-        files: state.files.map((f, i) => (i === index ? file! : f)),
-      }));
+      set({ loadProgress: { done: 0, total: 1 } });
+      try {
+        const result = await window.electronAPI?.readFile(file.path);
+        if (!result?.success || result.content == null) return;
+        file = {
+          ...file,
+          content: result.content,
+          loaded: true,
+          size: file.size ?? result.content.length,
+          lineCount: Math.max(1, result.content.split(/\r?\n/).length),
+          encoding: (result.encoding as Encoding) || file.encoding,
+          encodingDetected: (result.encoding as Encoding) || file.encodingDetected,
+        };
+        set((state) => ({
+          loadProgress: { done: 1, total: 1 },
+          files: state.files.map((f, i) => (i === index ? file! : f)),
+        }));
+      } finally {
+        set({ loadProgress: null });
+      }
     }
 
     // Fast path after checkbox hydrate: reuse parsed structure instead of parsing twice.
@@ -1170,5 +1188,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       selectedData: null,
       codeStructure: [],
       crossFileDependencies: [],
+      pendingRevealPath: null,
+      loadProgress: null,
     }),
 }));
