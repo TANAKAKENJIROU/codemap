@@ -276,3 +276,11 @@ html.theme-light [data-ssi-include="1"] span {
 .cm-source-full [data-search-hit='1'] {
   background-color: rgba(250, 204, 21, 0.28) !important;
 }
+.cm-search-keyword,
+mark.cm-search-keyword {
+  background-color: #facc15 !important;
+  color: #111827 !important;
+  border-radius: 2px;
+  padding: 0 1px;
+  font-weight: 700;
+}

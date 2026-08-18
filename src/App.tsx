@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import FileManager from './components/FileManager';
 import DiagramViewer from './components/DiagramViewer';
 import CodePreviewPanel from './components/CodePreviewPanel';
@@ -8,12 +8,13 @@ import { ResizeHandle, usePanelWidth } from './shared/hooks/useResizable';
 import { useTheme } from './shared/hooks/useTheme';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { QuickOpenPalette } from './features/quickOpen';
+import { loadPercentFromBytes, nextDisplayedPercent } from './utils/smoothProgress';
 
 const DETAILS_ZOOM_KEY = 'codemap-details-zoom';
 const clampDetailsZoom = (value: number) => Math.min(2.5, Math.max(0.6, value));
 
 const App: React.FC = () => {
-  const { files, selectedFile, selectedData, selectedNode, crossFileDependencies, loadProgress } = useAnalysisStore();
+  const { files, selectedFile, selectedData, selectedNode, crossFileDependencies, loadProgress, restoreSession, persistSession } = useAnalysisStore();
   const left = usePanelWidth('codemap-left-w', 280, 48);
   // Details starts hidden every launch; it opens on a node click, Ctrl+F, or the toggle.
   const right = usePanelWidth('codemap-right-w', 340, 48, true);
@@ -23,6 +24,9 @@ const App: React.FC = () => {
     const stored = Number(localStorage.getItem(DETAILS_ZOOM_KEY));
     return Number.isFinite(stored) && stored > 0 ? clampDetailsZoom(stored) : 1;
   });
+  const [displayLoadPct, setDisplayLoadPct] = useState<number | null>(null);
+  const displayLoadRef = useRef(0);
+  const hideLoadTimer = useRef<number | null>(null);
   useTheme();
 
   const MIN_CENTER = 80;
@@ -45,6 +49,69 @@ const App: React.FC = () => {
   useEffect(() => {
     localStorage.setItem(DETAILS_ZOOM_KEY, String(detailsZoom));
   }, [detailsZoom]);
+
+  useEffect(() => {
+    void restoreSession();
+  }, [restoreSession]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void persistSession();
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [files, selectedFile?.path, persistSession]);
+
+  useEffect(() => {
+    const persistNow = () => {
+      void persistSession();
+    };
+    window.addEventListener('beforeunload', persistNow);
+    return () => window.removeEventListener('beforeunload', persistNow);
+  }, [persistSession]);
+
+  useEffect(() => {
+    const target =
+      loadProgress && loadProgress.totalBytes > 0
+        ? loadPercentFromBytes(loadProgress.completedBytes, loadProgress.totalBytes)
+        : displayLoadRef.current > 0
+          ? 100
+          : null;
+    if (target == null) {
+      setDisplayLoadPct(null);
+      displayLoadRef.current = 0;
+      return;
+    }
+    if (loadProgress && loadProgress.completedBytes === 0 && loadProgress.done === 0) {
+      displayLoadRef.current = 0;
+      setDisplayLoadPct(0);
+    }
+    let frame = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = now - last;
+      last = now;
+      const next = nextDisplayedPercent(displayLoadRef.current, target, dt);
+      displayLoadRef.current = next;
+      setDisplayLoadPct(next);
+      if (next < 99.5) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+      displayLoadRef.current = 100;
+      setDisplayLoadPct(100);
+      if (hideLoadTimer.current) window.clearTimeout(hideLoadTimer.current);
+      hideLoadTimer.current = window.setTimeout(() => {
+        displayLoadRef.current = 0;
+        setDisplayLoadPct(null);
+        useAnalysisStore.setState({ loadProgress: null });
+      }, 240);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (hideLoadTimer.current) window.clearTimeout(hideLoadTimer.current);
+    };
+  }, [loadProgress]);
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -113,10 +180,7 @@ const App: React.FC = () => {
   const active = files.filter((f) => f.active).length;
   const totalBytes = files.reduce((s, f) => s + f.content.length, 0);
   const linkSummary = summarizeCrossFileLinks(crossFileDependencies);
-  const loadPct =
-    loadProgress && loadProgress.totalBytes > 0
-      ? Math.min(100, Math.round((loadProgress.completedBytes / loadProgress.totalBytes) * 100))
-      : null;
+  const loadPct = displayLoadPct == null ? null : Math.min(100, Math.round(displayLoadPct));
 
   return (
     <div className="flex flex-col h-screen overflow-hidden relative" style={{ background: 'var(--cm-bg)', color: 'var(--cm-text)' }}>
@@ -223,13 +287,13 @@ const App: React.FC = () => {
               </span>
               <span className="w-28 h-1.5 rounded-full bg-gray-800 overflow-hidden border border-gray-700" aria-hidden>
                 <span
-                  className="block h-full bg-blue-500 transition-[width] duration-150"
+                  className="block h-full bg-blue-500"
                   style={{ width: `${loadPct}%` }}
                 />
               </span>
             </>
           )}
-          <span>v3.2.53</span>
+          <span>v3.2.54</span>
         </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}

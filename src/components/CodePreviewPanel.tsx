@@ -11,6 +11,7 @@ import { getStoredTheme } from '../shared/hooks/useTheme';
 import { CodeEditorSurface } from './CodeEditorSurface';
 import { LazySyntaxHighlighter } from './LazySyntaxHighlighter';
 import { missingReasonLabel, summarizeCrossFileLinks } from '../parser/crossFileLinker';
+import { markKeywordInElement } from '../utils/searchHighlight';
 
 const FONT = 'var(--font-ui)';
 
@@ -206,6 +207,17 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
     }, 60);
     return () => window.clearTimeout(t);
   }, [searchHit?.lineNumber, searchHit?.query, block?.id, editing, currentMatchIndex]);
+
+  useEffect(() => {
+    if (!searchHit?.query || editing) return;
+    const root = sourceScrollRef.current;
+    if (!root) return;
+    const t = window.setTimeout(() => {
+      const hit = root.querySelector<HTMLElement>('[data-search-hit="1"]');
+      if (hit) markKeywordInElement(hit, searchHit.query);
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [searchHit?.lineNumber, searchHit?.query, block?.id, editing, currentMatchIndex, fullSource]);
 
   const relatedDeps = block
     ? crossFileDependencies.filter((d) => {

@@ -5,6 +5,7 @@ import { useSearchStore } from '../../../store/searchStore';
 import { useAnalysisStore, CodeFile } from '../../../store/analysisStore';
 import { CodeBlock } from '../../../utils/codeExtractor';
 import type { SearchMatch } from '../../../shared/types';
+import { splitHighlightParts } from '../../../utils/searchHighlight';
 
 const FONT = 'var(--font-ui)';
 
@@ -253,11 +254,41 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
             style={{ fontFamily: FONT }}
           >
             <div className="flex items-center gap-2">
-              <span className="text-blue-300 font-semibold truncate">{m.name}</span>
+              <span className="text-blue-300 font-semibold truncate">
+                {splitHighlightParts(m.name, localQuery).map((part, idx) =>
+                  part.hit ? (
+                    <mark key={idx} className="cm-search-keyword bg-transparent">
+                      {part.text}
+                    </mark>
+                  ) : (
+                    <span key={idx}>{part.text}</span>
+                  ),
+                )}
+              </span>
               <span className="text-gray-500 shrink-0">L{m.lineNumber}</span>
-              <span className="text-gray-600 truncate text-[10px]">{m.filePath.split(/[\\/]/).pop()}</span>
+              <span className="text-gray-600 truncate text-[10px]">
+                {splitHighlightParts(m.filePath.split(/[\\/]/).pop() || '', localQuery).map((part, idx) =>
+                  part.hit ? (
+                    <mark key={idx} className="cm-search-keyword bg-transparent">
+                      {part.text}
+                    </mark>
+                  ) : (
+                    <span key={idx}>{part.text}</span>
+                  ),
+                )}
+              </span>
             </div>
-            <div className="text-gray-400 truncate text-[10px] mt-0.5">{m.text}</div>
+            <div className="text-gray-400 truncate text-[10px] mt-0.5">
+              {splitHighlightParts(m.text, localQuery).map((part, idx) =>
+                part.hit ? (
+                  <mark key={idx} className="cm-search-keyword bg-transparent">
+                    {part.text}
+                  </mark>
+                ) : (
+                  <span key={idx}>{part.text}</span>
+                ),
+              )}
+            </div>
           </button>
         ))}
       </div>

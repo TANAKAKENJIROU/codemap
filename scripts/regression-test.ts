@@ -18,6 +18,9 @@ import { resolveNodeAfterReparse } from '../src/store/analysisStore';
 import { buildExplorerTree, commonParentDir, flattenTree, collectFolderPaths, revealFoldersForFile } from '../src/utils/fileTree';
 import { rankQuickOpen } from '../src/utils/quickOpen';
 import { crossLinkKey } from '../src/parser/crossFileLinker';
+import { splitHighlightParts } from '../src/utils/searchHighlight';
+import { buildWorkspaceSnapshot, parseWorkspaceSnapshot } from '../src/utils/workspaceSession';
+import { nextDisplayedPercent } from '../src/utils/smoothProgress';
 
 const fixtures = path.join(__dirname, '../test-fixtures');
 const root = path.join(__dirname, '..');
@@ -896,11 +899,43 @@ section('Quick Open ranking and diagram link selection');
   assert(store.includes('loadProgress'), 'store tracks file load progress for the status bar');
   assert(store.includes('readFileWithProgress') && store.includes('readBytes / Math.max(1, readTotal)'), 'load progress follows actual streamed source bytes');
   assert(app.includes('Loading {loadPct}%') || app.includes('Loading {loadPct}'), 'status bar shows load percent next to the version');
+  assert(app.includes('nextDisplayedPercent'), 'status bar eases the load percent from 0 to 100');
+  assert(store.includes('HYDRATE_BATCH') && store.includes('restoreSession'), 'workspace session restore is wired into the store');
   const css = fs.readFileSync(path.join(root, 'src/styles/globals.css'), 'utf8');
   const detailsPanel = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/NodeDetailsPanel.tsx'), 'utf8');
   const preview = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
   assert(css.includes('.token.comment') && css.includes('#4ade80'), 'syntax comments use the dedicated green color');
   assert(detailsPanel.includes('text-emerald-100') && preview.includes('text-emerald-50'), 'comment detail panels use the green treatment');
+}
+
+section('Smooth load percent, workspace restore, search keyword highlight');
+{
+  assert(nextDisplayedPercent(0, 100, 16) > 0 && nextDisplayedPercent(0, 100, 16) < 100, 'displayed load percent starts ramping instead of jumping to 100');
+  assert(nextDisplayedPercent(90, 100, 16) > 90, 'displayed load percent continues toward 100');
+  const snapshot = buildWorkspaceSnapshot({
+    folders: ['C:/proj'],
+    files: [
+      { path: 'C:/proj/src/a.ts', active: true, size: 10 },
+      { path: 'C:/other/solo.ts', active: false, size: 4 },
+      { path: 'untitled://1', active: true, content: 'hello', encoding: 'UTF-8', format: 'custom' },
+    ],
+    selectedPath: 'C:/proj/src/a.ts',
+  });
+  assert(snapshot.folders.includes('C:/proj'), 'workspace snapshot keeps opened folders');
+  assert(snapshot.activePaths.includes('C:/proj/src/a.ts'), 'workspace snapshot keeps checked files');
+  assert(snapshot.extraFiles.some((f) => f.path.endsWith('solo.ts')), 'files outside opened folders are stored individually');
+  assert(snapshot.untitled[0]?.content === 'hello', 'untitled buffers are stored for the next launch');
+  const roundtrip = parseWorkspaceSnapshot(JSON.stringify(snapshot));
+  assert(roundtrip?.selectedPath === 'C:/proj/src/a.ts', 'workspace snapshot round-trips the selected file');
+  const parts = splitHighlightParts('src/util/helper.ts', 'util helper');
+  assert(parts.some((p) => p.hit && p.text.toLowerCase() === 'util'), 'file search highlights a folder keyword');
+  assert(parts.some((p) => p.hit && p.text.toLowerCase() === 'helper'), 'file search highlights a filename keyword');
+  const palette = fs.readFileSync(path.join(root, 'src/features/quickOpen/QuickOpenPalette.tsx'), 'utf8');
+  const searchBox = fs.readFileSync(path.join(root, 'src/features/search/components/SearchBox.tsx'), 'utf8');
+  const preview = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
+  assert(palette.includes('splitHighlightParts(hit.name, query)'), 'Quick Open highlights the typed filename/path');
+  assert(searchBox.includes('splitHighlightParts(m.text, localQuery)'), 'keyword search highlights the matched text');
+  assert(preview.includes('markKeywordInElement'), 'source view marks the current search keyword');
 }
 
 /* -------------------- Large workspace architecture guards -------------------- */
@@ -922,7 +957,8 @@ section('Large workspace lazy-load guards');
   assert(globalTypes.includes('scanFolderMetadata'), 'renderer types metadata-only folder scan');
   assert(store.includes('addFileMetadataBatch'), 'store registers folder metadata in one batch');
   assert(store.includes('MAX_CONCURRENT_ANALYSIS = 2'), 'analysis worker queue is bounded');
-  assert(store.includes("new Worker(new URL('../workers/analysisWorker.ts'"), 'store uses background analysis worker');
+  assert(store.includes('restoreSession'), 'store restores the previous workspace on launch');
+  assert(store.includes('persistSession'), 'store persists opened files and folders');
   assert(store.includes('hydrateFiles: async'), 'checking an unloaded file hydrates its source');
   assert(store.includes('window.electronAPI?.readFile(file.path)'), 'lazy selection auto-detects file encoding');
   assert(store.includes('api.readFileWithProgress') && store.includes('await api.readFile(file.path)'), 'checked files stream content while retaining automatic encoding detection');

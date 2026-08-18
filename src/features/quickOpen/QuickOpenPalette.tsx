@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { useAnalysisStore } from '../../store/analysisStore';
 import { rankQuickOpen } from '../../utils/quickOpen';
+import { splitHighlightParts } from '../../utils/searchHighlight';
 
 interface QuickOpenPaletteProps {
   onClose: () => void;
@@ -84,9 +85,27 @@ export const QuickOpenPalette: React.FC<QuickOpenPaletteProps> = ({ onClose }) =
                   i === index ? 'bg-blue-600/40' : 'hover:bg-gray-800'
                 }`}
               >
-                <span className="truncate text-[13px] text-white font-medium">{hit.name}</span>
+                <span className="truncate text-[13px] text-white font-medium">
+                  {splitHighlightParts(hit.name, query).map((part, idx) =>
+                    part.hit ? (
+                      <mark key={idx} className="cm-search-keyword bg-transparent">
+                        {part.text}
+                      </mark>
+                    ) : (
+                      <span key={idx}>{part.text}</span>
+                    ),
+                  )}
+                </span>
                 <span className="ml-auto truncate text-[11px] text-gray-500 max-w-[55%] text-right">
-                  {hit.dir}
+                  {splitHighlightParts(hit.dir, query).map((part, idx) =>
+                    part.hit ? (
+                      <mark key={idx} className="cm-search-keyword bg-transparent">
+                        {part.text}
+                      </mark>
+                    ) : (
+                      <span key={idx}>{part.text}</span>
+                    ),
+                  )}
                 </span>
               </button>
             ))

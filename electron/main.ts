@@ -228,6 +228,7 @@ ipcMain.handle('read-file-with-progress', async (event, filePath: string, reques
   try {
     const stat = await fs.promises.stat(filePath);
     const totalBytes = Math.max(1, stat.size);
+    event.sender.send('file-read-progress', requestId, 0, totalBytes);
     const chunks: Buffer[] = [];
     let completedBytes = 0;
     await new Promise<void>((resolve, reject) => {
@@ -406,6 +407,35 @@ ipcMain.handle('scan-folder-metadata', async (_event, folderPath: string) => {
   await walk(folderPath);
   results.sort((a, b) => a.path.localeCompare(b.path));
   return { success: true, files: results };
+});
+
+ipcMain.handle('path-exists', async (_event, filePath: string) => {
+  try {
+    return { success: true, exists: fs.existsSync(filePath) };
+  } catch (err: any) {
+    return { success: false, exists: false, error: err.message };
+  }
+});
+
+const workspaceSessionPath = () => path.join(app.getPath('userData'), 'workspace-session.json');
+
+ipcMain.handle('load-workspace-session', async () => {
+  try {
+    const sessionFile = workspaceSessionPath();
+    if (!fs.existsSync(sessionFile)) return { success: true, content: null };
+    return { success: true, content: fs.readFileSync(sessionFile, 'utf8') };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('save-workspace-session', async (_event, content: string) => {
+  try {
+    fs.writeFileSync(workspaceSessionPath(), content);
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
 });
 
 ipcMain.handle('set-window-theme', async (_event, mode: 'dark' | 'light') => {

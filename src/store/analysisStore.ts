@@ -11,6 +11,7 @@ import {
   analyzeCrossFileDependencies,
   annotateExternalCalls,
 } from '../parser/crossFileLinker';
+import { buildWorkspaceSnapshot, parseWorkspaceSnapshot, WORKSPACE_SESSION_KEY } from '../utils/workspaceSession';
 
 type WorkerAnalysisResult = {
   format: DataFormat;
@@ -74,6 +75,8 @@ function getAnalysisWorker(): Worker | null {
 }
 
 const WORKER_JOB_TIMEOUT_MS = 8000;
+const HYDRATE_BATCH = 4;
+let restoringSession = false;
 
 function analyzeInWorker(
   path: string,
@@ -160,9 +163,14 @@ interface AnalysisState {
   pendingRevealPath: string | null;
   /** Actual completed source bytes/files for the status bar (null when idle). */
   loadProgress: { done: number; total: number; completedBytes: number; totalBytes: number } | null;
+  /** Folders the user opened; restored on the next launch like a VS Code workspace. */
+  workspaceFolders: string[];
 
   addFile: (path: string, content: string, encoding?: Encoding) => Promise<void>;
   addFileMetadataBatch: (files: FileMetadata[]) => Promise<void>;
+  rememberWorkspaceFolder: (dirPath: string) => void;
+  persistSession: () => Promise<void>;
+  restoreSession: () => Promise<void>;
   createUntitledFile: () => Promise<void>;
   replaceFileContent: (path: string, content: string, redetectFormat?: boolean) => Promise<void>;
   removeFile: (index: number) => void;
@@ -287,6 +295,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   crossFileDependencies: [],
   pendingRevealPath: null,
   loadProgress: null,
+  workspaceFolders: [],
 
   addFile: async (path, content, encoding = 'UTF-8') => {
     const state = get();
@@ -361,6 +370,88 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
 
     // Import stays metadata-only: nothing is opened or checked until the user picks a file.
     set({ files: [...state.files, ...incoming] });
+  },
+
+  rememberWorkspaceFolder: (dirPath) => {
+    const folder = dirPath.replace(/\\/g, '/').replace(/\/$/, '');
+    if (!folder) return;
+    set((state) => ({
+      workspaceFolders: state.workspaceFolders.includes(folder)
+        ? state.workspaceFolders
+        : [...state.workspaceFolders, folder],
+    }));
+  },
+
+  persistSession: async () => {
+    if (restoringSession) return;
+    const snapshot = buildWorkspaceSnapshot({
+      folders: get().workspaceFolders,
+      files: get().files,
+      selectedPath: get().selectedFile?.path || null,
+    });
+    const raw = JSON.stringify(snapshot);
+    const api = window.electronAPI;
+    if (api?.saveWorkspaceSession) {
+      await api.saveWorkspaceSession(raw);
+      return;
+    }
+    try {
+      localStorage.setItem(WORKSPACE_SESSION_KEY, raw);
+    } catch {
+      /* quota */
+    }
+  },
+
+  restoreSession: async () => {
+    if (get().files.length) return;
+    const api = window.electronAPI;
+    let raw: string | null = null;
+    if (api?.loadWorkspaceSession) {
+      const loaded = await api.loadWorkspaceSession();
+      raw = loaded?.success ? loaded.content || null : null;
+    } else {
+      raw = localStorage.getItem(WORKSPACE_SESSION_KEY);
+    }
+    const snapshot = parseWorkspaceSnapshot(raw);
+    if (!snapshot) return;
+    restoringSession = true;
+    try {
+      set({ workspaceFolders: snapshot.folders });
+      for (const folder of snapshot.folders) {
+        const exists = api?.pathExists ? await api.pathExists(folder) : { success: true, exists: true };
+        if (!exists?.exists) continue;
+        const scan = await api?.scanFolderMetadata?.(folder);
+        if (scan?.success && scan.files?.length) await get().addFileMetadataBatch(scan.files);
+      }
+      const extra: FileMetadata[] = [];
+      for (const file of snapshot.extraFiles) {
+        const exists = api?.pathExists ? await api.pathExists(file.path) : { success: true, exists: true };
+        if (exists?.exists) extra.push(file);
+      }
+      if (extra.length) await get().addFileMetadataBatch(extra);
+      for (const untitled of snapshot.untitled) {
+        await get().addFile(untitled.path, untitled.content, (untitled.encoding as Encoding) || 'UTF-8');
+      }
+      const active = new Set(snapshot.activePaths);
+      if (active.size) {
+        set((state) => ({
+          files: state.files.map((file) => (active.has(file.path) ? { ...file, active: true } : file)),
+        }));
+        const indices = get()
+          .files.map((file, index) => (active.has(file.path) && !file.loaded ? index : -1))
+          .filter((index) => index >= 0);
+        if (indices.length) await get().hydrateFiles(indices, true);
+      }
+      if (snapshot.selectedPath) {
+        const index = get().files.findIndex((file) => file.path === snapshot.selectedPath);
+        if (index >= 0) {
+          set({ pendingRevealPath: snapshot.selectedPath });
+          await get().setSelectedFile(index);
+        }
+      }
+    } finally {
+      restoringSession = false;
+    }
   },
 
   createUntitledFile: async () => {
@@ -543,26 +634,26 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     };
     reportProgress();
     try {
-      // Read in small batches: checkbox actions remain responsive even for a large folder.
-      for (let start = 0; start < targetIndices.length; start += 16) {
-        const batch = targetIndices.slice(start, start + 16);
+      // Read in small batches so the percent bar advances with real I/O instead of jumping at the end.
+      for (let start = 0; start < targetIndices.length; start += HYDRATE_BATCH) {
+        const batch = targetIndices.slice(start, start + HYDRATE_BATCH);
         const prepared = await Promise.all(
           batch.map(async (index) => {
             let file: CodeFile | undefined;
             try {
               file = get().files[index];
               if (!file) return null;
+              updateFileProgress(index, 0.02);
               const result = api.readFileWithProgress
                 ? await api.readFileWithProgress(file.path, (readBytes, readTotal) => {
-                    // I/O consumes 80%; parsing and structure extraction completes the remaining 20%.
-                    updateFileProgress(index, (readBytes / Math.max(1, readTotal)) * 0.8);
+                    updateFileProgress(index, (readBytes / Math.max(1, readTotal)) * 0.85);
                   })
                 : await api.readFile(file.path);
               if (!result.success || result.content == null) {
                 console.error('Failed to read checked file:', file.path, result.error);
                 return null;
               }
-              updateFileProgress(index, 0.8);
+              updateFileProgress(index, 0.85);
               const encoding = (result.encoding as Encoding) || file.encoding;
               // A provisional (path-only) format must not suppress content-based detection.
               const formatHint = file.formatProvisional ? undefined : file.format;
@@ -614,7 +705,9 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         }));
       }
     } finally {
-      set({ loadProgress: null });
+      set({
+        loadProgress: { done: total, total, completedBytes: totalBytes, totalBytes },
+      });
     }
     get().rebuildCrossFileLinks();
   },
@@ -628,6 +721,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     if (!file.loaded && !file.path.startsWith('untitled://')) {
       const totalBytes = Math.max(1, file.size || 0);
       set({ loadProgress: { done: 0, total: 1, completedBytes: 0, totalBytes } });
+      let loadedOk = false;
       try {
         const result = window.electronAPI?.readFileWithProgress
           ? await window.electronAPI.readFileWithProgress(file.path, (readBytes, readTotal) => {
@@ -635,13 +729,14 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
                 loadProgress: {
                   done: 0,
                   total: 1,
-                  completedBytes: Math.min(totalBytes * 0.8, (readBytes / Math.max(1, readTotal)) * totalBytes * 0.8),
+                  completedBytes: Math.min(totalBytes * 0.85, (readBytes / Math.max(1, readTotal)) * totalBytes * 0.85),
                   totalBytes,
                 },
               });
             })
           : await window.electronAPI?.readFile(file.path);
         if (!result?.success || result.content == null) return;
+        loadedOk = true;
         file = {
           ...file,
           content: result.content,
@@ -656,7 +751,11 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
           files: state.files.map((f, i) => (i === index ? file! : f)),
         }));
       } finally {
-        set({ loadProgress: null });
+        set({
+          loadProgress: loadedOk
+            ? { done: 1, total: 1, completedBytes: totalBytes, totalBytes }
+            : null,
+        });
       }
     }
 
@@ -1226,7 +1325,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     });
   },
 
-  clearAll: () =>
+  clearAll: () => {
     set({
       files: [],
       selectedFile: null,
@@ -1236,5 +1335,8 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       crossFileDependencies: [],
       pendingRevealPath: null,
       loadProgress: null,
-    }),
+      workspaceFolders: [],
+    });
+    void get().persistSession();
+  },
 }));

@@ -42,6 +42,9 @@ interface ElectronAPI {
   scanFolderMetadata: (
     dirPath: string,
   ) => Promise<{ success: boolean; files?: { path: string; size: number; modified: number }[]; error?: string }>;
+  pathExists: (filePath: string) => Promise<{ success: boolean; exists?: boolean; error?: string }>;
+  loadWorkspaceSession: () => Promise<{ success: boolean; content?: string | null; error?: string }>;
+  saveWorkspaceSession: (content: string) => Promise<{ success: boolean; error?: string }>;
   exportSvg: (svgContent: string) => Promise<{ success: boolean; path?: string }>;
   setWindowTheme: (mode: 'dark' | 'light') => Promise<{ success: boolean }>;
   onMenuNewFile: (callback: () => void) => void;

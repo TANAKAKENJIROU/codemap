@@ -6,7 +6,8 @@ import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import { buildExplorerTree, flattenTree, revealFoldersForFile } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.53';
+const APP_VERSION = '3.2.54';
+const EXPANDED_FOLDERS_KEY = 'codemap-expanded-folders';
 /** Compact VS Code-style rows: one line per folder/file. */
 const FILE_ROW_HEIGHT = 24;
 const FOLDER_ROW_HEIGHT = 24;
@@ -43,7 +44,15 @@ function getBadge(format?: DataFormat): { label: string; color: string } {
 
 const FileManager: React.FC = () => {
   const [loading, setLoading] = useState(false);
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(EXPANDED_FOLDERS_KEY);
+      const parsed = raw ? (JSON.parse(raw) as string[]) : [];
+      return new Set(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      return new Set();
+    }
+  });
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [listHeight, setListHeight] = useState(480);
@@ -59,6 +68,8 @@ const FileManager: React.FC = () => {
     setSelectedFile,
     setFileEncoding,
     setFileFormat,
+    rememberWorkspaceFolder,
+    persistSession,
     clearAll,
     pendingRevealPath,
     clearPendingReveal,
@@ -95,7 +106,9 @@ const FileManager: React.FC = () => {
       if (result?.success && result.filePaths?.length) {
         const scan = await api.scanFolderMetadata(result.filePaths[0]);
         if (scan?.success && scan.files) {
+          rememberWorkspaceFolder(result.filePaths[0]);
           await addFileMetadataBatch(scan.files);
+          void persistSession();
         }
       }
     } finally {
@@ -120,6 +133,10 @@ const FileManager: React.FC = () => {
       void createUntitledFile();
     });
   }, [createUntitledFile]);
+
+  useEffect(() => {
+    localStorage.setItem(EXPANDED_FOLDERS_KEY, JSON.stringify([...expandedFolders]));
+  }, [expandedFolders]);
 
   const handleEncodingChange = async (index: number, encoding: Encoding) => {
     const file = files[index];
