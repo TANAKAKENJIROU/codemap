@@ -17,6 +17,44 @@ export function normalizePath(filePath: string): string {
   return filePath.replace(/\\/g, '/');
 }
 
+/** Full path shown on diagram regions and Details. */
+export function displayFilePath(filePath: string): string {
+  const norm = normalizePath(filePath || '');
+  if (!norm) return '';
+  if (norm.startsWith('untitled://')) return norm;
+  return norm;
+}
+
+export function fileBaseName(filePath: string): string {
+  const norm = displayFilePath(filePath);
+  return norm.split('/').pop() || norm;
+}
+
+/**
+ * Row to scroll to for a file without expanding collapsed folders:
+ * the file itself when visible, otherwise the deepest visible ancestor folder.
+ */
+export function findVisiblePathRowIndex(
+  filePath: string,
+  rows: FlatRow[],
+  files: { path: string }[],
+): number {
+  const norm = normalizePath(filePath);
+  if (!norm) return -1;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.type === 'file' && normalizePath(files[row.index]?.path || '') === norm) return i;
+  }
+  let best = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.type !== 'folder') continue;
+    if (row.path === '(untitled)' && norm.startsWith('untitled://')) best = i;
+    else if (norm === row.path || norm.startsWith(`${row.path}/`)) best = i;
+  }
+  return best;
+}
+
 export function emptyDir(path: string, name: string): DirNode {
   return { kind: 'dir', path, name, dirs: new Map(), files: [] };
 }

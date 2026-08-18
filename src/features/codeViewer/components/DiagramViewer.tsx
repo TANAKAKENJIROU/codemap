@@ -12,6 +12,7 @@ import { CodeBlock, getBlockColor } from '../../../utils/codeExtractor';
 import { FileDependency, dependencyLabel, DependencyKind, summarizeCrossFileLinks, crossLinkKey } from '../../../parser/crossFileLinker';
 import { buildFileStructure } from '../../../utils/fileStructure';
 import { isCodeDataFormat } from '../../../parser/formatParser';
+import { displayFilePath, fileBaseName } from '../../../utils/fileTree';
 import { useDiagramState } from '../hooks/useDiagramState';
 import { useSearchStore } from '../../../store/searchStore';
 import { Download, ZoomIn, ZoomOut, Maximize2, Eye } from 'lucide-react';
@@ -290,6 +291,23 @@ function flattenCodeEdges(root: CodeBlock): { sourceId: string; targetId: string
   };
   walk(root);
   return edges;
+}
+
+/** Parent-child curves stay on screen when either endpoint, or the span between them, crosses the view. */
+function parentChildEdgeCrossesView(
+  source: { x: number; y: number; w: number },
+  target: { x: number; y: number },
+  view: { left: number; top: number; right: number; bottom: number },
+): boolean {
+  const x1 = source.x + source.w;
+  const y1 = source.y + NODE_H / 2;
+  const x2 = target.x;
+  const y2 = target.y + NODE_H / 2;
+  const left = Math.min(x1, x2);
+  const right = Math.max(x1, x2);
+  const top = Math.min(y1, y2);
+  const bottom = Math.max(y1, y2);
+  return right >= view.left && left <= view.right && bottom >= view.top && top <= view.bottom;
 }
 
 function treeDepth(n: CodeBlock): number {
@@ -572,11 +590,12 @@ const DiagramViewer: React.FC = () => {
       const maxY = fileLaid.length ? Math.max(...fileLaid.map((n) => n.y + NODE_H)) : 120;
       const maxX = fileLaid.length ? Math.max(...fileLaid.map((n) => n.x + n.w)) : cursorX + colW;
       const w = Math.max(colW, maxX - cursorX + 36);
+      const headerH = 58;
       regs.push({
         x: cursorX,
-        y: Math.min(minY - 44, 4),
+        y: Math.min(minY - headerH, 4),
         w,
-        h: maxY - Math.min(minY - 44, 4) + 48,
+        h: maxY - Math.min(minY - headerH, 4) + 48,
         label: filePath.split(/[\\/]/).pop() || filePath,
         color,
         filePath,
@@ -597,12 +616,11 @@ const DiagramViewer: React.FC = () => {
     };
   }, [transform, viewport]);
 
-  const { visibleNodes, visibleNodeIds, visibleRegions } = useMemo(() => {
+  const { visibleNodes, visibleRegions } = useMemo(() => {
     // Culling against an unmeasured viewport would hide almost the whole diagram.
     if (!(viewport.width > 0 && viewport.height > 0)) {
       return {
         visibleNodes: laidOutCode,
-        visibleNodeIds: new Set(laidOutCode.map((n) => n.id)),
         visibleRegions: regions,
       };
     }
@@ -614,15 +632,23 @@ const DiagramViewer: React.FC = () => {
     const nodes = laidOutCode.filter((n) => intersects(n.x, n.y, n.w || NODE_W, NODE_H));
     return {
       visibleNodes: nodes,
-      visibleNodeIds: new Set(nodes.map((n) => n.id)),
       visibleRegions: regions.filter((r) => intersects(r.x, r.y, r.w, r.h)),
     };
   }, [laidOutCode, regions, visibleWorld, viewport]);
 
-  const visibleCodeEdges = useMemo(
-    () => codeEdges.filter((edge) => visibleNodeIds.has(edge.sourceId) || visibleNodeIds.has(edge.targetId)),
-    [codeEdges, visibleNodeIds],
-  );
+  const laidOutById = useMemo(() => new Map(laidOutCode.map((n) => [n.id, n])), [laidOutCode]);
+  const visibleCodeEdges = useMemo(() => {
+    // Parent-child links stay visible at every zoom/pan as long as the curve
+    // itself crosses the viewport ? do not drop them just because a parent
+    // or child node was culled.
+    if (!(viewport.width > 0 && viewport.height > 0)) return codeEdges;
+    return codeEdges.filter((edge) => {
+      const source = laidOutById.get(edge.sourceId);
+      const target = laidOutById.get(edge.targetId);
+      if (!source || !target) return false;
+      return parentChildEdgeCrossesView(source, target, visibleWorld);
+    });
+  }, [codeEdges, laidOutById, visibleWorld, viewport]);
   const nodesByFile = useMemo(() => {
     const index = new Map<string, LaidOutBlock[]>();
     for (const node of laidOutCode) {
@@ -1237,10 +1263,12 @@ const DiagramViewer: React.FC = () => {
         <svg
           ref={svgRef}
           className="codemap-diagram w-full h-full select-none"
+          overflow="visible"
           style={{
             background: 'radial-gradient(ellipse at center, var(--cm-diagram-bg0) 0%, var(--cm-diagram-bg1) 100%)',
             userSelect: 'none',
             WebkitUserSelect: 'none',
+            overflow: 'visible',
           }}
         >
           <defs>
@@ -1275,15 +1303,40 @@ const DiagramViewer: React.FC = () => {
                 {visibleRegions.map((r) => {
                   const root = prefixedRoots.get(r.filePath);
                   const fileIndex = files.findIndex((f) => f.path === r.filePath);
+                  const pathLabel = displayFilePath(r.filePath);
+                  const nameLabel = fileBaseName(r.filePath);
+                  const pad = 14 / Math.max(transform.k, 0.08);
+                  const stickyY = Math.max(
+                    r.y + 16,
+                    Math.min(visibleWorld.top + pad, r.y + Math.max(28, r.h - 28)),
+                  );
                   return (
                   <g key={r.filePath}>
                     <rect x={r.x} y={r.y} width={r.w} height={r.h} rx={10} fill={`${r.color}18`} stroke={r.color} strokeWidth={1.5} strokeDasharray="5 3" />
-                    <text x={r.x + 12} y={r.y + 22} fill={r.color} fontSize={14} fontWeight="700" fontFamily={FONT}>
-                      {r.label}
+                    <rect
+                      x={r.x + 4}
+                      y={stickyY - 14}
+                      width={Math.max(80, r.w - 8)}
+                      height={40}
+                      rx={6}
+                      fill="var(--cm-diagram-bg0)"
+                      fillOpacity={0.88}
+                    />
+                    <text x={r.x + 12} y={stickyY} fill={r.color} fontSize={14} fontWeight="700" fontFamily={FONT}>
+                      {nameLabel}
+                    </text>
+                    <text
+                      x={r.x + 12}
+                      y={stickyY + 16}
+                      fill="var(--cm-node-sub)"
+                      fontSize={11}
+                      fontFamily={FONT}
+                    >
+                      {pathLabel}
                     </text>
                     <g
                       data-region-btn="1"
-                      transform={`translate(${r.x + r.w - 40}, ${r.y + 14})`}
+                      transform={`translate(${r.x + r.w - 40}, ${stickyY - 2})`}
                       style={{ cursor: 'pointer' }}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
@@ -1297,7 +1350,7 @@ const DiagramViewer: React.FC = () => {
                     </g>
                     <g
                       data-region-btn="1"
-                      transform={`translate(${r.x + r.w - 18}, ${r.y + 14})`}
+                      transform={`translate(${r.x + r.w - 18}, ${stickyY - 2})`}
                       style={{ cursor: 'pointer' }}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
@@ -1323,7 +1376,7 @@ const DiagramViewer: React.FC = () => {
                   const y2 = t.y + NODE_H / 2;
                   const mx = (x1 + x2) / 2;
                   return (
-                    <path key={`${sourceId}->${targetId}`} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} fill="none" stroke="#4b5563" strokeWidth={1.5} markerEnd="url(#arrowhead)" />
+                    <path key={`${sourceId}->${targetId}`} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} fill="none" stroke="#4b5563" strokeWidth={1.5} vectorEffect="non-scaling-stroke" markerEnd="url(#arrowhead)" />
                   );
                 })}
 

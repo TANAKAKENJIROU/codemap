@@ -3,10 +3,10 @@ import { useAnalysisStore } from '../store/analysisStore';
 import { Plus, Folder, X, ChevronDown, ChevronRight, File as FileIcon } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
 import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
-import { buildExplorerTree, flattenTree, revealFoldersForFile } from '../utils/fileTree';
+import { buildExplorerTree, flattenTree, revealFoldersForFile, findVisiblePathRowIndex } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.55';
+const APP_VERSION = '3.2.56';
 const EXPANDED_FOLDERS_KEY = 'codemap-expanded-folders';
 /** Compact VS Code-style rows: one line per folder/file. */
 const FILE_ROW_HEIGHT = 24;
@@ -180,26 +180,23 @@ const FileManager: React.FC = () => {
   };
 
   useEffect(() => {
-    const target = pendingRevealPath || selectedFile?.path;
-    if (!target) return;
-    const folders = revealFoldersForFile(target, roots);
-    if (!folders.length) {
-      if (pendingRevealPath) clearPendingReveal();
-      return;
-    }
-    setExpandedFolders((prev) => {
-      const next = new Set(prev);
-      let changed = false;
-      for (const folder of folders) {
-        if (!next.has(folder)) {
-          next.add(folder);
-          changed = true;
+    if (!pendingRevealPath) return;
+    const folders = revealFoldersForFile(pendingRevealPath, roots);
+    if (folders.length) {
+      setExpandedFolders((prev) => {
+        const next = new Set(prev);
+        let changed = false;
+        for (const folder of folders) {
+          if (!next.has(folder)) {
+            next.add(folder);
+            changed = true;
+          }
         }
-      }
-      return changed ? next : prev;
-    });
-    if (pendingRevealPath) clearPendingReveal();
-  }, [pendingRevealPath, selectedFile?.path, roots, clearPendingReveal]);
+        return changed ? next : prev;
+      });
+    }
+    clearPendingReveal();
+  }, [pendingRevealPath, roots, clearPendingReveal]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -225,6 +222,19 @@ const FileManager: React.FC = () => {
     }
     return { offsets, total: offset };
   }, [rows]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    const target = selectedFile?.path;
+    if (!el || !target) return;
+    const index = findVisiblePathRowIndex(target, rows, files);
+    if (index < 0) return;
+    const top = rowOffsets.offsets[index] ?? 0;
+    const rowH = rows[index]?.type === 'folder' ? FOLDER_ROW_HEIGHT : FILE_ROW_HEIGHT;
+    if (top < el.scrollTop || top + rowH > el.scrollTop + el.clientHeight) {
+      el.scrollTop = Math.max(0, top - Math.max(24, el.clientHeight / 3));
+    }
+  }, [selectedFile?.path, rows, rowOffsets, files]);
 
   const firstVisible = useMemo(() => {
     const target = Math.max(0, scrollTop - FILE_ROW_HEIGHT * 8);

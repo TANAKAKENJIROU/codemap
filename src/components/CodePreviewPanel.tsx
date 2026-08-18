@@ -12,6 +12,7 @@ import { CodeEditorSurface } from './CodeEditorSurface';
 import { LazySyntaxHighlighter } from './LazySyntaxHighlighter';
 import { missingReasonLabel, summarizeCrossFileLinks } from '../parser/crossFileLinker';
 import { markKeywordInElement } from '../utils/searchHighlight';
+import { displayFilePath } from '../utils/fileTree';
 
 const FONT = 'var(--font-ui)';
 
@@ -261,6 +262,7 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
       })
     : [];
   const fileLinkPath = (block ? nodeFilePath(block) : '') || sourceFile?.path || selectedFile?.path || '';
+  const detailsFilePath = displayFilePath(fileLinkPath);
   const fileLinkSummary = useMemo(
     () =>
       summarizeCrossFileLinks(
@@ -369,7 +371,8 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
 
   return (
     <div className="flex flex-col h-full bg-gray-900 overflow-hidden" style={{ fontFamily: FONT }}>
-      <div className="px-3 py-1.5 border-b border-gray-700 shrink-0 flex items-center gap-2 min-w-0">
+      <div className="px-3 py-1.5 border-b border-gray-700 shrink-0 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
         {block ? (
           <>
             <span
@@ -458,6 +461,12 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
             <Search size={16} />
           </button>
         </div>
+        </div>
+        {!!detailsFilePath && (
+          <p className="mt-1 text-[10px] text-gray-400 font-mono truncate" title={detailsFilePath} data-file-path="1">
+            {detailsFilePath}
+          </p>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto" ref={panelScrollRef}>
@@ -524,10 +533,12 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
                 <p className="text-sm font-semibold text-white break-all">{block.name}</p>
                 <p className="text-[10px] text-gray-400">
                   L{block.startLine}-{block.endLine}
-                  {block.file || sourceFile?.path
-                    ? ` | ${String(block.file || sourceFile?.path).split(/[\\/]/).pop()}`
-                    : ''}
                 </p>
+                {!!detailsFilePath && (
+                  <p className="text-[10px] text-gray-300 font-mono break-all" title={detailsFilePath}>
+                    {detailsFilePath}
+                  </p>
+                )}
                 {block.signature && (
                   <p className="text-[11px] text-emerald-300 break-all mt-1">{block.signature}</p>
                 )}

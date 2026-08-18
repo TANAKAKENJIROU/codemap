@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { CodeBlock } from '../../../utils/codeExtractor';
 import type { DiagramNode } from '../../../utils/diagramGenerator';
+import { displayFilePath } from '../../../utils/fileTree';
 
 interface NodeDetailsPanelProps {
   node: CodeBlock | DiagramNode | null;
@@ -55,6 +56,7 @@ export const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = ({ node, onSele
 
   if (isCodeBlock(node)) {
     const lineCount = Math.max(1, node.endLine - node.startLine + 1);
+    const nodePath = displayFilePath(String(node.file || ''));
     return (
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2 min-h-0">
         <div className="bg-blue-950/40 border border-blue-800/60 rounded-lg p-3 space-y-1">
@@ -63,6 +65,11 @@ export const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = ({ node, onSele
           <p className="text-[10px] text-gray-400">
             Lines {node.startLine}-{node.endLine} | {lineCount} lines
           </p>
+          {!!nodePath && (
+            <p className="text-[10px] text-gray-300 font-mono break-all" title={nodePath}>
+              {nodePath}
+            </p>
+          )}
         </div>
 
         {node.signature && (

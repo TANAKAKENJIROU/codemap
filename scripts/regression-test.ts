@@ -16,7 +16,7 @@ import { extractCodeStructure, CodeBlock, detectExtractLanguage, resolveNodeFull
 import { prettyPrintContent } from '../src/utils/prettyPrint';
 import { detectFormat, isCodeDataFormat } from '../src/parser/formatParser';
 import { resolveNodeAfterReparse } from '../src/store/analysisStore';
-import { buildExplorerTree, commonParentDir, flattenTree, collectFolderPaths, revealFoldersForFile } from '../src/utils/fileTree';
+import { buildExplorerTree, commonParentDir, flattenTree, collectFolderPaths, revealFoldersForFile, findVisiblePathRowIndex, displayFilePath } from '../src/utils/fileTree';
 import { rankQuickOpen } from '../src/utils/quickOpen';
 import { crossLinkKey } from '../src/parser/crossFileLinker';
 import { splitHighlightParts } from '../src/utils/searchHighlight';
@@ -842,6 +842,25 @@ section('VS Code-style nested file tree');
     revealed.some((r) => r.type === 'file' && r.name === 'b.ts'),
     'revealing ancestors makes the target file visible',
   );
+
+  const listed = [
+    { path: 'C:/Users/me/proj/src/a.ts' },
+    { path: 'C:/Users/me/proj/src/util/b.ts' },
+    { path: 'C:/Users/me/proj/readme.md' },
+    { path: 'untitled://1' },
+  ];
+  const collapsedHit = findVisiblePathRowIndex('C:/Users/me/proj/src/util/b.ts', collapsedDefault, listed);
+  assert(collapsedHit >= 0, 'collapsed tree still has a path row to scroll to');
+  assert(
+    collapsedDefault[collapsedHit]?.type === 'folder' && collapsedDefault[collapsedHit]?.name === 'proj',
+    'clicking a node does not require expanding hidden folders to scroll to the path',
+  );
+  const expandedHit = findVisiblePathRowIndex('C:/Users/me/proj/src/util/b.ts', revealed, listed);
+  assert(
+    revealed[expandedHit]?.type === 'file' && revealed[expandedHit]?.name === 'b.ts',
+    'expanded tree scrolls to the file row itself',
+  );
+  assert(displayFilePath('C:\\app\\src\\page.aspx') === 'C:/app/src/page.aspx', 'display path keeps the full file location');
 }
 
 /* -------------------- Quick Open ranking + diagram link selection -------------------- */
@@ -984,10 +1003,17 @@ section('Large workspace lazy-load guards');
   assert(store.includes('matchesFolder'), 'folder checkbox activates nested descendants, not only immediate children');
   assert(fs.existsSync(path.join(root, 'src/utils/fileTree.ts')), 'file tree helper module exists');
   assert(list.includes('expandedFolders'), 'file manager tracks expanded folders instead of starting fully open');
-  assert(list.includes('revealFoldersForFile'), 'file manager reveals ancestors for Quick Open / selection');
+  assert(list.includes('revealFoldersForFile'), 'file manager reveals ancestors for Quick Open');
+  assert(list.includes('if (!pendingRevealPath) return'), 'diagram node clicks do not auto-expand hidden folders');
+  assert(list.includes('findVisiblePathRowIndex'), 'file manager scrolls the list to the selected file path');
   assert(store.includes('openFile: async'), 'store has an atomic openFile action for Quick Open');
   assert(store.includes('pendingRevealPath'), 'store asks the sidebar to reveal an opened file');
   assert(diagram.includes('visibleNodes') && diagram.includes('visibleCodeEdges'), 'diagram culls offscreen nodes and edges');
+  assert(diagram.includes('parentChildEdgeCrossesView'), 'parent-child links stay visible when their curve crosses the viewport');
+  assert(
+    !diagram.includes('visibleNodeIds.has(edge.sourceId) || visibleNodeIds.has(edge.targetId)'),
+    'parent-child links are not dropped just because one node was culled',
+  );
   assert(
     diagram.includes('files.filter((f) => f.active && f.loaded)'),
     'diagram shows every fully loaded checked file',
@@ -1307,6 +1333,19 @@ section('Add files without dropping XSL, Vietnamese glyphs, quieter idle links')
   assert(diagram.includes("stroke: '#0369a1'"), 'idle include links use a darker sky');
   assert(diagram.includes("stroke: '#047857'"), 'idle resource links use a darker green');
   assert(diagram.includes("stroke: '#6d28d9'"), 'idle reference links use a darker violet');
+}
+
+section('Keep parent-child links, scroll to path, show file location');
+{
+  const diagram = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
+  const preview = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
+  const details = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/NodeDetailsPanel.tsx'), 'utf8');
+  assert(diagram.includes('parentChildEdgeCrossesView'), 'parent-child edges use viewport-crossing instead of endpoint culling');
+  assert(diagram.includes('vectorEffect="non-scaling-stroke"'), 'parent-child strokes stay visible while zooming');
+  assert(diagram.includes('displayFilePath(r.filePath)'), 'each file region shows the full path');
+  assert(diagram.includes('stickyY'), 'file path stays at the top of the visible file region');
+  assert(preview.includes('data-file-path="1"') && preview.includes('detailsFilePath'), 'Details header shows the file path');
+  assert(details.includes('displayFilePath(String(node.file'), 'node details include the file path');
 }
 
 runAsyncSuites()
