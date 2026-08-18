@@ -47,6 +47,12 @@ const App: React.FC = () => {
   }, [selectedNode]);
 
   useEffect(() => {
+    if (selectedFile && !selectedFile.active && !right.collapsed) {
+      right.setCollapsed(true);
+    }
+  }, [selectedFile?.active]);
+
+  useEffect(() => {
     localStorage.setItem(DETAILS_ZOOM_KEY, String(detailsZoom));
   }, [detailsZoom]);
 
@@ -141,14 +147,16 @@ const App: React.FC = () => {
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || t?.isContentEditable) {
         return;
       }
-      // Ctrl +/- zooms the diagram (owned by DiagramViewer) and the Details panel together.
-      const zoomIn = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
-      const zoomOut = e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract';
-      const zoomReset = e.key === '0' || e.code === 'Numpad0';
-      if (zoomIn || zoomOut || zoomReset) {
-        e.preventDefault();
-        setDetailsZoom((z) => (zoomReset ? 1 : clampDetailsZoom(z * (zoomIn ? 1.1 : 1 / 1.1))));
-        return;
+      // Ctrl+Shift +/- zooms the Details panel; Ctrl +/- zooms the diagram (handled by DiagramViewer).
+      if (e.shiftKey) {
+        const zoomIn = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
+        const zoomOut = e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract';
+        const zoomReset = e.key === '0' || e.code === 'Numpad0';
+        if (zoomIn || zoomOut || zoomReset) {
+          e.preventDefault();
+          setDetailsZoom((z) => (zoomReset ? 1 : clampDetailsZoom(z * (zoomIn ? 1.1 : 1 / 1.1))));
+          return;
+        }
       }
       switch (e.key.toLowerCase()) {
         case 'n':
@@ -293,7 +301,7 @@ const App: React.FC = () => {
               </span>
             </>
           )}
-          <span>v3.2.56</span>
+          <span>v3.2.57</span>
         </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}

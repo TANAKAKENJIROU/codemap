@@ -70,6 +70,25 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
     [setExpandedList],
   );
 
+  /** Merge new node IDs into the expand set without removing existing ones. */
+  const expandNewIds = useCallback(
+    (nodeIds: string[]) => {
+      setExpandedList((prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        const set = new Set(list);
+        let changed = false;
+        for (const id of nodeIds) {
+          if (!set.has(id)) {
+            set.add(id);
+            changed = true;
+          }
+        }
+        return changed ? Array.from(set) : list;
+      });
+    },
+    [setExpandedList],
+  );
+
   const collapseAll = useCallback(() => {
     setExpandedList([]);
   }, [setExpandedList]);
@@ -116,6 +135,7 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
     unhideNodes,
     expandNode,
     expandAll,
+    expandNewIds,
     collapseAll,
     clearHidden,
     expandAllRecursive,

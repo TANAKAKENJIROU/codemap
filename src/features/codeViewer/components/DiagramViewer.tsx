@@ -391,6 +391,7 @@ const DiagramViewer: React.FC = () => {
     isHidden,
     toggleNode,
     expandAll,
+    expandNewIds,
     collapseAll,
     clearHidden,
     expandNode,
@@ -491,22 +492,35 @@ const DiagramViewer: React.FC = () => {
     return map;
   }, [activePaths, structureMap]);
 
-  // Expand all when the checked file set changes; keep camera on ordinary save/reparse
+  const prevCheckedPaths = useRef<Set<string>>(new Set());
+
+  // Expand newly added files' nodes; leave existing expand/collapse state untouched on removal
   useEffect(() => {
     if (activeFiles.length === 0) {
       seededKey.current = '';
       cameraSeed.current = '';
+      prevCheckedPaths.current = new Set();
       return;
     }
+    const currentPaths = new Set(activePaths);
+    const newPaths = activePaths.filter((p) => !prevCheckedPaths.current.has(p));
+    prevCheckedPaths.current = currentPaths;
+
     const ids: string[] = [];
-    for (const root of prefixedRoots.values()) {
-      ids.push(...collectIds([root]));
+    if (newPaths.length > 0) {
+      for (const p of newPaths) {
+        const root = prefixedRoots.get(p);
+        if (root) ids.push(...collectIds([root]));
+      }
     }
-    if (!ids.length) return;
-    const expandKey = `${checkedPathsKey}::${ids.length}::${ids[0]}::${ids[ids.length - 1]}`;
-    if (seededKey.current !== expandKey) {
+    const expandKey = `${checkedPathsKey}::${ids.length}::${ids[0] ?? ''}::${ids[ids.length - 1] ?? ''}`;
+    if (seededKey.current !== expandKey && ids.length > 0) {
       seededKey.current = expandKey;
-      expandAll(ids);
+      if (prevCheckedPaths.current.size === newPaths.length) {
+        expandAll(ids);
+      } else {
+        expandNewIds(ids);
+      }
     }
     if (cameraSeed.current !== checkedPathsKey) {
       cameraSeed.current = checkedPathsKey;
@@ -752,7 +766,7 @@ const DiagramViewer: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
