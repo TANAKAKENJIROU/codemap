@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as iconv from 'iconv-lite';
 import { detectEncoding, decodeBytes, encodeText } from '../electron/encoding';
+import { isSupportedSourceFile } from '../electron/supportedFiles';
 import {
   analyzeCrossFileDependencies,
   resolvePathReference,
@@ -91,6 +92,17 @@ section('Encoding detect / roundtrip');
     const text = decodeBytes(new Uint8Array(buf), 'CP932');
     assert(text.includes('\u30d5\u30ea\u30fc'), '4204 aspx shows freegana');
   }
+
+  const vnUtf8 = Buffer.from('Xin ch\u00e0o th\u1ebf gi\u1edbi, Nguy\u1ec5n V\u0103n A', 'utf8');
+  assert(detectEncoding(new Uint8Array(vnUtf8)) === 'UTF-8', 'Vietnamese UTF-8 stays UTF-8');
+  assert(decodeBytes(new Uint8Array(vnUtf8), 'UTF-8').includes('Nguy\u1ec5n'), 'Vietnamese UTF-8 roundtrip');
+
+  const vn1258 = encodeText('Xin ch\u00e0o V\u0103n', 'Windows-1258');
+  assert(detectEncoding(new Uint8Array(vn1258)) === 'Windows-1258', 'Vietnamese Windows-1258 is auto-detected');
+  assert(decodeBytes(new Uint8Array(vn1258), 'Windows-1258').includes('ch\u00e0o'), 'Windows-1258 Vietnamese roundtrip');
+
+  const declaredVn = Buffer.from('<?xml version="1.0" encoding="windows-1258"?><a/>', 'utf8');
+  assert(detectEncoding(new Uint8Array(declaredVn)) === 'Windows-1258', 'declared windows-1258');
 }
 
 /* -------------------- Cross-file path links -------------------- */
@@ -455,6 +467,8 @@ section('Format detect + pretty print');
   assert(detectFormat(fs.readFileSync(path.join(fixtures, 'data.json'), 'utf8'), 'data.json') === 'json', 'detect json');
   assert(detectFormat(fs.readFileSync(path.join(fixtures, 'config.yaml'), 'utf8'), 'config.yaml') === 'yaml', 'detect yaml');
   assert(detectFormat(fs.readFileSync(path.join(fixtures, 'feed.xml'), 'utf8'), 'feed.xml') === 'xml', 'detect xml');
+  assert(detectFormat('<xsl:stylesheet version="1.0"/>', 'transform.xsl') === 'xml', 'detect xsl as xml');
+  assert(detectFormat('<xsl:transform version="1.0"/>', 'skin.xslt') === 'xml', 'detect xslt as xml');
   assert(detectFormat(fs.readFileSync(path.join(fixtures, 'data.csv'), 'utf8'), 'data.csv') === 'csv', 'detect csv');
   assert(detectFormat(fs.readFileSync(path.join(fixtures, 'script.js'), 'utf8'), 'script.js') === 'code' || detectFormat('function a(){}', 'script.js') === 'code' || ['js','ts','code'].includes(detectFormat('function a(){}', 'a.js') as string), 'detect js/code');
   assert(detectFormat('<!DOCTYPE html><html><body><div>x</div></body></html>', 'page.html') === 'html', 'detect html by ext');
@@ -1263,6 +1277,36 @@ section('ASPX fixture extract');
   } else {
     assert(true, 'aspx fixture skipped (missing)');
   }
+}
+
+section('Add files without dropping XSL, Vietnamese glyphs, quieter idle links');
+{
+  assert(isSupportedSourceFile('transform.xsl'), 'folder scan keeps .xsl files');
+  assert(isSupportedSourceFile('skin.xslt'), 'folder scan keeps .xslt files');
+  assert(isSupportedSourceFile('web.config'), 'folder scan keeps .config files');
+  assert(isSupportedSourceFile('Site.master'), 'folder scan keeps .master files');
+  const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+  const list = fs.readFileSync(path.join(root, 'src/components/FileManager.tsx'), 'utf8');
+  const diagram = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'src/styles/globals.css'), 'utf8');
+  const selector = fs.readFileSync(path.join(root, 'src/components/EncodingSelector.tsx'), 'utf8');
+  assert(main.includes("'openFile', 'multiSelections'"), 'file dialog allows selecting multiple files');
+  assert(main.includes('FILE_DIALOG_FILTERS'), 'file dialog uses the shared supported-extension list');
+  assert(list.includes('for (const filePath of result.filePaths)'), 'Add File imports every selected path, not only the first');
+  const xsl = extractCodeStructure(
+    '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><root/></xsl:template></xsl:stylesheet>\n',
+    'C:/app/transform.xsl',
+    'xml',
+  );
+  assert(xsl[0]?.type === 'file', 'xsl file root');
+  assert(detectExtractLanguage('transform.xsl', detectFormat('', 'transform.xsl')) === 'xml', 'xsl uses the XML extractor');
+  assert(detectFormat('', 'web.config') === 'xml', 'web.config is treated as XML');
+  assert(css.includes('"Noto Sans"') && css.includes('vietnamese-400'), 'UI font stack prefers Noto Sans so Vietnamese glyphs render');
+  assert(selector.includes('Windows-1258'), 'encoding dropdown includes Vietnamese Windows-1258');
+  assert(diagram.includes("stroke: '#b45309'"), 'idle call links use a darker amber');
+  assert(diagram.includes("stroke: '#0369a1'"), 'idle include links use a darker sky');
+  assert(diagram.includes("stroke: '#047857'"), 'idle resource links use a darker green');
+  assert(diagram.includes("stroke: '#6d28d9'"), 'idle reference links use a darker violet');
 }
 
 runAsyncSuites()

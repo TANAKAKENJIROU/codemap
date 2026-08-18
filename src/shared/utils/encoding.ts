@@ -1,9 +1,9 @@
 /**
  * Renderer-side helpers (labels + fallback decode).
- * Primary decode happens in Electron main via iconv-lite (CP932/Shift_JIS).
+ * Primary decode happens in Electron main via iconv-lite (CP932/Shift_JIS/Windows-1258).
  * Detection heuristics mirror electron/encoding.ts so offline fallbacks match.
  */
-export type Encoding = 'UTF-8' | 'Shift_JIS' | 'UTF-16' | 'CP932';
+export type Encoding = 'UTF-8' | 'Shift_JIS' | 'UTF-16' | 'CP932' | 'Windows-1258';
 
 function countReplacementChars(text: string): number {
   let n = 0;
@@ -13,18 +13,37 @@ function countReplacementChars(text: string): number {
   return n;
 }
 
-function scoreReadableText(text: string): number {
-  let score = 0;
+function isVietnameseChar(c: number): boolean {
+  if (c >= 0x1ea0 && c <= 0x1ef9) return true;
+  if (c === 0x0102 || c === 0x0103 || c === 0x0110 || c === 0x0111) return true;
+  if (c === 0x01a0 || c === 0x01a1 || c === 0x01af || c === 0x01b0) return true;
+  if (c === 0x0300 || c === 0x0301 || c === 0x0303 || c === 0x0309 || c === 0x0323) return true;
+  if (c >= 0x00c0 && c <= 0x00c5) return true;
+  if (c >= 0x00c8 && c <= 0x00cf) return true;
+  if (c >= 0x00d2 && c <= 0x00d5) return true;
+  if (c >= 0x00d9 && c <= 0x00dd) return true;
+  if (c >= 0x00e0 && c <= 0x00e5) return true;
+  if (c >= 0x00e8 && c <= 0x00ef) return true;
+  if (c >= 0x00f2 && c <= 0x00f5) return true;
+  if (c >= 0x00f9 && c <= 0x00fd) return true;
+  return false;
+}
+
+function scoreReadableText(text: string): { total: number; jp: number; vn: number } {
+  let jp = 0;
+  let vn = 0;
+  let extra = 0;
   const sample = text.length > 8000 ? text.slice(0, 8000) : text;
   for (let i = 0; i < sample.length; i++) {
     const c = sample.charCodeAt(i);
-    if (c === 0xfffd) score -= 8;
-    else if (c >= 0x3040 && c <= 0x30ff) score += 4;
-    else if (c >= 0xff66 && c <= 0xff9f) score += 3;
-    else if (c >= 0x3400 && c <= 0x9fff) score += 2;
-    else if (c >= 0x00c0 && c <= 0x024f) score += 1;
+    if (c === 0xfffd) extra -= 8;
+    else if (c >= 0x3040 && c <= 0x30ff) jp += 4;
+    else if (c >= 0xff66 && c <= 0xff9f) jp += 3;
+    else if (c >= 0x3400 && c <= 0x9fff) jp += 2;
+    else if (isVietnameseChar(c)) vn += 4;
+    else if (c >= 0x00c0 && c <= 0x024f) extra += 1;
   }
-  return score;
+  return { total: jp + vn + extra, jp, vn };
 }
 
 function isWellFormedUtf8(bytes: Uint8Array): boolean {
@@ -49,6 +68,17 @@ function isWellFormedUtf8(bytes: Uint8Array): boolean {
   return true;
 }
 
+function decoderLabel(encoding: Encoding, bytes: Uint8Array): string {
+  if (encoding === 'UTF-16') {
+    const little = bytes[0] === 0xff && bytes[1] === 0xfe;
+    const big = bytes[0] === 0xfe && bytes[1] === 0xff;
+    return little || !big ? 'utf-16le' : 'utf-16be';
+  }
+  if (encoding === 'Shift_JIS' || encoding === 'CP932') return 'shift_jis';
+  if (encoding === 'Windows-1258') return 'windows-1258';
+  return 'utf-8';
+}
+
 export function detectEncoding(bytes: Uint8Array): Encoding {
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return 'UTF-8';
   if (bytes.length >= 2) {
@@ -62,6 +92,9 @@ export function detectEncoding(bytes: Uint8Array): Encoding {
     const v = m[1].toLowerCase().replace(/[^a-z0-9]/g, '');
     if (v.includes('utf8')) return 'UTF-8';
     if (v.includes('utf16')) return 'UTF-16';
+    if (v.includes('1258') || v.includes('windows1258') || v.includes('cp1258') || v === 'viscii') {
+      return 'Windows-1258';
+    }
     if (v.includes('shiftjis') || v.includes('sjis') || v.includes('cp932') || v.includes('ms932')) return 'CP932';
   }
 
@@ -69,31 +102,25 @@ export function detectEncoding(bytes: Uint8Array): Encoding {
   const utf8Repl = countReplacementChars(utf8Text);
   const utf8Ok = isWellFormedUtf8(bytes) && utf8Repl === 0;
   const utf8Score = scoreReadableText(utf8Text);
+  const cpScore = scoreReadableText(decodeBytes(bytes, 'CP932'));
+  const vnScore = scoreReadableText(decodeBytes(bytes, 'Windows-1258'));
 
-  if (!utf8Ok || utf8Repl > 0) {
-    const cpText = decodeBytes(bytes, 'CP932');
-    if (scoreReadableText(cpText) > utf8Score + 2) return 'CP932';
-  } else {
-    const cpText = decodeBytes(bytes, 'CP932');
-    const cpScore = scoreReadableText(cpText);
-    if (cpScore >= 8 && cpScore > utf8Score * 2 + 4) return 'CP932';
+  if (utf8Ok) {
+    if (utf8Score.vn >= 2) return 'UTF-8';
+    if (cpScore.jp >= 8 && cpScore.jp > utf8Score.jp * 2 + 4 && utf8Score.vn === 0) return 'CP932';
+    return 'UTF-8';
   }
 
+  if (vnScore.vn >= 2 && vnScore.vn >= cpScore.jp) return 'Windows-1258';
+  if (cpScore.jp >= 8 && cpScore.jp > vnScore.vn * 2) return 'CP932';
+  if (vnScore.total > utf8Score.total + 2 && vnScore.total >= cpScore.total) return 'Windows-1258';
+  if (cpScore.total > utf8Score.total + 2) return 'CP932';
   return 'UTF-8';
 }
 
 export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
   try {
-    if (encoding === 'UTF-16') {
-      const little = bytes[0] === 0xff && bytes[1] === 0xfe;
-      const big = bytes[0] === 0xfe && bytes[1] === 0xff;
-      return new TextDecoder(little || !big ? 'utf-16le' : 'utf-16be').decode(bytes);
-    }
-    if (encoding === 'Shift_JIS' || encoding === 'CP932') {
-      // Browser TextDecoder shift_jis ? CP932 for most Japanese text files
-      return new TextDecoder('shift_jis').decode(bytes);
-    }
-    return new TextDecoder('utf-8').decode(bytes);
+    return new TextDecoder(decoderLabel(encoding, bytes)).decode(bytes);
   } catch {
     return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   }
@@ -105,6 +132,7 @@ export function getEncodingLabel(encoding: Encoding): string {
     Shift_JIS: 'Shift_JIS (Japanese)',
     'UTF-16': 'UTF-16',
     CP932: 'CP932 (Windows Japanese)',
+    'Windows-1258': 'Windows-1258 (Vietnamese)',
   };
   return labels[encoding];
 }

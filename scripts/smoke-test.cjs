@@ -32,18 +32,37 @@ function countReplChars(text) {
   return (text.match(/\uFFFD/g) || []).length;
 }
 
+function isVietnameseChar(c) {
+  if (c >= 0x1ea0 && c <= 0x1ef9) return true;
+  if (c === 0x0102 || c === 0x0103 || c === 0x0110 || c === 0x0111) return true;
+  if (c === 0x01a0 || c === 0x01a1 || c === 0x01af || c === 0x01b0) return true;
+  if (c === 0x0300 || c === 0x0301 || c === 0x0303 || c === 0x0309 || c === 0x0323) return true;
+  if (c >= 0x00c0 && c <= 0x00c5) return true;
+  if (c >= 0x00c8 && c <= 0x00cf) return true;
+  if (c >= 0x00d2 && c <= 0x00d5) return true;
+  if (c >= 0x00d9 && c <= 0x00dd) return true;
+  if (c >= 0x00e0 && c <= 0x00e5) return true;
+  if (c >= 0x00e8 && c <= 0x00ef) return true;
+  if (c >= 0x00f2 && c <= 0x00f5) return true;
+  if (c >= 0x00f9 && c <= 0x00fd) return true;
+  return false;
+}
+
 function scoreReadable(text) {
-  let score = 0;
+  let jp = 0;
+  let vn = 0;
+  let extra = 0;
   const sample = text.length > 8000 ? text.slice(0, 8000) : text;
   for (let i = 0; i < sample.length; i++) {
     const c = sample.charCodeAt(i);
-    if (c === 0xfffd) score -= 8;
-    else if (c >= 0x3040 && c <= 0x30ff) score += 4;
-    else if (c >= 0xff66 && c <= 0xff9f) score += 3;
-    else if (c >= 0x3400 && c <= 0x9fff) score += 2;
-    else if (c >= 0x00c0 && c <= 0x024f) score += 1;
+    if (c === 0xfffd) extra -= 8;
+    else if (c >= 0x3040 && c <= 0x30ff) jp += 4;
+    else if (c >= 0xff66 && c <= 0xff9f) jp += 3;
+    else if (c >= 0x3400 && c <= 0x9fff) jp += 2;
+    else if (isVietnameseChar(c)) vn += 4;
+    else if (c >= 0x00c0 && c <= 0x024f) extra += 1;
   }
-  return score;
+  return { total: jp + vn + extra, jp, vn };
 }
 
 function isWellFormedUtf8(bytes) {
@@ -81,6 +100,9 @@ function detectEncoding(bytes, filePathHint = '') {
     const v = decl[1].toLowerCase().replace(/[^a-z0-9]/g, '');
     if (v.includes('utf8')) return 'UTF-8';
     if (v.includes('utf16')) return 'UTF-16';
+    if (v.includes('1258') || v.includes('windows1258') || v.includes('cp1258') || v === 'viscii') {
+      return 'Windows-1258';
+    }
     if (
       v.includes('shiftjis') ||
       v.includes('sjis') ||
@@ -97,14 +119,17 @@ function detectEncoding(bytes, filePathHint = '') {
   const utf8Repl = countReplChars(utf8Text);
   const utf8Ok = isWellFormedUtf8(bytes) && utf8Repl === 0;
   const utf8Score = scoreReadable(utf8Text);
-  if (!utf8Ok || utf8Repl > 0) {
-    const cpText = iconv.decode(Buffer.from(bytes), 'cp932');
-    if (scoreReadable(cpText) > utf8Score + 2) return 'CP932';
-  } else {
-    const cpText = iconv.decode(Buffer.from(bytes), 'cp932');
-    const cpScore = scoreReadable(cpText);
-    if (cpScore >= 8 && cpScore > utf8Score * 2 + 4) return 'CP932';
+  const cpScore = scoreReadable(iconv.decode(Buffer.from(bytes), 'cp932'));
+  const vnScore = scoreReadable(iconv.decode(Buffer.from(bytes), 'win1258'));
+  if (utf8Ok) {
+    if (utf8Score.vn >= 2) return 'UTF-8';
+    if (cpScore.jp >= 8 && cpScore.jp > utf8Score.jp * 2 + 4 && utf8Score.vn === 0) return 'CP932';
+    return 'UTF-8';
   }
+  if (vnScore.vn >= 2 && vnScore.vn >= cpScore.jp) return 'Windows-1258';
+  if (cpScore.jp >= 8 && cpScore.jp > vnScore.vn * 2) return 'CP932';
+  if (vnScore.total > utf8Score.total + 2 && vnScore.total >= cpScore.total) return 'Windows-1258';
+  if (cpScore.total > utf8Score.total + 2) return 'CP932';
   return 'UTF-8';
 }
 
@@ -113,7 +138,7 @@ function detectFormat(content, filePath = '') {
   if (['js', 'jsx', 'ts', 'tsx', 'py', 'cs', 'aspx'].includes(ext)) return 'code';
   if (ext === 'json') return 'json';
   if (['yml', 'yaml'].includes(ext)) return 'yaml';
-  if (['xml', 'html'].includes(ext)) return 'xml';
+  if (['xml', 'xsl', 'xslt', 'html'].includes(ext)) return 'xml';
   if (['csv', 'tsv'].includes(ext)) return 'csv';
   if (['mmd', 'mermaid'].includes(ext)) return 'mermaid';
   const trimmed = content.trim();
@@ -218,6 +243,23 @@ async function main() {
   {
     const declared = Buffer.from('<?xml version="1.0" encoding="Shift_JIS"?><root/>', 'utf8');
     assert(detectEncoding(new Uint8Array(declared), 'x.xml') === 'CP932', 'declared Shift_JIS -> CP932');
+  }
+  {
+    const vnUtf8 = 'Xin ch\u00e0o th\u1ebf gi\u1edbi, Nguy\u1ec5n V\u0103n A';
+    const utf8 = Buffer.from(vnUtf8, 'utf8');
+    assert(detectEncoding(new Uint8Array(utf8), 'vn.txt') === 'UTF-8', 'Vietnamese UTF-8 stays UTF-8');
+    const decoded = iconv.decode(utf8, 'utf8');
+    assert(decoded.includes('Nguy\u1ec5n') && decoded.includes('ch\u00e0o'), 'Vietnamese UTF-8 displays correctly');
+    const vnLegacy = 'Xin ch\u00e0o V\u0103n';
+    const win1258 = iconv.encode(vnLegacy, 'win1258');
+    const enc = detectEncoding(new Uint8Array(win1258), 'vn-1258.txt');
+    assert(enc === 'Windows-1258', `Vietnamese Windows-1258 detected (got ${enc})`);
+    const text1258 = iconv.decode(win1258, 'win1258');
+    assert(text1258.includes('ch\u00e0o') && text1258.includes('V\u0103n'), 'Windows-1258 Vietnamese displays correctly');
+  }
+  {
+    const got = detectFormat('<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"/>', 'style.xsl');
+    assert(got === 'xml', `style.xsl -> xml (got ${got})`);
   }
 
   console.log(`\n=== Result: ${passed} passed, ${failed} failed ===\n`);

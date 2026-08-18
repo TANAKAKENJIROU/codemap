@@ -59,7 +59,19 @@ export function detectExtractLanguage(filePath: string, formatHint?: string): Ex
   if (p.endsWith('.java')) return 'java';
   if (p.endsWith('.html') || p.endsWith('.htm')) return 'html';
   if (p.endsWith('.css')) return 'css';
-  if (p.endsWith('.xml') || p.endsWith('.config') || p.endsWith('.xsd')) return 'xml';
+  if (
+    p.endsWith('.xml') ||
+    p.endsWith('.xsl') ||
+    p.endsWith('.xslt') ||
+    p.endsWith('.xsd') ||
+    p.endsWith('.dtd') ||
+    p.endsWith('.config') ||
+    p.endsWith('.resx') ||
+    p.endsWith('.wsdl') ||
+    p.endsWith('.sitemap')
+  ) {
+    return 'xml';
+  }
   if (p.endsWith('.ts') || p.endsWith('.tsx')) return 'typescript';
   if (p.endsWith('.js') || p.endsWith('.jsx') || p.endsWith('.mjs') || p.endsWith('.cjs')) return 'javascript';
   return 'javascript';

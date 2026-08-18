@@ -53,7 +53,17 @@ function detectLanguage(filePath: string, format?: string, blockLang?: string): 
   if (path.endsWith('.html') || path.endsWith('.htm')) return 'markup';
   if (path.endsWith('.css')) return 'css';
   if (path.endsWith('.json')) return 'json';
-  if (path.endsWith('.xml') || path.endsWith('.config') || path.endsWith('.xsd')) return 'markup';
+  if (
+    path.endsWith('.xml') ||
+    path.endsWith('.xsl') ||
+    path.endsWith('.xslt') ||
+    path.endsWith('.xsd') ||
+    path.endsWith('.config') ||
+    path.endsWith('.resx') ||
+    path.endsWith('.wsdl')
+  ) {
+    return 'markup';
+  }
   if (path.endsWith('.yaml') || path.endsWith('.yml')) return 'yaml';
   return 'text';
 }

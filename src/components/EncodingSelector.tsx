@@ -9,7 +9,7 @@ interface Props {
   disabled?: boolean;
 }
 
-const ENCODINGS: Encoding[] = ['UTF-8', 'Shift_JIS', 'UTF-16', 'CP932'];
+const ENCODINGS: Encoding[] = ['UTF-8', 'UTF-16', 'Windows-1258', 'CP932', 'Shift_JIS'];
 
 const EncodingSelector: React.FC<Props> = ({
   value,

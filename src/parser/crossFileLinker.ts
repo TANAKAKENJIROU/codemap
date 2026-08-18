@@ -64,6 +64,9 @@ const FILE_EXTS = [
   '.htm',
   '.css',
   '.xml',
+  '.xsl',
+  '.xslt',
+  '.xsd',
   '.json',
   '.config',
   '.png',
@@ -240,7 +243,7 @@ function collectPathRefs(
     { re: /#\s*INCLUDE\s+(?:VIRTUAL|FILE)\s*=\s*["']([^"']+)["']/gi, kind: 'include' },
     { re: /<!--\s*#\s*INCLUDE\s+(?:VIRTUAL|FILE)\s*=\s*["']([^"']+)["']\s*-->/gi, kind: 'include' },
     {
-      re: /\b(?:src|Src|href|data)\s*=\s*["']([^"']+\.(?:js|mjs|cjs|ts|tsx|jsx|css|png|jpe?g|gif|svg|ico|woff2?|html?|xml)(?:\?[^"']*)?)["']/gi,
+      re: /\b(?:src|Src|href|data)\s*=\s*["']([^"']+\.(?:js|mjs|cjs|ts|tsx|jsx|css|png|jpe?g|gif|svg|ico|woff2?|html?|xml|xsl|xslt)(?:\?[^"']*)?)["']/gi,
       kind: 'resource',
     },
     {

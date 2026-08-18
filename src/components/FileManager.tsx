@@ -6,7 +6,7 @@ import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import { buildExplorerTree, flattenTree, revealFoldersForFile } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.54';
+const APP_VERSION = '3.2.55';
 const EXPANDED_FOLDERS_KEY = 'codemap-expanded-folders';
 /** Compact VS Code-style rows: one line per folder/file. */
 const FILE_ROW_HEIGHT = 24;
@@ -85,11 +85,13 @@ const FileManager: React.FC = () => {
     try {
       const result = await api.openFileDialog();
       if (result?.success && result.filePaths?.length) {
-        const path = result.filePaths[0];
-        const fileResult = await api.readFileEncoded(path);
-        if (fileResult?.success && fileResult.content != null) {
-          await addFile(path, fileResult.content, (fileResult.encoding as Encoding) || 'UTF-8');
+        for (const filePath of result.filePaths) {
+          const fileResult = await api.readFileEncoded(filePath);
+          if (fileResult?.success && fileResult.content != null) {
+            await addFile(filePath, fileResult.content, (fileResult.encoding as Encoding) || 'UTF-8');
+          }
         }
+        void persistSession();
       }
     } finally {
       setLoading(false);

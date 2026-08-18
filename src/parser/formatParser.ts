@@ -75,7 +75,7 @@ export function detectFormat(content: string, filePath = ''): DataFormat {
   if (['html', 'htm'].includes(ext)) return 'html';
   if (ext === 'json') return 'json';
   if (['yml', 'yaml'].includes(ext)) return 'yaml';
-  if (ext === 'xml') return 'xml';
+  if (['xml', 'xsl', 'xslt', 'xsd', 'dtd', 'resx', 'wsdl', 'config', 'sitemap'].includes(ext)) return 'xml';
   if (['csv', 'tsv'].includes(ext)) return 'csv';
   if (['mmd', 'mermaid'].includes(ext)) return 'mermaid';
 

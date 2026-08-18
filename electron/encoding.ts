@@ -1,6 +1,6 @@
 import * as iconv from 'iconv-lite';
 
-export type Encoding = 'UTF-8' | 'Shift_JIS' | 'UTF-16' | 'CP932';
+export type Encoding = 'UTF-8' | 'Shift_JIS' | 'UTF-16' | 'CP932' | 'Windows-1258';
 
 function countReplacementChars(text: string): number {
   let n = 0;
@@ -10,19 +10,38 @@ function countReplacementChars(text: string): number {
   return n;
 }
 
-/** Prefer kana/CJK density; penalize replacement chars (mojibake). */
-function scoreReadableText(text: string): number {
-  let score = 0;
+function isVietnameseChar(c: number): boolean {
+  if (c >= 0x1ea0 && c <= 0x1ef9) return true;
+  if (c === 0x0102 || c === 0x0103 || c === 0x0110 || c === 0x0111) return true;
+  if (c === 0x01a0 || c === 0x01a1 || c === 0x01af || c === 0x01b0) return true;
+  if (c === 0x0300 || c === 0x0301 || c === 0x0303 || c === 0x0309 || c === 0x0323) return true;
+  if (c >= 0x00c0 && c <= 0x00c5) return true;
+  if (c >= 0x00c8 && c <= 0x00cf) return true;
+  if (c >= 0x00d2 && c <= 0x00d5) return true;
+  if (c >= 0x00d9 && c <= 0x00dd) return true;
+  if (c >= 0x00e0 && c <= 0x00e5) return true;
+  if (c >= 0x00e8 && c <= 0x00ef) return true;
+  if (c >= 0x00f2 && c <= 0x00f5) return true;
+  if (c >= 0x00f9 && c <= 0x00fd) return true;
+  return false;
+}
+
+/** Prefer kana/CJK or Vietnamese diacritics; penalize replacement chars (mojibake). */
+function scoreReadableText(text: string): { total: number; jp: number; vn: number } {
+  let jp = 0;
+  let vn = 0;
+  let extra = 0;
   const sample = text.length > 8000 ? text.slice(0, 8000) : text;
   for (let i = 0; i < sample.length; i++) {
     const c = sample.charCodeAt(i);
-    if (c === 0xfffd) score -= 8;
-    else if (c >= 0x3040 && c <= 0x30ff) score += 4; // hiragana/katakana
-    else if (c >= 0xff66 && c <= 0xff9f) score += 3; // halfwidth kana
-    else if (c >= 0x3400 && c <= 0x9fff) score += 2; // CJK
-    else if (c >= 0x00c0 && c <= 0x024f) score += 1; // Latin extended (VN accents etc.)
+    if (c === 0xfffd) extra -= 8;
+    else if (c >= 0x3040 && c <= 0x30ff) jp += 4;
+    else if (c >= 0xff66 && c <= 0xff9f) jp += 3;
+    else if (c >= 0x3400 && c <= 0x9fff) jp += 2;
+    else if (isVietnameseChar(c)) vn += 4;
+    else if (c >= 0x00c0 && c <= 0x024f) extra += 1;
   }
-  return score;
+  return { total: jp + vn + extra, jp, vn };
 }
 
 /** Strict UTF-8 structural check (rejects lone SJIS lead bytes). */
@@ -48,6 +67,14 @@ function isWellFormedUtf8(bytes: Uint8Array): boolean {
   return true;
 }
 
+function iconvName(encoding: Encoding): string {
+  if (encoding === 'UTF-16') return 'utf16-le';
+  if (encoding === 'Shift_JIS') return 'shift_jis';
+  if (encoding === 'CP932') return 'cp932';
+  if (encoding === 'Windows-1258') return 'win1258';
+  return 'utf8';
+}
+
 /** Declared charset in XML / HTML / ASPX meta / page directive */
 export function detectDeclaredEncoding(bytes: Uint8Array): Encoding | null {
   const head = Buffer.from(bytes.slice(0, Math.min(bytes.length, 4096))).toString('latin1');
@@ -58,17 +85,20 @@ export function detectDeclaredEncoding(bytes: Uint8Array): Encoding | null {
   const v = m[1].toLowerCase().replace(/[^a-z0-9]/g, '');
   if (v.includes('utf8')) return 'UTF-8';
   if (v.includes('utf16')) return 'UTF-16';
+  if (v.includes('1258') || v.includes('windows1258') || v.includes('cp1258') || v === 'viscii') {
+    return 'Windows-1258';
+  }
   if (v.includes('shiftjis') || v.includes('sjis') || v.includes('csshiftjis') || v.includes('windows31j')) return 'CP932';
   if (v.includes('cp932') || v.includes('ms932') || v.includes('windows932')) return 'CP932';
   return null;
 }
 
 /**
- * Encoding policy:
+ * Encoding policy (VS Code-like):
  * 1) BOM
  * 2) charset/encoding declared in file header
- * 3) heuristic: if UTF-8 is ill-formed / full of ?, prefer CP932 when Japanese reads cleanly
- * 4) otherwise UTF-8 (user can override via dropdown)
+ * 3) well-formed UTF-8 stays UTF-8, including Vietnamese
+ * 4) otherwise pick CP932 (Japanese) or Windows-1258 (Vietnamese)
  */
 export function detectEncoding(bytes: Uint8Array, _filePathHint = ''): Encoding {
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
@@ -86,18 +116,19 @@ export function detectEncoding(bytes: Uint8Array, _filePathHint = ''): Encoding 
   const utf8Repl = countReplacementChars(utf8Text);
   const utf8Ok = isWellFormedUtf8(bytes) && utf8Repl === 0;
   const utf8Score = scoreReadableText(utf8Text);
+  const cpScore = scoreReadableText(decodeBytes(bytes, 'CP932'));
+  const vnScore = scoreReadableText(decodeBytes(bytes, 'Windows-1258'));
 
-  if (!utf8Ok || utf8Repl > 0) {
-    const cpText = decodeBytes(bytes, 'CP932');
-    const cpScore = scoreReadableText(cpText);
-    if (cpScore > utf8Score + 2) return 'CP932';
-  } else {
-    // Rare: valid UTF-8 byte-wise but still mojibake vs CP932 Japanese body
-    const cpText = decodeBytes(bytes, 'CP932');
-    const cpScore = scoreReadableText(cpText);
-    if (cpScore >= 8 && cpScore > utf8Score * 2 + 4) return 'CP932';
+  if (utf8Ok) {
+    if (utf8Score.vn >= 2) return 'UTF-8';
+    if (cpScore.jp >= 8 && cpScore.jp > utf8Score.jp * 2 + 4 && utf8Score.vn === 0) return 'CP932';
+    return 'UTF-8';
   }
 
+  if (vnScore.vn >= 2 && vnScore.vn >= cpScore.jp) return 'Windows-1258';
+  if (cpScore.jp >= 8 && cpScore.jp > vnScore.vn * 2) return 'CP932';
+  if (vnScore.total > utf8Score.total + 2 && vnScore.total >= cpScore.total) return 'Windows-1258';
+  if (cpScore.total > utf8Score.total + 2) return 'CP932';
   return 'UTF-8';
 }
 
@@ -109,13 +140,7 @@ export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
       const big = bytes[0] === 0xfe && bytes[1] === 0xff;
       return iconv.decode(buf, little || !big ? 'utf16-le' : 'utf16-be');
     }
-    if (encoding === 'Shift_JIS') {
-      return iconv.decode(buf, 'shift_jis');
-    }
-    if (encoding === 'CP932') {
-      return iconv.decode(buf, 'cp932');
-    }
-    return iconv.decode(buf, 'utf8');
+    return iconv.decode(buf, iconvName(encoding));
   } catch (err) {
     console.warn(`Decoding with ${encoding} failed, fallback UTF-8:`, err);
     try {
@@ -128,9 +153,7 @@ export function decodeBytes(bytes: Uint8Array, encoding: Encoding): string {
 
 export function encodeText(content: string, encoding: Encoding): Buffer {
   if (encoding === 'UTF-16') return iconv.encode(content, 'utf16-le');
-  if (encoding === 'Shift_JIS') return iconv.encode(content, 'shift_jis');
-  if (encoding === 'CP932') return iconv.encode(content, 'cp932');
-  return Buffer.from(content, 'utf8');
+  return iconv.encode(content, iconvName(encoding));
 }
 
 export function detectAndDecode(buffer: ArrayBuffer | Uint8Array, filePathHint = ''): {

@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, Menu, Tray, nativeImage } from 'el
 import * as path from 'path';
 import * as fs from 'fs';
 import { detectEncoding, decodeBytes, encodeText, Encoding } from './encoding';
+import { FILE_DIALOG_FILTERS, isSupportedSourceFile } from './supportedFiles';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -298,20 +299,8 @@ ipcMain.handle('read-directory', async (_event, dirPath: string) => {
 
 ipcMain.handle('open-file-dialog', async () => {
   const result = await dialog.showOpenDialog({
-    properties: ['openFile'],
-    filters: [
-      {
-        name: 'All Supported',
-        extensions: [
-          'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'java', 'cs', 'aspx', 'ascx',
-          'json', 'yml', 'yaml', 'xml', 'csv', 'mmd', 'html', 'htm', 'css', 'txt',
-        ],
-      },
-      { name: 'Code', extensions: ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'java', 'cs', 'aspx'] },
-      { name: 'Web', extensions: ['html', 'htm', 'css', 'js', 'ts'] },
-      { name: 'Data', extensions: ['json', 'yml', 'yaml', 'xml', 'csv'] },
-      { name: 'All Files', extensions: ['*'] },
-    ],
+    properties: ['openFile', 'multiSelections'],
+    filters: FILE_DIALOG_FILTERS,
   });
   if (result.canceled) return { success: false, error: 'canceled' };
   return { success: true, filePaths: result.filePaths };
@@ -320,10 +309,7 @@ ipcMain.handle('open-file-dialog', async () => {
 ipcMain.handle('save-file-dialog', async (_event, defaultName?: string) => {
   const result = await dialog.showSaveDialog({
     defaultPath: defaultName || 'untitled.txt',
-    filters: [
-      { name: 'All Supported', extensions: ['txt', 'json', 'js', 'ts', 'py', 'java', 'cs', 'aspx', 'html', 'css', 'xml', 'yaml'] },
-      { name: 'All Files', extensions: ['*'] },
-    ],
+    filters: FILE_DIALOG_FILTERS,
   });
   if (result.canceled || !result.filePath) return { success: false, error: 'canceled' };
   return { success: true, filePath: result.filePath };
@@ -338,10 +324,6 @@ ipcMain.handle('open-folder-dialog', async () => {
 });
 
 ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
-  const codeExts = new Set([
-    '.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs', '.py', '.java', '.cs', '.aspx', '.ascx',
-    '.json', '.yml', '.yaml', '.xml', '.csv', '.mmd', '.html', '.htm', '.css', '.txt', '.asp',
-  ]);
   const results: { path: string; content: string; encoding: string }[] = [];
   const walk = (dir: string) => {
     try {
@@ -352,7 +334,7 @@ ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
           if (!e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== 'dist' && e.name !== 'build') {
             walk(full);
           }
-        } else if (codeExts.has(path.extname(e.name).toLowerCase())) {
+        } else if (isSupportedSourceFile(e.name)) {
           try {
             const buffer = fs.readFileSync(full);
             const bytes = new Uint8Array(buffer);
@@ -372,10 +354,6 @@ ipcMain.handle('scan-folder', async (_event, folderPath: string) => {
  * The renderer loads bytes only when a file enters the selected diagram scope.
  */
 ipcMain.handle('scan-folder-metadata', async (_event, folderPath: string) => {
-  const codeExts = new Set([
-    '.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs', '.py', '.java', '.cs', '.aspx', '.ascx',
-    '.json', '.yml', '.yaml', '.xml', '.csv', '.mmd', '.html', '.htm', '.css', '.txt', '.asp',
-  ]);
   const results: { path: string; size: number; modified: number }[] = [];
   const skipDirs = new Set(['node_modules', 'dist', 'build', '.git']);
 
@@ -393,7 +371,7 @@ ipcMain.handle('scan-folder-metadata', async (_event, folderPath: string) => {
           if (!entry.name.startsWith('.') && !skipDirs.has(entry.name)) await walk(full);
           return;
         }
-        if (!codeExts.has(path.extname(entry.name).toLowerCase())) return;
+        if (!isSupportedSourceFile(entry.name)) return;
         try {
           const stat = await fs.promises.stat(full);
           results.push({ path: full, size: stat.size, modified: stat.mtimeMs });

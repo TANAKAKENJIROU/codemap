@@ -144,15 +144,15 @@ function linkVisual(kind: DependencyKind): {
 } {
   switch (kind) {
     case 'call':
-      return { stroke: '#fbbf24', width: 1.4, dash: '4 5', marker: 'url(#arrow-call)', fill: '#fde68a', opacity: 0.85 };
+      return { stroke: '#b45309', width: 1.4, dash: '4 5', marker: 'url(#arrow-call)', fill: '#d97706', opacity: 0.8 };
     case 'include':
-      return { stroke: '#38bdf8', width: 2, dash: '6 4', marker: 'url(#arrow-include)', fill: '#7dd3fc', opacity: 0.95 };
+      return { stroke: '#0369a1', width: 2, dash: '6 4', marker: 'url(#arrow-include)', fill: '#0284c7', opacity: 0.85 };
     case 'resource':
-      return { stroke: '#34d399', width: 1.8, dash: '5 4', marker: 'url(#arrow-resource)', fill: '#6ee7b7', opacity: 0.95 };
+      return { stroke: '#047857', width: 1.8, dash: '5 4', marker: 'url(#arrow-resource)', fill: '#059669', opacity: 0.85 };
     case 'reference':
-      return { stroke: '#c084fc', width: 2, dash: '6 4', marker: 'url(#arrow-ref)', fill: '#e9d5ff', opacity: 0.95 };
+      return { stroke: '#6d28d9', width: 2, dash: '6 4', marker: 'url(#arrow-ref)', fill: '#7c3aed', opacity: 0.85 };
     default:
-      return { stroke: '#f59e0b', width: 2.25, dash: '6 4', marker: 'url(#arrow-cross)', fill: '#fbbf24', opacity: 0.95 };
+      return { stroke: '#a16207', width: 2.25, dash: '6 4', marker: 'url(#arrow-cross)', fill: '#b45309', opacity: 0.85 };
   }
 }
 
@@ -1248,19 +1248,19 @@ const DiagramViewer: React.FC = () => {
               <polygon points="0 0, 8 3, 0 6" fill="#6b7280" />
             </marker>
             <marker id="arrow-cross" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
-              <polygon points="0 0, 8 3, 0 6" fill="#f59e0b" />
+              <polygon points="0 0, 8 3, 0 6" fill="#a16207" />
             </marker>
             <marker id="arrow-call" markerWidth="7" markerHeight="5" refX="7" refY="2.5" orient="auto">
-              <polygon points="0 0, 7 2.5, 0 5" fill="#fcd34d" fillOpacity="0.85" />
+              <polygon points="0 0, 7 2.5, 0 5" fill="#b45309" fillOpacity="0.9" />
             </marker>
             <marker id="arrow-include" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
-              <polygon points="0 0, 8 3, 0 6" fill="#38bdf8" />
+              <polygon points="0 0, 8 3, 0 6" fill="#0369a1" />
             </marker>
             <marker id="arrow-resource" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
-              <polygon points="0 0, 8 3, 0 6" fill="#34d399" />
+              <polygon points="0 0, 8 3, 0 6" fill="#047857" />
             </marker>
             <marker id="arrow-ref" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
-              <polygon points="0 0, 8 3, 0 6" fill="#c084fc" />
+              <polygon points="0 0, 8 3, 0 6" fill="#6d28d9" />
             </marker>
             <marker id="arrow-selected" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto">
               <polygon points="0 0, 9 3.5, 0 7" fill="#fde047" />
