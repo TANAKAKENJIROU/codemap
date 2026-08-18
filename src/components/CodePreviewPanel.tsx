@@ -197,6 +197,7 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
       lineNumber: currentMatch.lineNumber,
       column: currentMatch.column || 0,
       query: query.trim(),
+      exactNode: inNode,
     };
   }, [block, currentMatch, query, sourceFile?.path, selectedFile?.path]);
 
@@ -205,19 +206,23 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
     setDraft(fullSource);
   }, [block?.id, fullSource, sourceStartLine, block?.endLine]);
 
-  // Scroll Details SOURCE to the search-hit line
+  // Scroll Details SOURCE to the search-hit line without using scrollIntoView,
+  // which can jump ancestor layout (diagram/details) out of the viewport.
   useEffect(() => {
-    if (!searchHit || editing) return;
+    if (!searchHit?.exactNode || editing) return;
     const root = sourceScrollRef.current;
     if (!root) return;
     const t = window.setTimeout(() => {
       const el =
         root.querySelector<HTMLElement>('[data-search-hit="1"]') ||
         root.querySelector<HTMLElement>('.cm-search-hit');
-      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (!el) return;
+      const rootRect = root.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      root.scrollTop += elRect.top - rootRect.top - Math.max(24, root.clientHeight / 3);
     }, 60);
     return () => window.clearTimeout(t);
-  }, [searchHit?.lineNumber, searchHit?.query, block?.id, editing, currentMatchIndex]);
+  }, [searchHit?.lineNumber, searchHit?.query, searchHit?.exactNode, block?.id, editing, currentMatchIndex]);
 
   useEffect(() => {
     if (!searchHit?.query || editing) return;

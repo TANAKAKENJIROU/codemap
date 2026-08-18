@@ -144,6 +144,62 @@ export interface CodeFile {
 
 export type SelectedNode = CodeBlock | DiagramNode;
 
+function stripSelectedNodeId(filePath: string, nodeId: string): string {
+  if (!nodeId) return '';
+  if (filePath && nodeId.startsWith(`${filePath}::`)) return nodeId.slice(filePath.length + 2);
+  if (!nodeId.includes('::')) return nodeId;
+  const parts = nodeId.split('::');
+  return parts.slice(1).join('::') || nodeId;
+}
+
+function visitCodeBlocks(blocks: CodeBlock[], pred: (block: CodeBlock) => boolean): CodeBlock | null {
+  for (const block of blocks) {
+    if (pred(block)) return block;
+    const childHit = block.children?.length ? visitCodeBlocks(block.children, pred) : null;
+    if (childHit) return childHit;
+  }
+  return null;
+}
+
+function findSelectedCodeBlock(blocks: CodeBlock[], nodeId: string, rawId: string): CodeBlock | null {
+  return (
+    visitCodeBlocks(blocks, (block) => block.id === nodeId) ||
+    (rawId ? visitCodeBlocks(blocks, (block) => block.id === rawId) : null) ||
+    visitCodeBlocks(blocks, (block) => !!block.id && nodeId.endsWith(`::${block.id}`))
+  );
+}
+
+function normalizeSelectedNode(
+  node: SelectedNode,
+  files: CodeFile[],
+  selectedFile: CodeFile | null,
+): { node: SelectedNode; file?: CodeFile } {
+  const extra = node as CodeBlock & { filePath?: string };
+  const rawPath = extra.filePath || extra.file || '';
+  const path = rawPath.includes('::') ? rawPath.split('::')[0] : rawPath;
+  const file = path ? files.find((f) => f.path === path) : undefined;
+  const looksLikeCodeBlock =
+    typeof (node as CodeBlock).startLine === 'number' &&
+    typeof (node as CodeBlock).endLine === 'number' &&
+    typeof (node as CodeBlock).id === 'string';
+
+  if (!file || !looksLikeCodeBlock || !file.codeStructure?.length) {
+    return { node, file: file || selectedFile || undefined };
+  }
+
+  const incomingId = String((node as CodeBlock).id || '');
+  const rawId = stripSelectedNodeId(file.path, incomingId);
+  const canonical = findSelectedCodeBlock(file.codeStructure, incomingId, rawId);
+  if (!canonical) return { node, file };
+
+  const normalized: CodeBlock = {
+    ...canonical,
+    id: `${file.path}::${canonical.id}`,
+    file: file.path,
+  };
+  return { node: normalized, file };
+}
+
 export interface SelectedData extends ParsedData {}
 
 export interface FileMetadata {
@@ -846,20 +902,18 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       set({ selectedNode: null });
       return;
     }
-    const extra = node as CodeBlock & { filePath?: string };
-    const rawPath = extra.filePath || extra.file || '';
-    const path = rawPath.includes('::') ? rawPath.split('::')[0] : rawPath;
     const state = get();
-    const file = path ? state.files.find((f) => f.path === path) : undefined;
+    const normalized = normalizeSelectedNode(node, state.files, state.selectedFile);
+    const file = normalized.file;
     if (file && state.selectedFile?.path !== file.path) {
       set({
-        selectedNode: node,
+        selectedNode: normalized.node,
         selectedFile: file,
         codeStructure: file.codeStructure || [],
       });
       return;
     }
-    set({ selectedNode: node });
+    set({ selectedNode: normalized.node });
   },
 
   setSelectedData: (data) => set({ selectedData: data }),

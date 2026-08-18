@@ -1348,6 +1348,23 @@ section('Keep parent-child links, scroll to path, show file location');
   assert(details.includes('displayFilePath(String(node.file'), 'node details include the file path');
 }
 
+section('Keep inner content after Ctrl+F then selecting parent');
+{
+  const diagram = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
+  const preview = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'src/store/analysisStore.ts'), 'utf8');
+  assert(diagram.includes('translate(14, ${NODE_H / 2})'), 'expand/collapse control sits on the left, away from the child-facing edge');
+  assert(!diagram.includes('translate(${node.w - 18}, ${NODE_H / 2})'), 'expand/collapse control is no longer on the child-facing right edge');
+  assert(diagram.includes('const selectDiagramNode'), 'selecting a diagram node goes through a dedicated helper');
+  assert(diagram.includes('expandNode(node.id)'), 'selecting a parent keeps that node expanded so children stay visible');
+  assert(diagram.includes('userPickRef'), 'a later parent click is not overwritten by the search jump timer');
+  assert(diagram.includes('if (userPickRef.current) return'), 'search jump skips setSelectedNode after the user picked another node');
+  assert(preview.includes('exactNode: inNode'), 'search auto-scroll only runs for the matched node, not its parent');
+  assert(!preview.includes('scrollIntoView('), 'Details search no longer uses scrollIntoView which can blank the viewport');
+  assert(store.includes('function normalizeSelectedNode'), 'selected nodes are resolved back to the canonical code block');
+  assert(store.includes('id: `${file.path}::${canonical.id}`'), 'canonical selection keeps a prefixed id for diagram highlight');
+}
+
 runAsyncSuites()
   .then(() => {
     console.log(`\n=== Result: ${passed} passed, ${failed} failed ===\n`);

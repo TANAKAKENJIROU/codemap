@@ -147,8 +147,8 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
         const rawId = m.nodeId.includes('::') ? m.nodeId.split('::').slice(1).join('::') : m.nodeId;
         const node = blocks.find((b) => b.id === rawId || b.id === m.nodeId);
         if (node) {
-          // Keep prefixed id for diagram highlight consistency
-          setSelectedNode({ ...node, id: m.nodeId, file: m.filePath });
+          const filePath = file?.path || m.filePath;
+          setSelectedNode({ ...node, id: `${filePath}::${node.id}`, file: filePath });
         }
       };
       if (selectedFile?.path !== m.filePath) {

@@ -414,6 +414,7 @@ const DiagramViewer: React.FC = () => {
   const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef({ active: false, moved: false, sx: 0, sy: 0, ox: 0, oy: 0 });
   const searchJumpKey = useRef('');
+  const userPickRef = useRef<string | null>(null);
 
   useEffect(() => {
     setForceLarge(false);
@@ -791,6 +792,7 @@ const DiagramViewer: React.FC = () => {
     // Only pan once per match navigation - do not re-run on every layout/zoom change
     if (searchJumpKey.current === jumpKey) return;
     searchJumpKey.current = jumpKey;
+    userPickRef.current = null;
 
     const candidates = allNodeIds.filter(
       (id) =>
@@ -804,6 +806,7 @@ const DiagramViewer: React.FC = () => {
       findAncestorIds(root, targetId).forEach(expandNode);
     }
     const t = window.setTimeout(() => {
+      if (userPickRef.current) return;
       const node = laidOutCode.find(
         (n) =>
           n.id === targetId ||
@@ -875,6 +878,15 @@ const DiagramViewer: React.FC = () => {
     }));
   }, []);
 
+  const selectDiagramNode = useCallback(
+    (node: LaidOutBlock | CodeBlock) => {
+      userPickRef.current = node.id;
+      expandNode(node.id);
+      setSelectedNode(node);
+    },
+    [expandNode, setSelectedNode],
+  );
+
   const focusCrossLink = useCallback(
     (dep: FileDependency, caller: LaidOutBlock, callee: LaidOutBlock) => {
       // Highlight only: do not pan the camera away from the user's current view.
@@ -887,10 +899,10 @@ const DiagramViewer: React.FC = () => {
         if (toWant) findAncestorIds(root, toWant).forEach(expandNode);
         if (dep.toNodeId) findAncestorIds(root, dep.toNodeId).forEach(expandNode);
       }
-      setSelectedNode(caller);
+      selectDiagramNode(caller);
       void callee;
     },
-    [prefixedRoots, expandNode, setSelectedNode],
+    [prefixedRoots, expandNode, selectDiagramNode],
   );
 
   const findBlockById = useCallback(
@@ -969,7 +981,7 @@ const DiagramViewer: React.FC = () => {
 
       const go = (node: LaidOutBlock | CodeBlock | undefined) => {
         if (!node) return;
-        setSelectedNode(node);
+        selectDiagramNode(node);
         const laid = 'x' in node ? (node as LaidOutBlock) : nodeById.get(node.id);
         if (laid) panToLaidOut(laid);
       };
@@ -1031,7 +1043,7 @@ const DiagramViewer: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [laidOutCode, codeEdges, selectedId, setSelectedNode, expandNode, panToLaidOut, findBlockById]);
+  }, [laidOutCode, codeEdges, selectedId, selectDiagramNode, expandNode, panToLaidOut, findBlockById]);
 
   const crossLinks = useMemo(() => {
     const links: {
@@ -1157,7 +1169,7 @@ const DiagramViewer: React.FC = () => {
     return (
       <g
         data-expand-btn="1"
-        transform={`translate(${node.w - 18}, ${NODE_H / 2})`}
+        transform={`translate(14, ${NODE_H / 2})`}
         style={{ cursor: 'pointer' }}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
@@ -1462,7 +1474,7 @@ const DiagramViewer: React.FC = () => {
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         if ((e.target as Element).closest?.('[data-expand-btn],[data-hide-btn]')) return;
-                        setSelectedNode(node);
+                        selectDiagramNode(node);
                       }}
                     >
                       <title>{node.name || node.id}</title>
