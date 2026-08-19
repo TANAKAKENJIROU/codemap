@@ -252,8 +252,22 @@ const App: React.FC = () => {
                   </button>
                 </div>
               </div>
-              <div className="flex-1 min-h-0 overflow-hidden" data-details-zoom={detailsZoom} style={{ zoom: detailsZoom }}>
-                <CodePreviewPanel openSearchSignal={openSearchSignal} />
+              <div className="flex-1 min-h-0 overflow-hidden relative isolate" data-details-zoom={detailsZoom}>
+                <div
+                  className="h-full w-full"
+                  style={
+                    detailsZoom === 1
+                      ? undefined
+                      : {
+                          width: `${100 / detailsZoom}%`,
+                          height: `${100 / detailsZoom}%`,
+                          transform: `scale(${detailsZoom})`,
+                          transformOrigin: 'top left',
+                        }
+                  }
+                >
+                  <CodePreviewPanel openSearchSignal={openSearchSignal} />
+                </div>
               </div>
             </div>
           </>
@@ -301,7 +315,7 @@ const App: React.FC = () => {
               </span>
             </>
           )}
-          <span>v3.2.58</span>
+          <span>v3.2.59</span>
         </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}

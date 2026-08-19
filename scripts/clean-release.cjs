@@ -21,8 +21,17 @@ const keepNames = new Set([
 
 function rm(target) {
   if (!fs.existsSync(target)) return;
-  fs.rmSync(target, { recursive: true, force: true });
-  console.log('  removed:', path.relative(root, target));
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+    console.log('  removed:', path.relative(root, target));
+  } catch (err) {
+    const code = err && err.code;
+    if (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') {
+      console.warn('  skipped (in use):', path.relative(root, target));
+      return;
+    }
+    throw err;
+  }
 }
 
 function ensureDottedExe(spacedName, dottedName) {

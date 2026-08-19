@@ -923,7 +923,7 @@ section('Quick Open ranking and diagram link selection');
   assert(diagram.includes('positionedCrossLinks'), 'link curve geometry is stable across selection changes');
   assert(diagram.includes("e.key === '+'") && diagram.includes("e.key === '-'"), 'Ctrl+plus/minus zooms the diagram');
   assert(app.includes("e.key === '+'") && app.includes('setDetailsZoom'), 'Ctrl+plus/minus also zooms the Details panel');
-  assert(app.includes('zoom: detailsZoom'), 'details zoom is applied to the panel content');
+  assert(app.includes('transform: `scale(${detailsZoom})`'), 'details zoom is applied to the panel content');
   assert(app.includes('zoomReset ? 1'), 'Ctrl+0 resets the details zoom');
   assert(!list.includes('data-action="quick-open"'), 'sidebar no longer renders the Go button');
   assert(diagram.includes('data-region-btn'), 'diagram file regions expose collapse/close controls');
@@ -968,7 +968,7 @@ section('Smooth load percent, workspace restore, search keyword highlight');
   const preview = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
   assert(palette.includes('splitHighlightParts(hit.name, query)'), 'Quick Open highlights the typed filename/path');
   assert(searchBox.includes('splitHighlightParts(m.text, localQuery)'), 'keyword search highlights the matched text');
-  assert(preview.includes('markKeywordInElement'), 'source view marks the current search keyword');
+  assert(preview.includes("data-search-hit"), 'source view marks the current search keyword');
 }
 
 /* -------------------- Large workspace architecture guards -------------------- */
@@ -1359,8 +1359,12 @@ section('Keep inner content after Ctrl+F then selecting parent');
   assert(diagram.includes('expandNode(node.id)'), 'selecting a parent keeps that node expanded so children stay visible');
   assert(diagram.includes('userPickRef'), 'a later parent click is not overwritten by the search jump timer');
   assert(diagram.includes('if (userPickRef.current) return'), 'search jump skips setSelectedNode after the user picked another node');
-  assert(preview.includes('exactNode: inNode'), 'search auto-scroll only runs for the matched node, not its parent');
-  assert(!preview.includes('scrollIntoView('), 'Details search no longer uses scrollIntoView which can blank the viewport');
+  assert(preview.includes('exactNode: true'), 'search auto-scroll only runs for the matched node, not its parent');
+  assert(!preview.includes('markKeywordInElement'), 'Details does not mutate Prism DOM for search keywords');
+  assert(preview.includes('key={`${block.id}:${sourceStartLine}:${block.endLine}`}'), 'source highlighter remounts when switching parent/child nodes');
+  assert(preview.includes('wrapLines={sourceLines.length <= 2000}'), 'large parent source does not wrap every line (avoids Prism crash)');
+  assert(fs.readFileSync(path.join(root, 'src/index.tsx'), 'utf8').includes('AppErrorBoundary'), 'renderer keeps an error boundary so a panel throw cannot blank the window');
+  assert(fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8').includes('transform: `scale(${detailsZoom})`'), 'details zoom uses transform scale instead of CSS zoom overlay');
   assert(store.includes('function normalizeSelectedNode'), 'selected nodes are resolved back to the canonical code block');
   assert(store.includes('id: `${file.path}::${canonical.id}`'), 'canonical selection keeps a prefixed id for diagram highlight');
 }

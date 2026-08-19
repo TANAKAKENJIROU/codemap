@@ -11,7 +11,6 @@ import { getStoredTheme } from '../shared/hooks/useTheme';
 import { CodeEditorSurface } from './CodeEditorSurface';
 import { LazySyntaxHighlighter } from './LazySyntaxHighlighter';
 import { missingReasonLabel, summarizeCrossFileLinks } from '../parser/crossFileLinker';
-import { markKeywordInElement } from '../utils/searchHighlight';
 import { displayFilePath } from '../utils/fileTree';
 
 const FONT = 'var(--font-ui)';
@@ -190,14 +189,12 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
       if (nodeFilePath(block) !== currentMatch.filePath) return null;
     }
     const inNode = nodeMatchesSearch(block, currentMatch.nodeId, filePath);
-    const inRange =
-      currentMatch.lineNumber >= block.startLine && currentMatch.lineNumber <= block.endLine;
-    if (!inNode && !inRange) return null;
+    if (!inNode) return null;
     return {
       lineNumber: currentMatch.lineNumber,
       column: currentMatch.column || 0,
       query: query.trim(),
-      exactNode: inNode,
+      exactNode: true,
     };
   }, [block, currentMatch, query, sourceFile?.path, selectedFile?.path]);
 
@@ -223,17 +220,6 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
     }, 60);
     return () => window.clearTimeout(t);
   }, [searchHit?.lineNumber, searchHit?.query, searchHit?.exactNode, block?.id, editing, currentMatchIndex]);
-
-  useEffect(() => {
-    if (!searchHit?.query || editing) return;
-    const root = sourceScrollRef.current;
-    if (!root) return;
-    const t = window.setTimeout(() => {
-      const hit = root.querySelector<HTMLElement>('[data-search-hit="1"]');
-      if (hit) markKeywordInElement(hit, searchHit.query);
-    }, 80);
-    return () => window.clearTimeout(t);
-  }, [searchHit?.lineNumber, searchHit?.query, block?.id, editing, currentMatchIndex, fullSource]);
 
   const relatedDeps = block
     ? crossFileDependencies.filter((d) => {
@@ -632,11 +618,12 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
                     style={{ background: 'var(--cm-code-bg)' }}
                   >
                     <LazySyntaxHighlighter
+                      key={`${block.id}:${sourceStartLine}:${block.endLine}`}
                       language={prismLang}
                       isLight={isLight}
                       showLineNumbers
                       startingLineNumber={sourceStartLine}
-                      wrapLines
+                      wrapLines={sourceLines.length <= 2000}
                       lineProps={(lineNumber: number) => {
                         const isHit = !!searchHit && lineNumber === searchHit.lineNumber;
                         const lineText = sourceLines[lineNumber - sourceStartLine] || '';
