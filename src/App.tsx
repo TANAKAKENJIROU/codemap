@@ -133,12 +133,11 @@ const App: React.FC = () => {
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-        // The panel owns the shortcut, but it is unmounted while collapsed.
-        if (right.collapsed) {
-          e.preventDefault();
-          right.setCollapsed(false);
-          setOpenSearchSignal((n) => n + 1);
-        }
+        // Anywhere, any time: open Details + Search and select the query for quick paste.
+        e.preventDefault();
+        e.stopPropagation();
+        if (right.collapsed) right.setCollapsed(false);
+        setOpenSearchSignal((n) => n + 1);
         return;
       }
       if (!(e.ctrlKey || e.metaKey)) return;
@@ -181,9 +180,20 @@ const App: React.FC = () => {
           break;
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [left, right]);
+
+  // When the last checked file is unchecked, wipe Details and tuck it into the toolbar.
+  const hadActiveRef = useRef(false);
+  useEffect(() => {
+    const anyActive = files.some((f) => f.active);
+    if (hadActiveRef.current && !anyActive) {
+      right.setCollapsed(true);
+      useAnalysisStore.getState().clearDetailsView();
+    }
+    hadActiveRef.current = anyActive;
+  }, [files, right]);
 
   const active = files.filter((f) => f.active).length;
   const totalBytes = files.reduce((s, f) => s + f.content.length, 0);
@@ -315,7 +325,7 @@ const App: React.FC = () => {
               </span>
             </>
           )}
-          <span>v3.2.59</span>
+          <span>v3.2.63</span>
         </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}

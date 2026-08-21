@@ -30,6 +30,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   loadWorkspaceSession: () => ipcRenderer.invoke('load-workspace-session'),
   saveWorkspaceSession: (content: string) => ipcRenderer.invoke('save-workspace-session', content),
   exportSvg: (svgContent: string) => ipcRenderer.invoke('export-svg', svgContent),
+  exportDiagramDialog: () => ipcRenderer.invoke('export-diagram-dialog'),
+  exportDiagramWrite: (
+    filePath: string,
+    payload: { format: 'svg' | 'png' | 'html'; content: string | number[] },
+  ) => ipcRenderer.invoke('export-diagram-write', filePath, payload),
   setWindowTheme: (mode: 'dark' | 'light') => ipcRenderer.invoke('set-window-theme', mode),
   onMenuNewFile: (callback: () => void) => ipcRenderer.on('menu-new-file', callback),
   onMenuLoadFile: (callback: () => void) => ipcRenderer.on('menu-load-file', callback),

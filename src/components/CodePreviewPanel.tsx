@@ -123,14 +123,22 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
     }
   });
 
-  const openSearch = useCallback(() => {
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
+
+  const summonSearch = useCallback(() => {
     setSearchOpen(true);
+    // Bump so SearchBox focuses + selects even when already open (repeat Ctrl+F).
+    setSearchFocusTick((n) => n + 1);
   }, []);
 
   const toggleSearch = useCallback(() => {
     setSearchOpen((prev) => {
-      if (prev) clear();
-      return !prev;
+      if (prev) {
+        clear();
+        return false;
+      }
+      setSearchFocusTick((n) => n + 1);
+      return true;
     });
   }, [clear]);
 
@@ -140,12 +148,13 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
   }, [clear]);
 
   useEffect(() => {
-    if (openSearchSignal > 0) setSearchOpen(true);
-  }, [openSearchSignal]);
+    if (openSearchSignal > 0) summonSearch();
+  }, [openSearchSignal, summonSearch]);
 
   useSearchHotkey({
-    onToggleSearch: openSearch,
+    onToggleSearch: summonSearch,
     onCloseSearch: closeSearch,
+    // Ctrl+F is owned by App (capture) so it works while Details is collapsed; Escape still closes search.
     enabled: true,
   });
 
@@ -694,7 +703,7 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
         <>
           <ResizeHandle direction="vertical" onDrag={onSearchResize} />
           <div style={{ height: searchH }} className="shrink-0 overflow-hidden flex flex-col">
-            <SearchBox isOpen={searchOpen} onClose={closeSearch} />
+            <SearchBox isOpen={searchOpen} onClose={closeSearch} focusSelectSignal={searchFocusTick} />
           </div>
         </>
       )}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAnalysisStore } from '../store/analysisStore';
 import { Plus, Folder, X, ChevronDown, ChevronRight, File as FileIcon } from 'lucide-react';
 import { Encoding } from '../utils/encodingDetector';
@@ -6,7 +6,7 @@ import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import { buildExplorerTree, flattenTree, revealFoldersForFile, findVisiblePathRowIndex } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.56';
+const APP_VERSION = '3.2.63';
 const EXPANDED_FOLDERS_KEY = 'codemap-expanded-folders';
 /** Compact VS Code-style rows: one line per folder/file. */
 const FILE_ROW_HEIGHT = 24;
@@ -54,6 +54,8 @@ const FileManager: React.FC = () => {
     }
   });
   const listRef = useRef<HTMLDivElement>(null);
+  const scrollAnchorRef = useRef<{ path: string; offsetInView: number } | null>(null);
+  const lastScrolledPathRef = useRef<string | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [listHeight, setListHeight] = useState(480);
   const {
@@ -171,6 +173,14 @@ const FileManager: React.FC = () => {
   const activeCount = files.filter((f) => f.active).length;
 
   const toggleFolderExpand = (dir: string) => {
+    const el = listRef.current;
+    if (el) {
+      const rowIndex = rows.findIndex((row) => row.type === 'folder' && row.path === dir);
+      if (rowIndex >= 0) {
+        const rowTop = rowOffsets.offsets[rowIndex] ?? 0;
+        scrollAnchorRef.current = { path: dir, offsetInView: rowTop - el.scrollTop };
+      }
+    }
     setExpandedFolders((prev) => {
       const next = new Set(prev);
       if (next.has(dir)) next.delete(dir);
@@ -223,10 +233,22 @@ const FileManager: React.FC = () => {
     return { offsets, total: offset };
   }, [rows]);
 
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    const el = listRef.current;
+    if (!anchor || !el) return;
+    scrollAnchorRef.current = null;
+    const rowIndex = rows.findIndex((row) => row.type === 'folder' && row.path === anchor.path);
+    if (rowIndex < 0) return;
+    const rowTop = rowOffsets.offsets[rowIndex] ?? 0;
+    el.scrollTop = Math.max(0, rowTop - anchor.offsetInView);
+  }, [rows, rowOffsets]);
+
   useEffect(() => {
     const el = listRef.current;
     const target = selectedFile?.path;
     if (!el || !target) return;
+    if (lastScrolledPathRef.current === target) return;
     const index = findVisiblePathRowIndex(target, rows, files);
     if (index < 0) return;
     const top = rowOffsets.offsets[index] ?? 0;
@@ -234,6 +256,7 @@ const FileManager: React.FC = () => {
     if (top < el.scrollTop || top + rowH > el.scrollTop + el.clientHeight) {
       el.scrollTop = Math.max(0, top - Math.max(24, el.clientHeight / 3));
     }
+    lastScrolledPathRef.current = target;
   }, [selectedFile?.path, rows, rowOffsets, files]);
 
   const firstVisible = useMemo(() => {

@@ -36,7 +36,7 @@ export const QuickOpenPalette: React.FC<QuickOpenPaletteProps> = ({ onClose }) =
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-[min(640px,92vw)] rounded-lg border border-gray-700 bg-gray-900 shadow-2xl overflow-hidden">
+      <div className="w-[min(920px,96vw)] rounded-lg border border-gray-700 bg-gray-900 shadow-2xl overflow-hidden">
         <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-800">
           <Search size={14} className="text-gray-400 shrink-0" />
           <input
@@ -79,13 +79,14 @@ export const QuickOpenPalette: React.FC<QuickOpenPaletteProps> = ({ onClose }) =
               <button
                 key={hit.path}
                 type="button"
+                title={hit.path}
                 onMouseEnter={() => setIndex(i)}
                 onClick={() => void choose(hit.path)}
                 className={`w-full flex items-center gap-3 px-3 py-1.5 text-left ${
                   i === index ? 'bg-blue-600/40' : 'hover:bg-gray-800'
                 }`}
               >
-                <span className="truncate text-[13px] text-white font-medium">
+                <span className="shrink-0 max-w-[32%] truncate text-[13px] text-white font-medium" title={hit.name}>
                   {splitHighlightParts(hit.name, query).map((part, idx) =>
                     part.hit ? (
                       <mark key={idx} className="cm-search-keyword bg-transparent">
@@ -96,16 +97,23 @@ export const QuickOpenPalette: React.FC<QuickOpenPaletteProps> = ({ onClose }) =
                     ),
                   )}
                 </span>
-                <span className="ml-auto truncate text-[11px] text-gray-500 max-w-[55%] text-right">
-                  {splitHighlightParts(hit.dir, query).map((part, idx) =>
-                    part.hit ? (
-                      <mark key={idx} className="cm-search-keyword bg-transparent">
-                        {part.text}
-                      </mark>
-                    ) : (
-                      <span key={idx}>{part.text}</span>
-                    ),
-                  )}
+                <span
+                  className="min-w-0 flex-1 truncate text-[11px] text-gray-500 text-left"
+                  title={hit.path}
+                  // Prefer showing the end of long paths (folder + leaf) when truncated.
+                  style={{ direction: 'rtl', unicodeBidi: 'plaintext' }}
+                >
+                  <span style={{ direction: 'ltr', unicodeBidi: 'plaintext' }}>
+                    {splitHighlightParts(hit.dir, query).map((part, idx) =>
+                      part.hit ? (
+                        <mark key={idx} className="cm-search-keyword bg-transparent">
+                          {part.text}
+                        </mark>
+                      ) : (
+                        <span key={idx}>{part.text}</span>
+                      ),
+                    )}
+                  </span>
                 </span>
               </button>
             ))

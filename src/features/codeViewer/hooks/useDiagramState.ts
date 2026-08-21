@@ -102,7 +102,7 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
       setExpandedList((prev) => {
         const list = Array.isArray(prev) ? prev : [];
         const related = allNodeIds.filter(
-          (id) => id === nodeId || id.startsWith(nodeId + '::') || id.startsWith(nodeId + '-') || id.includes(nodeId),
+          (id) => id === nodeId || id.startsWith(`${nodeId}::`) || id.startsWith(`${nodeId}-`),
         );
         return Array.from(new Set([...list, nodeId, ...related]));
       });
@@ -114,12 +114,25 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
     (nodeId: string, allNodeIds: string[]) => {
       const related = new Set(
         allNodeIds.filter(
-          (id) => id === nodeId || id.startsWith(nodeId + '::') || id.startsWith(nodeId + '-') || id.includes(nodeId),
+          (id) => id === nodeId || id.startsWith(`${nodeId}::`) || id.startsWith(`${nodeId}-`),
         ),
       );
       setExpandedList((prev) => (Array.isArray(prev) ? prev : []).filter((id) => !related.has(id)));
     },
     [setExpandedList],
+  );
+
+  /** Drop expand/hide entries that belonged to unchecked (removed) files. */
+  const pruneFilePaths = useCallback(
+    (filePaths: string[]) => {
+      if (!filePaths.length) return;
+      const prefixes = filePaths.map((p) => `${p}::`);
+      const belongs = (id: string) =>
+        filePaths.some((p) => id === p) || prefixes.some((pre) => id.startsWith(pre));
+      setExpandedList((prev) => (Array.isArray(prev) ? prev : []).filter((id) => !belongs(id)));
+      setHiddenList((prev) => (Array.isArray(prev) ? prev : []).filter((id) => !belongs(id)));
+    },
+    [setExpandedList, setHiddenList],
   );
 
   return {
@@ -140,5 +153,6 @@ export function useDiagramState(storageKey = 'codemap-expanded-nodes') {
     clearHidden,
     expandAllRecursive,
     collapseAllRecursive,
+    pruneFilePaths,
   };
 }

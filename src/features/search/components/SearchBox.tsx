@@ -89,10 +89,12 @@ function searchInFile(file: CodeFile, query: string): SearchMatch[] {
 interface SearchBoxProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Bumped on each Ctrl+F: focus the input and select all text for quick Ctrl+V. */
+  focusSelectSignal?: number;
 }
 
 /** Bottom-docked search: click result -> jump + highlight immediately */
-export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
+export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose, focusSelectSignal = 0 }) => {
   const [localQuery, setLocalQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const debounced = useDebounce(localQuery, 180);
@@ -133,8 +135,16 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
   }, [debounced, scope, runSearch, isOpen]);
 
   useEffect(() => {
-    if (isOpen) inputRef.current?.focus();
-  }, [isOpen]);
+    if (!isOpen) return;
+    const el = inputRef.current;
+    if (!el) return;
+    // Defer so the input is mounted after Details expand / remount.
+    const t = window.setTimeout(() => {
+      el.focus();
+      el.select();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [isOpen, focusSelectSignal]);
 
   const jump = useCallback(
     (index: number) => {
@@ -245,6 +255,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
           <button
             key={`${m.nodeId}-${m.lineNumber}-${i}`}
             type="button"
+            title={m.filePath}
             onClick={() => jump(i)}
             className={`w-full text-left px-3 py-1.5 text-[11px] border-b border-gray-800/60 ${
               i === currentMatchIndex
@@ -253,8 +264,8 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
             }`}
             style={{ fontFamily: FONT }}
           >
-            <div className="flex items-center gap-2">
-              <span className="text-blue-300 font-semibold truncate">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-blue-300 font-semibold truncate shrink-0 max-w-[40%]">
                 {splitHighlightParts(m.name, localQuery).map((part, idx) =>
                   part.hit ? (
                     <mark key={idx} className="cm-search-keyword bg-transparent">
@@ -266,16 +277,22 @@ export const SearchBox: React.FC<SearchBoxProps> = ({ isOpen, onClose }) => {
                 )}
               </span>
               <span className="text-gray-500 shrink-0">L{m.lineNumber}</span>
-              <span className="text-gray-600 truncate text-[10px]">
-                {splitHighlightParts(m.filePath.split(/[\\/]/).pop() || '', localQuery).map((part, idx) =>
-                  part.hit ? (
-                    <mark key={idx} className="cm-search-keyword bg-transparent">
-                      {part.text}
-                    </mark>
-                  ) : (
-                    <span key={idx}>{part.text}</span>
-                  ),
-                )}
+              <span
+                className="text-gray-600 truncate text-[10px] min-w-0 flex-1"
+                title={m.filePath}
+                style={{ direction: 'rtl', unicodeBidi: 'plaintext' }}
+              >
+                <span style={{ direction: 'ltr', unicodeBidi: 'plaintext' }}>
+                  {splitHighlightParts(m.filePath, localQuery).map((part, idx) =>
+                    part.hit ? (
+                      <mark key={idx} className="cm-search-keyword bg-transparent">
+                        {part.text}
+                      </mark>
+                    ) : (
+                      <span key={idx}>{part.text}</span>
+                    ),
+                  )}
+                </span>
               </span>
             </div>
             <div className="text-gray-400 truncate text-[10px] mt-0.5">

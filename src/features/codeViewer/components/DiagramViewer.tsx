@@ -16,6 +16,12 @@ import { displayFilePath, fileBaseName } from '../../../utils/fileTree';
 import { useDiagramState } from '../hooks/useDiagramState';
 import { useSearchStore } from '../../../store/searchStore';
 import { Download, ZoomIn, ZoomOut, Maximize2, Eye } from 'lucide-react';
+import {
+  buildDiagramExportSvg,
+  svgToPngBytes,
+  wrapSvgAsHtml,
+  type DiagramExportModel,
+} from '../../../utils/diagramExport';
 
 const NODE_W_MIN = 180;
 const NODE_W_MAX = 420;
@@ -325,6 +331,143 @@ function codeNodeLabel(node: CodeBlock): string {
   return `${raw.slice(0, 41)}...`;
 }
 
+function fullNodeLabel(node: CodeBlock): string {
+  return String(node.name || node.id)
+    .replace(/\s+/g, ' ')
+    .replace(/\s+\)/g, ')')
+    .trim();
+}
+
+/** Layout selected files fully expanded for export (ignores on-screen collapse/cull). */
+function buildFullExportModel(
+  filePaths: string[],
+  prefixedRoots: Map<string, CodeBlock>,
+  deps: FileDependency[],
+): DiagramExportModel {
+  const nodes: DiagramExportModel['nodes'] = [];
+  const edges: DiagramExportModel['edges'] = [];
+  const regions: DiagramExportModel['regions'] = [];
+  const pathSet = new Set(filePaths);
+  let cursorX = 32;
+  let fi = 0;
+
+  for (const filePath of filePaths) {
+    const raw = prefixedRoots.get(filePath);
+    const color = FILE_COLORS[fi % FILE_COLORS.length];
+    fi += 1;
+    if (!raw) {
+      regions.push({
+        x: cursorX,
+        y: 8,
+        w: NODE_W + 80,
+        h: 100,
+        label: filePath.split(/[\\/]/).pop() || filePath,
+        pathLabel: displayFilePath(filePath),
+        color,
+        filePath,
+      });
+      cursorX += NODE_W + 80 + COL_GAP;
+      continue;
+    }
+    const filtered = filterTree([raw], () => true, () => false);
+    const fileLaid: LaidOutBlock[] = [];
+    let yCursor = 52;
+    for (const top of filtered) {
+      const piece = layoutTreeInColumn(top, cursorX + 24, yCursor, filePath, color, raw, () => false, top.id === raw.id);
+      if (piece.length) {
+        const minY = Math.min(...piece.map((n) => n.y));
+        const shift = yCursor - minY;
+        for (const n of piece) n.y += shift;
+        fileLaid.push(...piece);
+        yCursor = Math.max(...piece.map((n) => n.y + NODE_H)) + 28;
+      }
+    }
+    const byId = new Map(fileLaid.map((n) => [n.id, n]));
+    for (const top of filtered) {
+      for (const { sourceId, targetId } of flattenCodeEdges(top)) {
+        const s = byId.get(sourceId);
+        const t = byId.get(targetId);
+        if (!s || !t) continue;
+        edges.push({
+          x1: s.x + (s.w || NODE_W),
+          y1: s.y + NODE_H / 2,
+          x2: t.x,
+          y2: t.y + NODE_H / 2,
+        });
+      }
+    }
+
+    for (const n of fileLaid) {
+      const label = fullNodeLabel(n);
+      const lineGuess = Math.min(3, Math.max(1, Math.ceil(label.length / Math.max(18, (n.w || NODE_W) / 7))));
+      const h = Math.max(NODE_H, 28 + lineGuess * 14 + 18);
+      nodes.push({
+        id: n.id,
+        x: n.x,
+        y: n.y,
+        w: n.w || NODE_W_MIN,
+        h,
+        name: label,
+        subtitle: `${n.type} | L${n.startLine}-${n.endLine}`,
+        color: /^#INCLUDE\b/i.test(n.name || '') ? '#38bdf8' : n.regionColor || getBlockColor(n.type),
+        filePath,
+      });
+    }
+
+    const colW = Math.max(
+      NODE_W_MIN + 120,
+      ...(fileLaid.length ? [Math.max(...fileLaid.map((n) => n.x + (n.w || NODE_W))) - cursorX + 36] : [NODE_W + 80]),
+    );
+    const minY = fileLaid.length ? Math.min(...fileLaid.map((n) => n.y)) : 52;
+    const maxY = fileLaid.length ? Math.max(...fileLaid.map((n) => n.y + NODE_H)) : 120;
+    const w = Math.max(colW, 200);
+    regions.push({
+      x: cursorX,
+      y: 8,
+      w,
+      h: Math.max(100, maxY - 8 + 36),
+      label: filePath.split(/[\\/]/).pop() || filePath,
+      pathLabel: displayFilePath(filePath),
+      color,
+      filePath,
+    });
+    void minY;
+    cursorX += w + COL_GAP;
+  }
+
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const crossLinks: DiagramExportModel['crossLinks'] = [];
+  for (const dep of deps) {
+    if (dep.status !== 'resolved') continue;
+    if (!pathSet.has(dep.from) || !pathSet.has(dep.to)) continue;
+    const fromId = dep.fromNodeId ? `${dep.from}::${dep.fromNodeId}` : '';
+    const toId = dep.toNodeId ? `${dep.to}::${dep.toNodeId}` : '';
+    const caller =
+      (fromId && nodeById.get(fromId)) ||
+      nodes.find((n) => n.filePath === dep.from && (n.id.endsWith(`::${dep.fromNodeId}`) || n.id === dep.fromNodeId));
+    const callee =
+      (toId && nodeById.get(toId)) ||
+      nodes.find((n) => n.filePath === dep.to && (n.id.endsWith(`::${dep.toNodeId}`) || n.id === dep.toNodeId));
+    if (!caller || !callee) continue;
+    const x1 = caller.x + caller.w;
+    const y1 = caller.y + caller.h / 2;
+    const x2 = callee.x;
+    const y2 = callee.y + callee.h / 2;
+    crossLinks.push({
+      x1,
+      y1,
+      x2,
+      y2,
+      ctrlX: (x1 + x2) / 2,
+      ctrlY: Math.min(y1, y2) - 40,
+      label: dependencyLabel(dep),
+      color: dep.type === 'call' ? '#d97706' : dep.type === 'include' ? '#0284c7' : '#7c3aed',
+    });
+  }
+
+  return { nodes, edges, regions, crossLinks };
+}
+
 function stubFileRoot(path: string, content: string): CodeBlock {
   const name = path.split(/[\\/]/).pop() || path;
   // Lightweight placeholder only ? never extract during render
@@ -383,7 +526,7 @@ function wrapFileRoot(path: string, blocks: CodeBlock[], fullContent?: string): 
 }
 
 const DiagramViewer: React.FC = () => {
-  const { selectedData, selectedFile, selectedNode, setSelectedNode, files, crossFileDependencies, toggleFileActive } =
+  const { selectedData, selectedFile, selectedNode, setSelectedNode, files, crossFileDependencies } =
     useAnalysisStore();
   const { highlightedNodeIds, matches, currentMatchIndex } = useSearchStore();
   const {
@@ -397,6 +540,7 @@ const DiagramViewer: React.FC = () => {
     expandNode,
     expandAllRecursive,
     collapseAllRecursive,
+    pruneFilePaths,
     expandedList,
     hiddenList,
   } = useDiagramState();
@@ -411,6 +555,9 @@ const DiagramViewer: React.FC = () => {
   const [transform, setTransform] = useState({ x: 24, y: 24, k: 0.7 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [selectedLinkKey, setSelectedLinkKey] = useState<string | null>(null);
+  const [exportPickerOpen, setExportPickerOpen] = useState(false);
+  const [exportPickPaths, setExportPickPaths] = useState<string[]>([]);
+  const [exportBusy, setExportBusy] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef({ active: false, moved: false, sx: 0, sy: 0, ox: 0, oy: 0 });
   const searchJumpKey = useRef('');
@@ -495,7 +642,7 @@ const DiagramViewer: React.FC = () => {
 
   const prevCheckedPaths = useRef<Set<string>>(new Set());
 
-  // Expand newly added files' nodes; leave existing expand/collapse state untouched on removal
+  // Expand newly added files only. Unchecking / closing a region must never expand others.
   useEffect(() => {
     if (activeFiles.length === 0) {
       seededKey.current = '';
@@ -504,31 +651,45 @@ const DiagramViewer: React.FC = () => {
       return;
     }
     const currentPaths = new Set(activePaths);
-    const newPaths = activePaths.filter((p) => !prevCheckedPaths.current.has(p));
+    const prev = prevCheckedPaths.current;
+    const newPaths = activePaths.filter((p) => !prev.has(p));
+    const removedPaths = [...prev].filter((p) => !currentPaths.has(p));
     prevCheckedPaths.current = currentPaths;
 
+    if (removedPaths.length) {
+      pruneFilePaths(removedPaths);
+    }
+
+    // Removals / structure refreshes: do not touch expand state for existing files.
+    if (!newPaths.length) {
+      if (cameraSeed.current !== checkedPathsKey) {
+        cameraSeed.current = checkedPathsKey;
+      }
+      return;
+    }
+
     const ids: string[] = [];
-    if (newPaths.length > 0) {
-      for (const p of newPaths) {
-        const root = prefixedRoots.get(p);
-        if (root) ids.push(...collectIds([root]));
-      }
+    for (const p of newPaths) {
+      const root = prefixedRoots.get(p);
+      if (root) ids.push(...collectIds([root]));
     }
-    const expandKey = `${checkedPathsKey}::${ids.length}::${ids[0] ?? ''}::${ids[ids.length - 1] ?? ''}`;
-    if (seededKey.current !== expandKey && ids.length > 0) {
-      seededKey.current = expandKey;
-      if (prevCheckedPaths.current.size === newPaths.length) {
-        expandAll(ids);
-      } else {
-        expandNewIds(ids);
-      }
-    }
-    if (cameraSeed.current !== checkedPathsKey) {
+    if (!ids.length) return;
+
+    const expandKey = `${checkedPathsKey}::${ids.length}::${ids[0]}::${ids[ids.length - 1]}`;
+    if (seededKey.current === expandKey) return;
+    seededKey.current = expandKey;
+
+    // First population only (prev was empty) -> expandAll; otherwise merge new ids.
+    if (prev.size === 0) expandAll(ids);
+    else expandNewIds(ids);
+
+    if (!cameraSeed.current) {
       cameraSeed.current = checkedPathsKey;
       setTransform({ x: 20, y: 30, k: Math.min(0.85, 2.2 / Math.max(1, prefixedRoots.size)) });
-      searchJumpKey.current = '';
+    } else if (cameraSeed.current !== checkedPathsKey) {
+      cameraSeed.current = checkedPathsKey;
     }
-  }, [checkedPathsKey, activeFiles.length, prefixedRoots, expandAll]);
+  }, [checkedPathsKey, activeFiles.length, prefixedRoots, expandAll, expandNewIds, pruneFilePaths]);
 
   const isCodeMode = activeFiles.length > 0;
   const previewMode = !!selectedFile && !selectedFile.active && activeFiles.length > 0;
@@ -789,9 +950,8 @@ const DiagramViewer: React.FC = () => {
     if (!m || !isCodeMode) return;
     const rawId = m.nodeId.includes('::') ? m.nodeId.split('::').slice(1).join('::') : m.nodeId;
     const jumpKey = `${currentMatchIndex}|${m.filePath}|${m.nodeId}|${m.lineNumber}`;
-    // Only pan once per match navigation - do not re-run on every layout/zoom change
+    // Only pan once per successful match navigation - do not re-run on every zoom change
     if (searchJumpKey.current === jumpKey) return;
-    searchJumpKey.current = jumpKey;
     userPickRef.current = null;
 
     const candidates = allNodeIds.filter(
@@ -814,7 +974,11 @@ const DiagramViewer: React.FC = () => {
           n.id.endsWith(`::${rawId}`) ||
           (n.filePath === m.filePath && n.startLine === m.lineNumber),
       );
-      if (!node || !containerRef.current) return;
+      if (!node || !containerRef.current) {
+        // Layout not ready yet ? keep jumpKey unset so laidOutCode updates retry the pan.
+        return;
+      }
+      searchJumpKey.current = jumpKey;
       const { width, height } = containerRef.current.getBoundingClientRect();
       setTransform((prev) => ({
         ...prev,
@@ -822,10 +986,31 @@ const DiagramViewer: React.FC = () => {
         y: height / 2 - (node.y + NODE_H / 2) * prev.k,
       }));
       setSelectedNode(node);
-    }, 80);
+    }, 16);
     return () => clearTimeout(t);
+    // Retry when layout/ids arrive after a search click (file just hydrated / expanded).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentMatchIndex, matches, isCodeMode]);
+  }, [currentMatchIndex, matches, isCodeMode, laidOutCode, allNodeIds]);
+
+  // Quick Open / file selection: center the diagram on that file's region immediately.
+  useEffect(() => {
+    if (!isCodeMode || !selectedFile?.path || !containerRef.current) return;
+    if (matches.length > 0 && matches[currentMatchIndex]?.filePath === selectedFile.path) return;
+    const region = regions.find((r) => r.filePath === selectedFile.path);
+    if (!region) return;
+    // Avoid fighting an in-progress Ctrl+F jump to a node in this file.
+    if (typeof searchJumpKey.current === 'string' && searchJumpKey.current.includes(`|${selectedFile.path}|`)) return;
+    const focusKey = `file|${selectedFile.path}`;
+    if (searchJumpKey.current === focusKey) return;
+    searchJumpKey.current = focusKey;
+    const { width, height } = containerRef.current.getBoundingClientRect();
+    setTransform((prev) => ({
+      ...prev,
+      x: width / 2 - (region.x + region.w / 2) * prev.k,
+      y: height / 2 - (region.y + Math.min(region.h, 240) / 2) * prev.k,
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedFile?.path, regions, isCodeMode]);
 
   const fitView = useCallback(() => {
     if (!containerRef.current) return;
@@ -835,11 +1020,69 @@ const DiagramViewer: React.FC = () => {
   }, [bounds]);
 
   const handleExport = async () => {
-    if (!svgRef.current) return;
-    const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    await window.electronAPI?.exportSvg?.(clone.outerHTML);
+    if (!activeFiles.length) {
+      window.alert('Check at least one file in the file tree before exporting the diagram.');
+      return;
+    }
+    setExportPickPaths(activeFiles.map((f) => f.path));
+    setExportPickerOpen(true);
   };
+
+  const confirmExport = async () => {
+    const selected = exportPickPaths.filter((p) => activeFiles.some((f) => f.path === p));
+    if (!selected.length) {
+      window.alert('Select at least one checked file to export.');
+      return;
+    }
+    const api = window.electronAPI;
+    if (!api?.exportDiagramDialog || !api.exportDiagramWrite) {
+      window.alert('Export is only available in the desktop app.');
+      return;
+    }
+    setExportBusy(true);
+    try {
+      // Save dialog opens immediately after confirming file selection.
+      const choice = await api.exportDiagramDialog();
+      if (!choice.success || !choice.path || !choice.format) return;
+      const model = buildFullExportModel(selected, prefixedRoots, crossFileDependencies);
+      const { svg, width, height } = buildDiagramExportSvg(model);
+      if (choice.format === 'png') {
+        const png = await svgToPngBytes(svg, width, height, 2);
+        await api.exportDiagramWrite(choice.path, { format: 'png', content: Array.from(png) });
+      } else if (choice.format === 'html') {
+        await api.exportDiagramWrite(choice.path, { format: 'html', content: wrapSvgAsHtml(svg) });
+      } else {
+        await api.exportDiagramWrite(choice.path, { format: 'svg', content: svg });
+      }
+      setExportPickerOpen(false);
+    } catch (error) {
+      console.error('Failed to export diagram:', error);
+      window.alert('Export failed. See console for details.');
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.onMenuExport) return;
+    const onExport = () => {
+      void handleExport();
+    };
+    api.onMenuExport(onExport);
+  }, [activeFiles.length]);
+
+  const uncheckFileRegion = useCallback(
+    (filePath: string) => {
+      const state = useAnalysisStore.getState();
+      const idx = state.files.findIndex((f) => f.path === filePath);
+      if (idx < 0) return;
+      // Only uncheck ? never toggle back on if state already flipped.
+      if (!state.files[idx]?.active) return;
+      state.toggleFileActive(idx);
+    },
+    [],
+  );
 
   const onPointerDown = (e: React.PointerEvent) => {
     if ((e.target as Element).closest?.('[data-expand-btn],[data-hide-btn],[data-node],[data-cross-link],[data-region-btn]')) return;
@@ -1228,6 +1471,86 @@ const DiagramViewer: React.FC = () => {
 
   return (
     <div className="flex-1 flex flex-col bg-gray-950 overflow-hidden min-w-0 relative">
+      {exportPickerOpen && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/55 p-4">
+          <div className="w-[min(480px,94vw)] max-h-[80vh] flex flex-col rounded-lg border border-gray-700 bg-gray-900 shadow-2xl">
+            <div className="px-4 py-3 border-b border-gray-800">
+              <h3 className="text-sm font-semibold text-white">Export diagram</h3>
+              <p className="text-[11px] text-gray-400 mt-1">
+                Check the files to include. Export builds a full vector (SVG/HTML) or PNG screenshot with nodes, labels, and parent-child links.
+              </p>
+            </div>
+            <div className="flex-1 overflow-y-auto px-3 py-2 min-h-0">
+              {activeFiles.length === 0 ? (
+                <p className="text-xs text-amber-300 px-1 py-4">No checked files. Check files in the tree first.</p>
+              ) : (
+                activeFiles.map((f) => {
+                  const checked = exportPickPaths.includes(f.path);
+                  return (
+                    <label
+                      key={f.path}
+                      className="flex items-start gap-2 px-2 py-1.5 rounded hover:bg-gray-800 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={checked}
+                        onChange={() => {
+                          setExportPickPaths((prev) =>
+                            checked ? prev.filter((p) => p !== f.path) : [...prev, f.path],
+                          );
+                        }}
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-[12px] text-white truncate">{fileBaseName(f.path)}</span>
+                        <span className="block text-[10px] text-gray-500 truncate" title={f.path}>
+                          {displayFilePath(f.path)}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+            <div className="px-3 py-2 border-t border-gray-800 flex items-center justify-between gap-2">
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  className="px-2 py-1 text-[10px] rounded bg-gray-800 text-gray-300 hover:bg-gray-700"
+                  onClick={() => setExportPickPaths(activeFiles.map((f) => f.path))}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  className="px-2 py-1 text-[10px] rounded bg-gray-800 text-gray-300 hover:bg-gray-700"
+                  onClick={() => setExportPickPaths([])}
+                >
+                  None
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 hover:bg-gray-700"
+                  disabled={exportBusy}
+                  onClick={() => setExportPickerOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-1.5 text-xs rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50"
+                  disabled={exportBusy || exportPickPaths.length === 0}
+                  onClick={() => void confirmExport()}
+                >
+                  {exportBusy ? 'Exporting...' : 'Save...'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="px-3 py-2 border-b border-gray-800 bg-gray-900/50 flex items-center justify-between shrink-0 gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-white truncate">
@@ -1267,7 +1590,13 @@ const DiagramViewer: React.FC = () => {
           <button type="button" onClick={fitView} className="p-1.5 hover:bg-gray-800 rounded text-gray-300">
             <Maximize2 size={14} />
           </button>
-          <button type="button" onClick={handleExport} data-action="export" className="p-1.5 hover:bg-gray-800 rounded text-gray-300">
+          <button
+            type="button"
+            onClick={handleExport}
+            data-action="export"
+            className="p-1.5 hover:bg-gray-800 rounded text-gray-300"
+            title="Export diagram (SVG / PNG / HTML) ? Ctrl+E"
+          >
             <Download size={14} />
           </button>
         </div>
@@ -1328,7 +1657,6 @@ const DiagramViewer: React.FC = () => {
               <>
                 {visibleRegions.map((r) => {
                   const root = prefixedRoots.get(r.filePath);
-                  const fileIndex = files.findIndex((f) => f.path === r.filePath);
                   const pathLabel = displayFilePath(r.filePath);
                   const nameLabel = fileBaseName(r.filePath);
                   const pad = 14 / Math.max(transform.k, 0.08);
@@ -1376,12 +1704,18 @@ const DiagramViewer: React.FC = () => {
                     </g>
                     <g
                       data-region-btn="1"
+                      data-hide-file-btn="1"
                       transform={`translate(${r.x + r.w - 18}, ${stickyY - 2})`}
                       style={{ cursor: 'pointer' }}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
+                      onPointerDown={(e) => {
+                        e.preventDefault();
                         e.stopPropagation();
-                        if (fileIndex >= 0 && files[fileIndex]?.active) toggleFileActive(fileIndex);
+                      }}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        // Same as unchecking the file in the file tree ? never expands other files.
+                        uncheckFileRegion(r.filePath);
                       }}
                     >
                       <title>Hide file (uncheck)</title>

@@ -35,13 +35,9 @@ function createMenu() {
         },
         { type: 'separator' },
         {
-          label: 'Export as SVG',
+          label: 'Export Diagram...',
           accelerator: 'CmdOrCtrl+E',
           click: () => mainWindow?.webContents.send('menu-export'),
-        },
-        {
-          label: 'Export as PNG',
-          click: () => mainWindow?.webContents.send('menu-export-png'),
         },
         { type: 'separator' },
         {
@@ -440,13 +436,70 @@ ipcMain.handle('write-file', async (_event, filePath: string, content: string, e
 });
 
 ipcMain.handle('export-svg', async (_event, svgContent: string) => {
-  const savePath = await dialog.showSaveDialog({
-    defaultPath: 'codemap-diagram.svg',
-    filters: [{ name: 'SVG Files', extensions: ['svg'] }],
-  });
-  if (!savePath.canceled && savePath.filePath) {
-    fs.writeFileSync(savePath.filePath, svgContent);
-    return { success: true, path: savePath.filePath };
+  // Backward compatible: dialog then write SVG.
+  const choice = await chooseDiagramExportPath();
+  if (!choice.success || !choice.path) return { success: false, canceled: choice.canceled };
+  try {
+    const out =
+      choice.format === 'svg' ? choice.path : choice.path.replace(/\.[^.]+$/, '') + '.svg';
+    fs.writeFileSync(out, svgContent, 'utf8');
+    return { success: true, path: out };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
   }
-  return { success: false };
 });
+
+ipcMain.handle('export-diagram-dialog', async () => chooseDiagramExportPath());
+
+ipcMain.handle(
+  'export-diagram-write',
+  async (
+    _event,
+    filePath: string,
+    payload: { format: 'svg' | 'png' | 'html'; content: string | number[] },
+  ) => {
+    try {
+      if (payload.format === 'png') {
+        const bytes = Array.isArray(payload.content)
+          ? Buffer.from(payload.content)
+          : Buffer.from(payload.content);
+        fs.writeFileSync(filePath, bytes);
+      } else {
+        fs.writeFileSync(filePath, String(payload.content), 'utf8');
+      }
+      return { success: true, path: filePath };
+    } catch (err: any) {
+      return { success: false, error: err?.message || String(err) };
+    }
+  },
+);
+
+async function chooseDiagramExportPath(): Promise<{
+  success: boolean;
+  path?: string;
+  format?: 'svg' | 'png' | 'html';
+  canceled?: boolean;
+}> {
+  const savePath = await dialog.showSaveDialog({
+    title: 'Export diagram',
+    defaultPath: 'codemap-diagram.svg',
+    filters: [
+      { name: 'SVG Vector (insert in Word / Excel / PowerPoint)', extensions: ['svg'] },
+      { name: 'PNG Image', extensions: ['png'] },
+      { name: 'HTML (embedded SVG)', extensions: ['html', 'htm'] },
+    ],
+  });
+  if (savePath.canceled || !savePath.filePath) {
+    return { success: false, canceled: true };
+  }
+  let filePath = savePath.filePath;
+  const ext = path.extname(filePath).toLowerCase();
+  let format: 'svg' | 'png' | 'html' = 'svg';
+  if (ext === '.png') format = 'png';
+  else if (ext === '.html' || ext === '.htm') format = 'html';
+  else {
+    format = 'svg';
+    if (ext !== '.svg') filePath = `${filePath}.svg`;
+  }
+  return { success: true, path: filePath, format };
+}

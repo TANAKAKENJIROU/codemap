@@ -187,6 +187,51 @@ section('Cross-file strict path links');
     'CodeBehind resolves to page.aspx.cs',
   );
 
+  // C# using namespace -> call resolution
+  const utilCs = path.join(dir, 'Util.cs');
+  const mainCs = path.join(dir, 'Main.cs');
+  fs.writeFileSync(
+    utilCs,
+    `namespace MyApp.Utils {\n  public class Helper {\n    public static int Run() { return 1; }\n  }\n}\n`,
+  );
+  fs.writeFileSync(
+    mainCs,
+    `using MyApp.Utils;\nnamespace MyApp {\n  public class Main {\n    public void Go() { Helper.Run(); }\n  }\n}\n`,
+  );
+  const csDeps = analyzeCrossFileDependencies([
+    { path: utilCs, content: fs.readFileSync(utilCs, 'utf8') },
+    { path: mainCs, content: fs.readFileSync(mainCs, 'utf8') },
+  ]);
+  assert(
+    csDeps.some((d) => d.from === mainCs && d.to === utilCs && d.type === 'import' && d.status === 'resolved'),
+    'C# using namespace creates import link between files',
+  );
+  assert(
+    csDeps.some(
+      (d) =>
+        d.from === mainCs &&
+        d.to === utilCs &&
+        d.type === 'call' &&
+        d.status === 'resolved' &&
+        (d.functionName === 'Helper.Run' || d.functionName === 'Run'),
+    ),
+    'C# call resolves across files via using namespace link',
+  );
+
+  // ASP.NET redirect / transfer paths
+  const redirectPage = path.join(dir, 'redirect.aspx.cs');
+  const targetPage = path.join(dir, 'target.aspx');
+  fs.writeFileSync(redirectPage, `public class RedirectPage {\n  void Go() { Response.Redirect("target.aspx"); }\n}\n`);
+  fs.writeFileSync(targetPage, `<html></html>\n`);
+  const redirectDeps = analyzeCrossFileDependencies([
+    { path: redirectPage, content: fs.readFileSync(redirectPage, 'utf8') },
+    { path: targetPage, content: fs.readFileSync(targetPage, 'utf8') },
+  ]);
+  assert(
+    redirectDeps.some((d) => d.from === redirectPage && d.to === targetPage && d.status === 'resolved'),
+    'Response.Redirect resolves to target.aspx',
+  );
+
   // Fuzzy basename alone must fail across folders
   const other = path.join(dir, 'sub', 'b.ts');
   fs.mkdirSync(path.dirname(other), { recursive: true });
@@ -967,7 +1012,11 @@ section('Smooth load percent, workspace restore, search keyword highlight');
   const searchBox = fs.readFileSync(path.join(root, 'src/features/search/components/SearchBox.tsx'), 'utf8');
   const preview = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
   assert(palette.includes('splitHighlightParts(hit.name, query)'), 'Quick Open highlights the typed filename/path');
+  assert(palette.includes('title={hit.path}'), 'Quick Open shows full path tooltip on hover');
+  assert(palette.includes("direction: 'rtl'"), 'Quick Open prefers the end of long truncated paths');
+  assert(palette.includes('min(920px,96vw)'), 'Quick Open dialog is wide enough for long paths');
   assert(searchBox.includes('splitHighlightParts(m.text, localQuery)'), 'keyword search highlights the matched text');
+  assert(searchBox.includes('title={m.filePath}'), 'Ctrl+F results show full path tooltip on hover');
   assert(preview.includes("data-search-hit"), 'source view marks the current search keyword');
 }
 
@@ -1079,6 +1128,9 @@ section('Stable diagram culling and manual-open startup');
   const app = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
   const panel = fs.readFileSync(path.join(root, 'src/components/CodePreviewPanel.tsx'), 'utf8');
   const resizable = fs.readFileSync(path.join(root, 'src/shared/hooks/useResizable.tsx'), 'utf8');
+  const searchBox = fs.readFileSync(path.join(root, 'src/features/search/components/SearchBox.tsx'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+  const preload = fs.readFileSync(path.join(root, 'electron/preload.ts'), 'utf8');
 
   // The pan/zoom container mounts after early-return branches, so a mount effect would
   // measure a null ref once and leave the viewport at 0x0 forever.
@@ -1120,13 +1172,39 @@ section('Stable diagram culling and manual-open startup');
     'clicking a node opens the details panel',
   );
   assert(
-    app.includes('setOpenSearchSignal((n) => n + 1);'),
+    app.includes("e.key.toLowerCase() === 'f'") && app.includes('setOpenSearchSignal((n) => n + 1)'),
     'Ctrl+F opens the collapsed details panel',
   );
   assert(
-    panel.includes('if (openSearchSignal > 0) setSearchOpen(true);'),
+    app.includes("addEventListener('keydown', handleKeyDown, true)"),
+    'Ctrl+F is captured globally so it works from any focus target',
+  );
+  assert(
+    app.includes('clearDetailsView') && app.includes('hadActiveRef'),
+    'unchecking the last file clears Details and collapses it into the toolbar',
+  );
+  assert(
+    panel.includes('if (openSearchSignal > 0) summonSearch();'),
     'details panel opens search when summoned by Ctrl+F',
   );
+  assert(
+    panel.includes('focusSelectSignal={searchFocusTick}'),
+    'repeat Ctrl+F focuses the search box and selects the query text',
+  );
+  assert(
+    searchBox.includes('focusSelectSignal') && searchBox.includes('el.select()'),
+    'search input selects all text so the next keyword can be pasted with Ctrl+V',
+  );
+  assert(store.includes('clearDetailsView:'), 'store exposes clearDetailsView for empty checkbox state');
+  assert(
+    main.includes('export-diagram-dialog') && main.includes('export-diagram-write'),
+    'export shows a save dialog and supports writing SVG/PNG/HTML',
+  );
+  assert(
+    main.includes('SVG Vector (insert in Word / Excel / PowerPoint)'),
+    'export dialog lists SVG as an Office-friendly vector format',
+  );
+  assert(preload.includes('exportDiagramDialog'), 'preload exposes multi-format diagram export');
 }
 
 /* -------------------- New untitled buffer stays editable -------------------- */
@@ -1359,6 +1437,18 @@ section('Keep inner content after Ctrl+F then selecting parent');
   assert(diagram.includes('expandNode(node.id)'), 'selecting a parent keeps that node expanded so children stay visible');
   assert(diagram.includes('userPickRef'), 'a later parent click is not overwritten by the search jump timer');
   assert(diagram.includes('if (userPickRef.current) return'), 'search jump skips setSelectedNode after the user picked another node');
+  assert(diagram.includes('Layout not ready yet'), 'Ctrl+F retries pan when diagram layout is not ready yet');
+  assert(diagram.includes('laidOutCode, allNodeIds'), 'Ctrl+F pan retries when laidOutCode arrives');
+  assert(
+    diagram.includes('Unchecking / closing a region must never expand others') ||
+      diagram.includes('Removals / structure refreshes: do not touch expand state'),
+    'checking more files no longer resets the camera away from the jumped node',
+  );
+  assert(diagram.includes('uncheckFileRegion'), 'diagram X button unchecks the file instead of expanding others');
+  assert(diagram.includes('pruneFilePaths'), 'unchecking a file prunes expand state for that file only');
+  assert(diagram.includes('buildFullExportModel') && diagram.includes('buildDiagramExportSvg'), 'export builds a full vector diagram with nodes and links');
+  assert(diagram.includes('exportPickerOpen'), 'download asks which checked files to include');
+  assert(diagram.includes("focusKey = `file|${selectedFile.path}`"), 'Quick Open / file select centers the diagram on that file region');
   assert(preview.includes('exactNode: true'), 'search auto-scroll only runs for the matched node, not its parent');
   assert(!preview.includes('markKeywordInElement'), 'Details does not mutate Prism DOM for search keywords');
   assert(preview.includes('key={`${block.id}:${sourceStartLine}:${block.endLine}`}'), 'source highlighter remounts when switching parent/child nodes');

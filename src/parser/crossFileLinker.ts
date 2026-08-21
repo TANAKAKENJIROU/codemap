@@ -224,6 +224,35 @@ function collectPythonModules(content: string, fromFile: string, searchPaths: st
   while ((m = importRe.exec(content)) !== null) addMod(m[1], m.index);
 }
 
+function extractDeclaredNamespace(content: string): string | null {
+  const m = content.match(/^\s*namespace\s+([\w.]+)/m);
+  return m?.[1] ?? null;
+}
+
+function extractCSharpUsings(content: string): string[] {
+  const usings: string[] = [];
+  const re = /^\s*using\s+(?:static\s+)?([\w.]+)\s*;/gm;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    usings.push(m[1]);
+  }
+  return usings;
+}
+
+function resolveNamespaceTargets(usingNs: string, namespaceToFiles: Map<string, string[]>): string[] {
+  const out = new Set<string>();
+  for (const [ns, paths] of namespaceToFiles) {
+    if (ns === usingNs || ns.startsWith(`${usingNs}.`)) {
+      for (const p of paths) out.add(p);
+    }
+  }
+  return [...out];
+}
+
+function isCSharpSource(path: string): boolean {
+  return /\.(cs|aspx\.cs)$/i.test(path);
+}
+
 /** Collect file-path references from source (imports, includes, CodeBehind, Src, ...). */
 function collectPathRefs(
   content: string,
@@ -254,6 +283,19 @@ function collectPathRefs(
       re: /\b(?:file|path|include|configSource|virtualPath|xlink:href)\s*=\s*["']([^"']+)["']/gi,
       kind: 'reference',
     },
+    {
+      re: /\b(?:Server\.Transfer|Response\.Redirect|Server\.Execute)\s*\(\s*["']([^"']+)["']/gi,
+      kind: 'reference',
+    },
+    {
+      re: /\b(?:Server\.MapPath|ResolveUrl|VirtualPathUtility\.ToAbsolute)\s*\(\s*["']([^"']+)["']/gi,
+      kind: 'reference',
+    },
+    { re: /\bLoadControl\s*\(\s*["']([^"']+)["']/gi, kind: 'reference' },
+    { re: /\bRegister\s*=\s*["']([^"']+\.ascx)["']/gi, kind: 'reference' },
+    { re: /@\s*Register\b[^>]*\bSrc\s*=\s*["']([^"']+)["']/gi, kind: 'reference' },
+    { re: /CodeFile\s*=\s*["']([^"']+)["']/gi, kind: 'reference' },
+    { re: /Src\s*=\s*["']([^"']+\.ascx)["']/gi, kind: 'reference' },
   ];
 
   for (const { re, kind } of patterns) {
@@ -341,6 +383,44 @@ function extractCallNames(code: string): string[] {
     'Boolean',
     'JSON',
     'Promise',
+    'base',
+    'this',
+    'value',
+    'nameof',
+    'default',
+    'lock',
+    'foreach',
+    'var',
+    'const',
+    'static',
+    'public',
+    'private',
+    'protected',
+    'internal',
+    'override',
+    'virtual',
+    'sealed',
+    'partial',
+    'ref',
+    'out',
+    'in',
+    'get',
+    'set',
+    'add',
+    'remove',
+    'where',
+    'select',
+    'from',
+    'let',
+    'into',
+    'orderby',
+    'group',
+    'by',
+    'join',
+    'on',
+    'equals',
+    'ascending',
+    'descending',
   ]);
   const regex = /\b(?:new\s+)?(?:([A-Za-z_][\w]*)\.)?([A-Za-z_][\w]*)\s*\(/g;
   let match: RegExpExecArray | null;
@@ -435,6 +515,44 @@ export function analyzeCrossFileDependencies(
         status: target ? 'resolved' : 'missing',
         reason: target ? undefined : 'path_unresolved',
       });
+    }
+  }
+
+  const namespaceToFiles = new Map<string, string[]>();
+  for (const file of files) {
+    if (!isCSharpSource(file.path)) continue;
+    const ns = extractDeclaredNamespace(file.content);
+    if (!ns) continue;
+    const list = namespaceToFiles.get(ns) || [];
+    list.push(file.path);
+    namespaceToFiles.set(ns, list);
+  }
+
+  for (const file of files) {
+    if (!isCSharpSource(file.path)) continue;
+    const structure = structures.get(file.path) || [];
+    const fileRoot = structure.find((b) => b.type === 'file') || structure[0];
+    for (const usingNs of extractCSharpUsings(file.content)) {
+      for (const target of resolveNamespaceTargets(usingNs, namespaceToFiles)) {
+        if (target === file.path) continue;
+        const key = `${file.path}|${target}|import|${usingNs}|0|ok`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const targetStruct = structures.get(target) || [];
+        const targetRoot = targetStruct.find((b) => b.type === 'file') || targetStruct[0];
+        dependencies.push({
+          from: file.path,
+          to: target,
+          functionName: usingNs,
+          fromFunction: fileRoot?.name,
+          fromNodeId: fileRoot?.id,
+          toNodeId: targetRoot?.id,
+          lineNumber: 1,
+          definedLine: targetRoot?.startLine || 1,
+          type: 'import',
+          status: 'resolved',
+        });
+      }
     }
   }
 

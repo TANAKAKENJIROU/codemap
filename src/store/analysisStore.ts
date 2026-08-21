@@ -12,6 +12,7 @@ import {
   annotateExternalCalls,
 } from '../parser/crossFileLinker';
 import { buildWorkspaceSnapshot, parseWorkspaceSnapshot, WORKSPACE_SESSION_KEY } from '../utils/workspaceSession';
+import { useSearchStore } from './searchStore';
 
 type WorkerAnalysisResult = {
   format: DataFormat;
@@ -76,6 +77,17 @@ function getAnalysisWorker(): Worker | null {
 
 const WORKER_JOB_TIMEOUT_MS = 8000;
 const HYDRATE_BATCH = 4;
+const ANNOTATE_ALL_THRESHOLD = 250;
+const REBUILD_LINKS_DEBOUNCE_MS = 150;
+
+function hydrateBatchSize(count: number): number {
+  if (count <= 20) return HYDRATE_BATCH;
+  if (count <= 200) return 12;
+  if (count <= 2000) return 24;
+  return 32;
+}
+
+let rebuildLinksTimer: ReturnType<typeof setTimeout> | null = null;
 let restoringSession = false;
 
 function analyzeInWorker(
@@ -245,6 +257,7 @@ interface AnalysisState {
   updateNodeBody: (filePath: string, nodeId: string, newBody: string) => Promise<boolean>;
   analyzeActive: () => Promise<void>;
   rebuildCrossFileLinks: () => void;
+  clearDetailsView: () => void;
   clearAll: () => void;
 }
 
@@ -603,9 +616,27 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const current = get().files[index];
     if (!current) return;
     const nextActive = !current.active;
-    set((state) => ({
-      files: state.files.map((f, i) => (i === index ? { ...f, active: nextActive } : f)),
-    }));
+    set((state) => {
+      const files = state.files.map((f, i) => (i === index ? { ...f, active: nextActive } : f));
+      const selectedFile =
+        state.selectedFile && state.selectedFile.path === current.path
+          ? { ...state.selectedFile, active: nextActive }
+          : state.selectedFile;
+      const anyActive = files.some((f) => f.active);
+      if (!anyActive) {
+        return {
+          files,
+          selectedFile: null,
+          selectedNode: null,
+          selectedData: null,
+          codeStructure: [],
+        };
+      }
+      if (!nextActive && selectedFile?.path === current.path) {
+        return { files, selectedFile, selectedNode: null };
+      }
+      return { files, selectedFile };
+    });
     if (!nextActive) {
       get().rebuildCrossFileLinks();
       return;
@@ -627,7 +658,17 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   setAllActive: (active) => {
     set((state) => {
       const files = state.files.map((f) => ({ ...f, active }));
-      return { files };
+      if (!active) {
+        return {
+          files,
+          selectedFile: null,
+          selectedNode: null,
+          selectedData: null,
+          codeStructure: [],
+        };
+      }
+      const selectedFile = state.selectedFile ? { ...state.selectedFile, active: true } : state.selectedFile;
+      return { files, selectedFile };
     });
     if (active) void get().hydrateFiles(get().files.map((_, index) => index), true);
     else get().rebuildCrossFileLinks();
@@ -641,13 +682,45 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       if (!norm || norm === '(files)') return true;
       return p === norm || p.startsWith(`${norm}/`);
     };
-    const indices = get()
-      .files.map((file, index) => ({ file, index }))
-      .filter(({ file }) => matchesFolder(file.path))
-      .map(({ index }) => index);
-    set((state) => ({
-      files: state.files.map((f) => (matchesFolder(f.path) ? { ...f, active } : f)),
-    }));
+    const indices: number[] = [];
+    set((state) => {
+      const next = state.files.slice();
+      let changed = false;
+      for (let i = 0; i < next.length; i++) {
+        const file = next[i];
+        if (!matchesFolder(file.path)) continue;
+        indices.push(i);
+        if (file.active === active) continue;
+        next[i] = { ...file, active };
+        changed = true;
+      }
+      if (!changed && active) {
+        // Still hydrate if folder already marked active but unloaded.
+      } else if (!changed && !active) {
+        return {};
+      }
+      const anyActive = next.some((f) => f.active);
+      if (!anyActive) {
+        return {
+          files: next,
+          selectedFile: null,
+          selectedNode: null,
+          selectedData: null,
+          codeStructure: [],
+        };
+      }
+      const selectedFile = state.selectedFile
+        ? (() => {
+            const match = next.find((f) => f.path === state.selectedFile!.path);
+            return match ? { ...state.selectedFile, active: match.active } : state.selectedFile;
+          })()
+        : null;
+      return {
+        files: next,
+        selectedFile,
+        selectedNode: selectedFile && !selectedFile.active ? null : state.selectedNode,
+      };
+    });
     if (active) void get().hydrateFiles(indices, true);
     else get().rebuildCrossFileLinks();
   },
@@ -677,22 +750,27 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     const totalBytes = targetIndices.reduce((sum, index) => Math.max(1, get().files[index]?.size || 0) + sum, 0);
     let done = 0;
     const fileProgress = new Map<number, number>();
+    let progressRaf = 0;
     const reportProgress = () => {
-      const completedBytes = targetIndices.reduce(
-        (sum, index) => sum + Math.max(1, get().files[index]?.size || 0) * (fileProgress.get(index) || 0),
-        0,
-      );
-      set({ loadProgress: { done, total, completedBytes, totalBytes } });
+      if (progressRaf) return;
+      progressRaf = requestAnimationFrame(() => {
+        progressRaf = 0;
+        const completedBytes = targetIndices.reduce(
+          (sum, index) => sum + Math.max(1, get().files[index]?.size || 0) * (fileProgress.get(index) || 0),
+          0,
+        );
+        set({ loadProgress: { done, total, completedBytes, totalBytes } });
+      });
     };
     const updateFileProgress = (index: number, progress: number) => {
       fileProgress.set(index, Math.max(fileProgress.get(index) || 0, Math.min(1, progress)));
       reportProgress();
     };
     reportProgress();
+    const batchSize = hydrateBatchSize(targetIndices.length);
     try {
-      // Read in small batches so the percent bar advances with real I/O instead of jumping at the end.
-      for (let start = 0; start < targetIndices.length; start += HYDRATE_BATCH) {
-        const batch = targetIndices.slice(start, start + HYDRATE_BATCH);
+      for (let start = 0; start < targetIndices.length; start += batchSize) {
+        const batch = targetIndices.slice(start, start + batchSize);
         const prepared = await Promise.all(
           batch.map(async (index) => {
             let file: CodeFile | undefined;
@@ -728,39 +806,38 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
           }),
         );
         const byIndex = new Map(prepared.filter(Boolean).map((item) => [item!.index, item!]));
-        set((state) => ({
-          loadProgress: {
-            done,
-            total,
-            completedBytes: targetIndices.reduce(
+        if (byIndex.size) {
+          set((state) => {
+            const next = state.files.slice();
+            for (const [index, item] of byIndex) {
+              next[index] = {
+                ...next[index],
+                content: item.parsed.content,
+                loaded: true,
+                active: activate ? true : next[index].active,
+                encoding: item.encoding,
+                encodingDetected: item.encoding,
+                size: next[index].size ?? item.parsed.content.length,
+                lineCount: Math.max(1, item.parsed.content.split(/\r?\n/).length),
+                analysis: item.parsed.analysis,
+                format: item.parsed.format,
+                formatProvisional: false,
+                codeStructure: item.parsed.codeStructure,
+              };
+            }
+            const completedBytes = targetIndices.reduce(
               (sum, index) => sum + Math.max(1, get().files[index]?.size || 0) * (fileProgress.get(index) || 0),
               0,
-            ),
-            totalBytes,
-          },
-          files: byIndex.size
-            ? state.files.map((file, index) => {
-                const item = byIndex.get(index);
-                if (!item) return file;
-                return {
-                  ...file,
-                  content: item.parsed.content,
-                  loaded: true,
-                  active: activate ? true : file.active,
-                  encoding: item.encoding,
-                  encodingDetected: item.encoding,
-                  size: file.size ?? item.parsed.content.length,
-                  lineCount: Math.max(1, item.parsed.content.split(/\r?\n/).length),
-                  analysis: item.parsed.analysis,
-                  format: item.parsed.format,
-                  formatProvisional: false,
-                  codeStructure: item.parsed.codeStructure,
-                };
-              })
-            : state.files,
-        }));
+            );
+            return {
+              loadProgress: { done, total, completedBytes, totalBytes },
+              files: next,
+            };
+          });
+        }
       }
     } finally {
+      if (progressRaf) cancelAnimationFrame(progressRaf);
       set({
         loadProgress: { done: total, total, completedBytes: totalBytes, totalBytes },
       });
@@ -1361,22 +1438,49 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   },
 
   rebuildCrossFileLinks: () => {
-    const files = get().files;
-    const deps = rebuildDeps(files);
-    const selected = get().selectedFile;
+    if (rebuildLinksTimer) clearTimeout(rebuildLinksTimer);
+    rebuildLinksTimer = setTimeout(() => {
+      rebuildLinksTimer = null;
+      const files = get().files;
+      const deps = rebuildDeps(files);
+      const selected = get().selectedFile;
+      const activeLoadedCount = files.filter((f) => f.active && f.loaded).length;
+
+      if (activeLoadedCount > ANNOTATE_ALL_THRESHOLD) {
+        set({
+          crossFileDependencies: deps,
+          codeStructure:
+            selected?.codeStructure
+              ? annotateExternalCalls(selected.codeStructure, deps, selected.path)
+              : get().codeStructure,
+        });
+        return;
+      }
+
+      set({
+        crossFileDependencies: deps,
+        files: files.map((f) => ({
+          ...f,
+          codeStructure: f.codeStructure
+            ? annotateExternalCalls(f.codeStructure, deps, f.path)
+            : f.codeStructure,
+        })),
+        codeStructure:
+          selected?.codeStructure
+            ? annotateExternalCalls(selected.codeStructure, deps, selected.path)
+            : get().codeStructure,
+      });
+    }, REBUILD_LINKS_DEBOUNCE_MS);
+  },
+
+  clearDetailsView: () => {
     set({
-      crossFileDependencies: deps,
-      files: files.map((f) => ({
-        ...f,
-        codeStructure: f.codeStructure
-          ? annotateExternalCalls(f.codeStructure, deps, f.path)
-          : f.codeStructure,
-      })),
-      codeStructure:
-        selected?.codeStructure
-          ? annotateExternalCalls(selected.codeStructure, deps, selected.path)
-          : get().codeStructure,
+      selectedNode: null,
+      selectedData: null,
+      selectedFile: null,
+      codeStructure: [],
     });
+    useSearchStore.getState().clear();
   },
 
   clearAll: () => {

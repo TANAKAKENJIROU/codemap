@@ -45,7 +45,17 @@ interface ElectronAPI {
   pathExists: (filePath: string) => Promise<{ success: boolean; exists?: boolean; error?: string }>;
   loadWorkspaceSession: () => Promise<{ success: boolean; content?: string | null; error?: string }>;
   saveWorkspaceSession: (content: string) => Promise<{ success: boolean; error?: string }>;
-  exportSvg: (svgContent: string) => Promise<{ success: boolean; path?: string }>;
+  exportSvg: (svgContent: string) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>;
+  exportDiagramDialog: () => Promise<{
+    success: boolean;
+    path?: string;
+    format?: 'svg' | 'png' | 'html';
+    canceled?: boolean;
+  }>;
+  exportDiagramWrite: (
+    filePath: string,
+    payload: { format: 'svg' | 'png' | 'html'; content: string | number[] },
+  ) => Promise<{ success: boolean; path?: string; error?: string }>;
   setWindowTheme: (mode: 'dark' | 'light') => Promise<{ success: boolean }>;
   onMenuNewFile: (callback: () => void) => void;
   onMenuLoadFile: (callback: () => void) => void;
