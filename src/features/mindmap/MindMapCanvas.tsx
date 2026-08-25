@@ -32,7 +32,7 @@ import {
   cloneSelectionSubtrees,
   createEmptyMindMap,
   cutNodesPromoteChildren,
-  deleteNodes,
+  deleteNodesSmart,
   distanceGuidesAround,
   insertBeforeSmart,
   layoutMindMap,
@@ -41,8 +41,8 @@ import {
   nodesInRange,
   nodesInRect,
   parseMindMap,
-  pasteNodes,
-  reflowChildrenOfParent,
+  pasteNodesReplace,
+  reflowBranchAndAncestors,
   serializeMindMap,
   smartBeautifyLayout,
   snapNodePosition,
@@ -380,30 +380,31 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     const res = cutNodesPromoteChildren(doc, selectedIds);
     if (!res) return;
     clipboardRef.current = { nodes: res.cut.length ? res.cut : nodes, mode: 'cut' };
-    const laidNow = layoutMindMap(res.doc.root);
-    let next = snapshotExactLayout(res.doc, laidNow);
-    // Reflow parents that received promoted children.
+    let next = snapshotExactLayout(res.doc, layoutMindMap(res.doc.root));
     const parentIds = new Set<string>();
     for (const id of selectedIds) {
       const p = laid.find((n) => n.id === id)?.parentId;
       if (p) parentIds.add(p);
     }
-    for (const pid of parentIds) next = reflowChildrenOfParent(next, pid);
+    for (const pid of parentIds) next = reflowBranchAndAncestors(next, pid);
     commit(next, next.root.id);
   }, [commit, doc, laid, selectedIds]);
 
   const onPaste = useCallback(() => {
     const clip = clipboardRef.current;
     if (!clip?.nodes.length) return;
-    const asSibling = selectedId !== doc.root.id;
-    const res = pasteNodes(doc, selectedId, clip.nodes, asSibling);
+    // Replace from the selected node position (Excel-like overwrite at caret/selection).
+    const res = pasteNodesReplace(doc, selectedId, clip.nodes);
     if (!res) return;
     let next = snapshotExactLayout(res.doc, layoutMindMap(res.doc.root));
-    const first = layoutMindMap(next.root).find((n) => n.id === res.nodeIds[0]);
-    if (first?.parentId) next = reflowChildrenOfParent(next, first.parentId);
-    else next = reflowChildrenOfParent(next, next.root.id);
+    next = reflowBranchAndAncestors(next, res.parentId);
     commit(next, res.nodeIds);
   }, [commit, doc, selectedId]);
+
+  const onDelete = useCallback(() => {
+    const next = deleteNodesSmart(doc, selectedIds);
+    if (next) commit(next, next.root.id);
+  }, [commit, doc, selectedIds]);
 
   const handleNodeClick = useCallback(
     (e: React.MouseEvent, nodeId: string) => {
@@ -519,8 +520,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        const next = deleteNodes(doc, selectedIds);
-        if (next) commit(next, next.root.id);
+        onDelete();
         return;
       }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -538,7 +538,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [commit, doc, editingId, laid, onAddChild, onAddSibling, onCopy, onCut, onInsertBefore, onPaste, redo, selectOnly, selected, selectedId, selectedIds, startEdit, undo]);
+  }, [commit, doc, editingId, laid, onAddChild, onAddSibling, onCopy, onCut, onDelete, onInsertBefore, onPaste, redo, selectOnly, selected, selectedId, selectedIds, startEdit, undo]);
 
   useEffect(() => {
     const el = containerRef.current;

@@ -44,6 +44,9 @@ import {
   addChildSmart,
   distanceGuidesAround,
   snapNodeSize,
+  pasteNodesReplace,
+  deleteNodesSmart,
+  cloneSelectionSubtrees,
 } from '../src/features/mindmap/mindmapModel';
 import { buildDiagramExportSvg } from '../src/utils/diagramExport';
 
@@ -1571,6 +1574,9 @@ section('Mind map (MindMup-style) MVP');
   assert(canvasSrc.includes('onCopy') && canvasSrc.includes('onCut') && canvasSrc.includes('onPaste'), 'mind map supports copy/cut/paste');
   assert(canvasSrc.includes('onInsertBefore') && canvasSrc.includes('onSmartBeautify'), 'mind map supports insert-before and smart beautify');
   assert(canvasSrc.includes('addChildSmart'), 'adding nodes uses smart branch spacing');
+  assert(canvasSrc.includes('pasteNodesReplace'), 'Ctrl+V replaces from the selected node');
+  assert(canvasSrc.includes('deleteNodesSmart'), 'delete reflows parents to stay centered');
+  assert(canvasSrc.includes('reflowBranchAndAncestors'), 'add/delete push sibling clusters via ancestor reflow');
   {
     const base = createEmptyMindMap('Root');
     const a = addChildSmart(base, base.root.id, 'A');
@@ -1578,7 +1584,6 @@ section('Mind map (MindMup-style) MVP');
     const cut = cutNodesPromoteChildren(b!.doc, [a!.nodeId]);
     assert(!!cut && cut.doc.root.children.some((c) => c.text === 'B'), 'cut promotes child to reconnect with parent');
     assert(cut!.cut.length === 1 && cut!.cut[0].text === 'A', 'cut clipboard keeps the removed node');
-    const branch = addChildSmart(createEmptyMindMap('Root'), createEmptyMindMap('Root').root.id, 'X');
     // Rebuild a small tree: Root -> [First, Second]
     let tree = createEmptyMindMap('Root');
     const first = addChildSmart(tree, tree.root.id, 'First');
@@ -1597,6 +1602,33 @@ section('Mind map (MindMup-style) MVP');
     assert(dists.some((d) => d.label === '20'), 'distance guides report gap between nearby nodes');
     const sized = snapNodeSize(0, 0, 100, 50, [{ x: 108, y: 0, w: 40, h: 80 }], 10);
     assert(Math.abs(sized.w - 108) < 0.01 && sized.guides.some((g) => g.orient === 'v'), 'resize snap can align to neighbor edges');
+
+    // Delete re-centers remaining siblings under parent.
+    let t2 = createEmptyMindMap('Root');
+    const c1 = addChildSmart(t2, t2.root.id, 'C1');
+    t2 = c1!.doc;
+    const c2 = addSiblingSmart(t2, c1!.nodeId, 'C2');
+    t2 = c2!.doc;
+    const c3 = addSiblingSmart(t2, c2!.nodeId, 'C3');
+    t2 = c3!.doc;
+    const afterDel = deleteNodesSmart(t2, [c2!.nodeId]);
+    assert(!!afterDel && afterDel.root.children.length === 2, 'delete removes a node and keeps siblings');
+    const laidDel = layoutMindMap(afterDel!.root);
+    const rootLaid = laidDel.find((n) => n.id === afterDel!.root.id)!;
+    const kidsLaid = laidDel.filter((n) => n.parentId === afterDel!.root.id);
+    const midKids = (Math.min(...kidsLaid.map((k) => k.y)) + Math.max(...kidsLaid.map((k) => k.y + k.h))) / 2;
+    assert(Math.abs(rootLaid.y + rootLaid.h / 2 - midKids) < 2, 'after delete parent stays centered on remaining children');
+
+    // Paste replaces selected node at that slot.
+    let t3 = createEmptyMindMap('Root');
+    const x = addChildSmart(t3, t3.root.id, 'X');
+    t3 = x!.doc;
+    const y = addSiblingSmart(t3, x!.nodeId, 'Y');
+    t3 = y!.doc;
+    const clip = cloneSelectionSubtrees(t3.root, [x!.nodeId]);
+    assert(clip.length === 1 && clip[0].text === 'X' && clip[0].color != null, 'copy keeps visual properties of the node');
+    const pasted = pasteNodesReplace(t3, y!.nodeId, clip);
+    assert(!!pasted && pasted.doc.root.children.map((c) => c.text).join(',') === 'X,X', 'paste replaces the selected node in place');
   }
   const removed = deleteNode(withSib!.doc, withSib!.nodeId);
   assert(!!removed && removed.root.children.length === 1, 'delete removes a non-root node');
