@@ -6,7 +6,7 @@ import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import { buildExplorerTree, flattenTree, revealFoldersForFile, findVisiblePathRowIndex } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.63';
+const APP_VERSION = '3.2.64';
 const EXPANDED_FOLDERS_KEY = 'codemap-expanded-folders';
 /** Compact VS Code-style rows: one line per folder/file. */
 const FILE_ROW_HEIGHT = 24;
@@ -30,6 +30,7 @@ function getBadge(format?: DataFormat): { label: string; color: string } {
     css: { label: 'CSS', color: 'bg-sky-600' },
     csv: { label: 'CSV', color: 'bg-lime-600' },
     mermaid: { label: 'MMD', color: 'bg-teal-600' },
+    mindmap: { label: 'MIND', color: 'bg-fuchsia-600' },
     aspx: { label: 'ASPX', color: 'bg-violet-600' },
     cs: { label: 'C#', color: 'bg-violet-700' },
     java: { label: 'JAVA', color: 'bg-red-700' },
@@ -44,6 +45,7 @@ function getBadge(format?: DataFormat): { label: string; color: string } {
 
 const FileManager: React.FC = () => {
   const [loading, setLoading] = useState(false);
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem(EXPANDED_FOLDERS_KEY);
@@ -64,6 +66,7 @@ const FileManager: React.FC = () => {
     addFile,
     addFileMetadataBatch,
     createUntitledFile,
+    createUntitledMindMap,
     removeFile,
     toggleFileActive,
     setFolderActive,
@@ -122,9 +125,21 @@ const FileManager: React.FC = () => {
 
   const handleNewFile = async () => {
     if (loading) return;
+    setNewMenuOpen(false);
     setLoading(true);
     try {
       await createUntitledFile();
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleNewMindMap = async () => {
+    if (loading) return;
+    setNewMenuOpen(false);
+    setLoading(true);
+    try {
+      await createUntitledMindMap();
     } finally {
       setLoading(false);
     }
@@ -297,16 +312,36 @@ const FileManager: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-3 gap-2">
-          <button
-            onClick={() => void handleNewFile()}
-            disabled={loading}
-            data-action="new-file"
-            className="flex items-center justify-center gap-1 px-2 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition"
-            title="New file (Ctrl+N)"
-          >
-            <Plus size={14} />
-            New
-          </button>
+          <div className="relative">
+            <button
+              onClick={() => setNewMenuOpen((o) => !o)}
+              disabled={loading}
+              data-action="new-file"
+              className="w-full flex items-center justify-center gap-1 px-2 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition"
+              title="New file or mind map (Ctrl+N)"
+            >
+              <Plus size={14} />
+              New
+            </button>
+            {newMenuOpen && (
+              <div className="absolute left-0 right-0 top-full mt-1 z-30 rounded-lg border border-gray-700 bg-gray-900 shadow-xl overflow-hidden">
+                <button
+                  type="button"
+                  className="w-full text-left px-3 py-2 text-xs text-gray-200 hover:bg-gray-800"
+                  onClick={() => void handleNewFile()}
+                >
+                  Code file
+                </button>
+                <button
+                  type="button"
+                  className="w-full text-left px-3 py-2 text-xs text-gray-200 hover:bg-gray-800"
+                  onClick={() => void handleNewMindMap()}
+                >
+                  Mind map
+                </button>
+              </div>
+            )}
+          </div>
           <button
             onClick={handleAddFile}
             disabled={loading}

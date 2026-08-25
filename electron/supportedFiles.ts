@@ -39,6 +39,8 @@ export const SUPPORTED_EXTENSIONS = [
   'csv',
   'tsv',
   'mmd',
+  'mup',
+  'mindmap',
   'md',
   'txt',
   'sql',

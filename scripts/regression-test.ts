@@ -22,6 +22,15 @@ import { crossLinkKey } from '../src/parser/crossFileLinker';
 import { splitHighlightParts } from '../src/utils/searchHighlight';
 import { buildWorkspaceSnapshot, parseWorkspaceSnapshot } from '../src/utils/workspaceSession';
 import { nextDisplayedPercent } from '../src/utils/smoothProgress';
+import {
+  createEmptyMindMap,
+  serializeMindMap,
+  parseMindMap,
+  addChild,
+  addSibling,
+  layoutMindMap,
+  deleteNode,
+} from '../src/features/mindmap/mindmapModel';
 
 const fixtures = path.join(__dirname, '../test-fixtures');
 const root = path.join(__dirname, '..');
@@ -1064,7 +1073,7 @@ section('Large workspace lazy-load guards');
     'parent-child links are not dropped just because one node was culled',
   );
   assert(
-    diagram.includes('files.filter((f) => f.active && f.loaded)'),
+    diagram.includes("files.filter((f) => f.active && f.loaded && f.format !== 'mindmap')"),
     'diagram shows every fully loaded checked file',
   );
   assert(!diagram.includes('scoped.slice(0, 64)'), 'diagram no longer caps checked files to a neighborhood subset');
@@ -1457,6 +1466,30 @@ section('Keep inner content after Ctrl+F then selecting parent');
   assert(fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8').includes('transform: `scale(${detailsZoom})`'), 'details zoom uses transform scale instead of CSS zoom overlay');
   assert(store.includes('function normalizeSelectedNode'), 'selected nodes are resolved back to the canonical code block');
   assert(store.includes('id: `${file.path}::${canonical.id}`'), 'canonical selection keeps a prefixed id for diagram highlight');
+}
+
+section('Mind map (MindMup-style) MVP');
+{
+  const doc = createEmptyMindMap('Root');
+  assert(doc.kind === 'codemap-mindmap', 'mind map doc has codemap kind');
+  const raw = serializeMindMap(doc);
+  assert(parseMindMap(raw)?.root.text === 'Root', 'mind map round-trips through JSON');
+  const withChild = addChild(doc, doc.root.id, 'Child');
+  assert(!!withChild && withChild.doc.root.children.length === 1, 'Tab-equivalent addChild creates a child');
+  const withSib = addSibling(withChild!.doc, withChild!.nodeId, 'Sibling');
+  assert(!!withSib && withSib.doc.root.children.length === 2, 'Enter-equivalent addSibling creates a sibling');
+  const laid = layoutMindMap(withSib!.doc.root);
+  assert(laid.length === 3, 'layout places root + 2 children');
+  assert(laid.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y)), 'layout assigns coordinates');
+  const removed = deleteNode(withSib!.doc, withSib!.nodeId);
+  assert(!!removed && removed.root.children.length === 1, 'delete removes a non-root node');
+  const fm = fs.readFileSync(path.join(root, 'src/components/FileManager.tsx'), 'utf8');
+  const storeMm = fs.readFileSync(path.join(root, 'src/store/analysisStore.ts'), 'utf8');
+  const diagramMm = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
+  assert(fm.includes('handleNewMindMap') && fm.includes('Mind map'), 'New menu offers Mind map');
+  assert(storeMm.includes('createUntitledMindMap'), 'store can create an untitled mind map');
+  assert(diagramMm.includes('MindMapCanvas'), 'diagram center hosts the mind map editor');
+  assert(fs.readFileSync(path.join(root, 'src/parser/formatParser.ts'), 'utf8').includes("'mindmap'"), 'mindmap is a detected format');
 }
 
 runAsyncSuites()

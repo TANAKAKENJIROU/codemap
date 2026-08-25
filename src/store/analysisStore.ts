@@ -13,6 +13,7 @@ import {
 } from '../parser/crossFileLinker';
 import { buildWorkspaceSnapshot, parseWorkspaceSnapshot, WORKSPACE_SESSION_KEY } from '../utils/workspaceSession';
 import { useSearchStore } from './searchStore';
+import { createEmptyMindMap, serializeMindMap } from '../features/mindmap/mindmapModel';
 
 type WorkerAnalysisResult = {
   format: DataFormat;
@@ -240,6 +241,7 @@ interface AnalysisState {
   persistSession: () => Promise<void>;
   restoreSession: () => Promise<void>;
   createUntitledFile: () => Promise<void>;
+  createUntitledMindMap: () => Promise<void>;
   replaceFileContent: (path: string, content: string, redetectFormat?: boolean) => Promise<void>;
   removeFile: (index: number) => void;
   toggleFileActive: (index: number) => void;
@@ -531,6 +533,37 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
     await get().addFile(path, '', 'UTF-8');
   },
 
+  createUntitledMindMap: async () => {
+    const state = get();
+    const n =
+      state.files.filter((f) => f.path.startsWith('untitled://') && f.path.includes('.mup')).length + 1;
+    const path = `untitled://mindmap-${n}.mup`;
+    const doc = createEmptyMindMap('Central Idea');
+    const content = serializeMindMap(doc);
+    const encoding: Encoding = 'UTF-8';
+    const newFile: CodeFile = {
+      path,
+      content,
+      active: true,
+      loaded: true,
+      size: content.length,
+      lineCount: Math.max(1, content.split(/\r?\n/).length),
+      encoding,
+      encodingDetected: encoding,
+      format: 'mindmap',
+      formatProvisional: false,
+    };
+    const files = [...state.files, newFile];
+    set({
+      files,
+      selectedFile: newFile,
+      selectedData: { format: 'mindmap', data: doc, raw: content, encoding },
+      selectedNode: null,
+      codeStructure: [],
+      pendingRevealPath: path,
+    });
+  },
+
   replaceFileContent: async (path, content, redetectFormat = true) => {
     const state = get();
     const index = state.files.findIndex((f) => f.path === path);
@@ -560,6 +593,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         cs: 'cs',
         aspx: 'aspx',
         mermaid: 'mmd',
+        mindmap: 'mup',
         code: 'txt',
       };
       const ext = extMap[format];

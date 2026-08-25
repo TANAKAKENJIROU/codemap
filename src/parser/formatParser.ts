@@ -18,6 +18,7 @@ export type DataFormat =
   | 'java'
   | 'aspx'
   | 'mermaid'
+  | 'mindmap'
   | 'custom';
 
 export const FORMAT_OPTIONS: { value: DataFormat; label: string }[] = [
@@ -35,6 +36,7 @@ export const FORMAT_OPTIONS: { value: DataFormat; label: string }[] = [
   { value: 'aspx', label: 'ASPX' },
   { value: 'code', label: 'Code' },
   { value: 'mermaid', label: 'MMD' },
+  { value: 'mindmap', label: 'Mind' },
   { value: 'custom', label: 'Text' },
 ];
 
@@ -78,13 +80,15 @@ export function detectFormat(content: string, filePath = ''): DataFormat {
   if (['xml', 'xsl', 'xslt', 'xsd', 'dtd', 'resx', 'wsdl', 'config', 'sitemap'].includes(ext)) return 'xml';
   if (['csv', 'tsv'].includes(ext)) return 'csv';
   if (['mmd', 'mermaid'].includes(ext)) return 'mermaid';
+  if (ext === 'mup' || ext === 'mindmap') return 'mindmap';
 
   const trimmed = content.trim();
   if (!trimmed) return 'custom';
 
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
-      JSON.parse(trimmed);
+      const parsed = JSON.parse(trimmed) as { kind?: string };
+      if (parsed?.kind === 'codemap-mindmap') return 'mindmap';
       return 'json';
     } catch {
       /* fallthrough */
@@ -274,6 +278,12 @@ export async function parseData(
         return codeToDiagramData(content, filePath);
       case 'mermaid':
         return { type: 'MermaidDiagram', content, isMermaid: true };
+      case 'mindmap':
+        try {
+          return JSON.parse(content);
+        } catch {
+          return { type: 'MindMap', content };
+        }
       default:
         try {
           return JSON.parse(content);

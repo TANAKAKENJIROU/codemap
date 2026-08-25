@@ -22,6 +22,7 @@ import {
   wrapSvgAsHtml,
   type DiagramExportModel,
 } from '../../../utils/diagramExport';
+import { MindMapCanvas } from '../../mindmap';
 
 const NODE_W_MIN = 180;
 const NODE_W_MAX = 420;
@@ -598,7 +599,7 @@ const DiagramViewer: React.FC = () => {
    * shows that complete file (not a selected-neighborhood / capped subset).
    */
   const activeFiles = useMemo(
-    () => files.filter((f) => f.active && f.loaded),
+    () => files.filter((f) => f.active && f.loaded && f.format !== 'mindmap'),
     [files],
   );
   const checkedPathsKey = useMemo(() => activeFiles.map((f) => f.path).join('\0'), [activeFiles]);
@@ -1372,7 +1373,11 @@ const DiagramViewer: React.FC = () => {
     }
     return selected ? [...rest, selected] : rest;
   }, [positionedCrossLinks, selectedLinkKey]);
-  // No checked files -> blank canvas
+  // No checked files -> blank canvas (mind maps use their own editor)
+  if (selectedFile?.format === 'mindmap' && selectedFile.loaded) {
+    return <MindMapCanvas filePath={selectedFile.path} content={selectedFile.content} />;
+  }
+
   if (activeFiles.length === 0) {
     return <div className="flex-1 bg-gray-950 min-w-0" />;
   }

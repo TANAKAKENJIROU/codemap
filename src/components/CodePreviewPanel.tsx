@@ -160,7 +160,8 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
 
   const block = isCodeBlock(selectedNode) ? selectedNode : null;
   const diagramNode = !block && selectedNode ? (selectedNode as DiagramNode) : null;
-  const isUntitledEditor = !selectedNode && !!selectedFile?.path.startsWith('untitled://');
+  const isMindMap = selectedFile?.format === 'mindmap';
+  const isUntitledEditor = !selectedNode && !!selectedFile?.path.startsWith('untitled://') && !isMindMap;
 
   useEffect(() => {
     setUntitledDraft(isUntitledEditor ? selectedFile?.content || '' : '');
@@ -473,6 +474,14 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
         {!selectedNode && !selectedFile && (
           <div className="flex items-center justify-center text-gray-500 text-sm p-6 text-center h-full">
             Click a function on the fishbone
+          </div>
+        )}
+
+        {isMindMap && selectedFile && (
+          <div className="p-4 text-xs text-gray-300 space-y-2">
+            <p className="text-fuchsia-300 font-semibold">Mind map</p>
+            <p>Edit the map in the center panel (MindMup-style shortcuts).</p>
+            <p className="text-gray-500">Tab = child ? Enter = sibling ? Space = edit ? Ctrl+Scroll = zoom</p>
           </div>
         )}
 
