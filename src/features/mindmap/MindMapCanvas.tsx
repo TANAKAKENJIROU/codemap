@@ -78,6 +78,57 @@ function readThemeBg(): string {
   return getComputedStyle(document.documentElement).getPropertyValue('--cm-diagram-bg1').trim() || '#12181f';
 }
 
+/** Estimate caret index for center-aligned multiline node text at a local click. */
+function caretIndexAtLocalPoint(
+  text: string,
+  bold: boolean | undefined,
+  nodeW: number,
+  nodeH: number,
+  localX: number,
+  localY: number,
+): number {
+  const lines = String(text || '').split(/\n/);
+  const lineH = 18;
+  const blockH = Math.max(lineH, lines.length * lineH);
+  const top = nodeH / 2 - blockH / 2;
+  let lineIdx = Math.floor((localY - top) / lineH);
+  lineIdx = Math.max(0, Math.min(lines.length - 1, lineIdx));
+
+  let canvas: HTMLCanvasElement | null = null;
+  let ctx: CanvasRenderingContext2D | null = null;
+  if (typeof document !== 'undefined') {
+    canvas = document.createElement('canvas');
+    ctx = canvas.getContext('2d');
+    if (ctx) ctx.font = `${bold ? 700 : 500} 13px "Noto Sans", "Segoe UI", sans-serif`;
+  }
+
+  const measure = (s: string) => {
+    if (ctx) return ctx.measureText(s || '').width;
+    return (s || '').length * (bold ? 8.2 : 7.4);
+  };
+
+  const line = lines[lineIdx] || '';
+  const lineW = measure(line);
+  const left = nodeW / 2 - lineW / 2;
+  const rel = localX - left;
+  let col = line.length;
+  if (rel <= 0) col = 0;
+  else {
+    for (let i = 0; i < line.length; i++) {
+      const mid = (measure(line.slice(0, i)) + measure(line.slice(0, i + 1))) / 2;
+      if (rel <= mid) {
+        col = i;
+        break;
+      }
+      col = i + 1;
+    }
+  }
+
+  let offset = 0;
+  for (let i = 0; i < lineIdx; i++) offset += lines[i].length + 1;
+  return offset + col;
+}
+
 /** MindMup-like offline mind map editor for CodeMap. */
 export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content }) => {
   const replaceFileContent = useAnalysisStore((s) => s.replaceFileContent);
@@ -222,17 +273,29 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     });
   }, [doc, persist]);
 
-  const startEdit = useCallback((node: LaidMindNode) => {
-    selectOnly(node.id);
-    setEditingId(node.id);
-    setEditText(node.text);
-    window.setTimeout(() => {
-      editRef.current?.focus();
-      // Place caret at end so double-click edit keeps multiline text intact.
-      const len = node.text.length;
-      editRef.current?.setSelectionRange(len, len);
-    }, 0);
-  }, [selectOnly]);
+  const startEdit = useCallback(
+    (node: LaidMindNode, clientX?: number, clientY?: number) => {
+      selectOnly(node.id);
+      setEditingId(node.id);
+      setEditText(node.text);
+      let caret = node.text.length;
+      if (clientX != null && clientY != null && containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        // Use current transform from state via closure ? recomputed after layout paint.
+        const localX = (clientX - rect.left - transform.x) / transform.k - node.x;
+        const localY = (clientY - rect.top - transform.y) / transform.k - node.y;
+        caret = caretIndexAtLocalPoint(node.text, node.bold, node.w, node.h, localX, localY);
+      }
+      window.setTimeout(() => {
+        const ta = editRef.current;
+        if (!ta) return;
+        ta.focus();
+        const c = Math.max(0, Math.min(node.text.length, caret));
+        ta.setSelectionRange(c, c);
+      }, 0);
+    },
+    [selectOnly, transform.k, transform.x, transform.y],
+  );
 
   const finishEdit = useCallback(() => {
     if (!editingId) return;
@@ -396,6 +459,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     const el = containerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      // Shift + scroll pans horizontally (trackpads may already send deltaX).
+      if (e.shiftKey && !(e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        const dx = e.deltaX !== 0 ? e.deltaX : e.deltaY;
+        setTransform((t) => ({ ...t, x: t.x - dx }));
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey)) {
         setTransform((t) => ({ ...t, x: t.x - e.deltaX, y: t.y - e.deltaY }));
         return;
@@ -615,7 +685,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
           ? 'grabbing'
           : dragKind === 'marquee'
             ? 'crosshair'
-            : 'default';
+            : 'grab';
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden min-w-0 relative" style={{ background: 'var(--cm-bg)', color: 'var(--cm-text)' }}>
@@ -679,13 +749,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         style={{ cursor: dragCursor }}
         onPointerDown={(e) => {
           if ((e.target as Element).closest?.('[data-mind-node],[data-mind-toolbar],[data-mind-plus],[data-mind-resize]')) return;
-          const pan = e.button === 1 || e.altKey;
-          if (pan) {
-            dragRef.current = { kind: 'pan', moved: false, sx: e.clientX, sy: e.clientY, ox: transform.x, oy: transform.y };
-          } else {
+          // Empty drag = pan map; Alt / middle-button drag = marquee multi-select.
+          const marqueeSelect = e.button === 1 || e.altKey;
+          if (marqueeSelect) {
             const w = clientToWorld(e.clientX, e.clientY);
             dragRef.current = { kind: 'marquee', moved: false, x0: w.x, y0: w.y, x1: w.x, y1: w.y };
             setMarquee({ x0: w.x, y0: w.y, x1: w.x, y1: w.y });
+          } else {
+            dragRef.current = { kind: 'pan', moved: false, sx: e.clientX, sy: e.clientY, ox: transform.x, oy: transform.y };
           }
           (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
         }}
@@ -841,7 +912,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                     e.preventDefault();
-                    startEdit(n);
+                    startEdit(n, e.clientX, e.clientY);
                   }}
                 >
                   <rect
@@ -1008,8 +1079,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                 setEditingId(null);
                 return;
               }
-              // Enter = newline; Ctrl/Cmd+Enter commits.
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              // Enter finishes edit; Shift+Enter inserts a newline.
+              if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 finishEdit();
               }
@@ -1045,7 +1116,20 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         >
           <p className="font-semibold mb-2">Welcome. Try the basics</p>
           <ul className="space-y-1" style={{ color: 'var(--cm-muted)' }}>
-            <li>Drag empty area to marquee-select</li>
+            <li>Drag empty area to pan</li>
+            <li>
+              <kbd className="px-1 rounded" style={{ background: 'var(--cm-panel-2)' }}>
+                Alt
+              </kbd>
+              +drag to marquee-select
+            </li>
+            <li>
+              <kbd className="px-1 rounded" style={{ background: 'var(--cm-panel-2)' }}>
+                Shift
+              </kbd>
+              +scroll for horizontal pan
+            </li>
+            <li>Double-click to edit (Enter done, Shift+Enter newline)</li>
             <li>
               <kbd className="px-1 rounded" style={{ background: 'var(--cm-panel-2)' }}>
                 Ctrl
@@ -1056,9 +1140,6 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
               </kbd>
               +Click range
             </li>
-            <li>Arrow keys move selection</li>
-            <li>Alt-drag or Middle-drag to pan</li>
-            <li>Multi-select shows align tools</li>
           </ul>
           <button
             type="button"
