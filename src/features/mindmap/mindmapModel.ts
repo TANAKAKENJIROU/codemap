@@ -333,3 +333,196 @@ export function snapNodePosition(
 
   return { x: nx, y: ny, guides };
 }
+
+export type AlignMode =
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'centerX'
+  | 'centerY'
+  | 'distributeX'
+  | 'distributeY';
+
+type Box = { id: string; x: number; y: number; w: number; h: number };
+
+/** Compute new positions for alignment / even spacing of selected boxes. */
+export function alignBoxes(boxes: Box[], mode: AlignMode): Record<string, { x: number; y: number }> {
+  if (boxes.length < 2) return {};
+  const out: Record<string, { x: number; y: number }> = {};
+  const minX = Math.min(...boxes.map((b) => b.x));
+  const maxR = Math.max(...boxes.map((b) => b.x + b.w));
+  const minY = Math.min(...boxes.map((b) => b.y));
+  const maxB = Math.max(...boxes.map((b) => b.y + b.h));
+  const midX = (minX + maxR) / 2;
+  const midY = (minY + maxB) / 2;
+
+  if (mode === 'left') {
+    for (const b of boxes) out[b.id] = { x: minX, y: b.y };
+  } else if (mode === 'right') {
+    for (const b of boxes) out[b.id] = { x: maxR - b.w, y: b.y };
+  } else if (mode === 'top') {
+    for (const b of boxes) out[b.id] = { x: b.x, y: minY };
+  } else if (mode === 'bottom') {
+    for (const b of boxes) out[b.id] = { x: b.x, y: maxB - b.h };
+  } else if (mode === 'centerX') {
+    for (const b of boxes) out[b.id] = { x: midX - b.w / 2, y: b.y };
+  } else if (mode === 'centerY') {
+    for (const b of boxes) out[b.id] = { x: b.x, y: midY - b.h / 2 };
+  } else if (mode === 'distributeX') {
+    const sorted = [...boxes].sort((a, b) => a.x - b.x);
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const span = last.x + last.w - first.x;
+    const totalW = sorted.reduce((s, b) => s + b.w, 0);
+    const gap = (span - totalW) / (sorted.length - 1);
+    let cursor = first.x;
+    for (const b of sorted) {
+      out[b.id] = { x: cursor, y: b.y };
+      cursor += b.w + gap;
+    }
+  } else if (mode === 'distributeY') {
+    const sorted = [...boxes].sort((a, b) => a.y - b.y);
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const span = last.y + last.h - first.y;
+    const totalH = sorted.reduce((s, b) => s + b.h, 0);
+    const gap = (span - totalH) / (sorted.length - 1);
+    let cursor = first.y;
+    for (const b of sorted) {
+      out[b.id] = { x: b.x, y: cursor };
+      cursor += b.h + gap;
+    }
+  }
+  return out;
+}
+
+/** Apply absolute positions; freezes any still-auto nodes at current laid coords. */
+export function applyPositions(
+  doc: MindMapDoc,
+  positions: Record<string, { x: number; y: number }>,
+): MindMapDoc {
+  let next = doc;
+  const laid = layoutMindMap(doc.root);
+  for (const n of laid) {
+    const raw = findNode(next.root, n.id);
+    if (!raw) continue;
+    const pos = positions[n.id];
+    if (pos) {
+      const patched = updateNode(next, n.id, { x: pos.x, y: pos.y });
+      if (patched) next = patched;
+    } else if (raw.x == null || raw.y == null) {
+      const patched = updateNode(next, n.id, { x: n.x, y: n.y });
+      if (patched) next = patched;
+    }
+  }
+  return next;
+}
+
+export function deleteNodes(doc: MindMapDoc, ids: string[]): MindMapDoc | null {
+  const kill = new Set(ids.filter((id) => id !== doc.root.id));
+  if (!kill.size) return null;
+  let next = cloneDoc(doc);
+  const prune = (n: MindNode): MindNode => ({
+    ...n,
+    children: n.children.filter((c) => !kill.has(c.id)).map(prune),
+  });
+  next.root = prune(next.root);
+  return next;
+}
+
+/** Nodes intersecting an axis-aligned world rectangle. */
+export function nodesInRect(
+  nodes: Array<{ id: string; x: number; y: number; w: number; h: number }>,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): string[] {
+  const left = Math.min(x0, x1);
+  const right = Math.max(x0, x1);
+  const top = Math.min(y0, y1);
+  const bottom = Math.max(y0, y1);
+  return nodes
+    .filter((n) => n.x < right && n.x + n.w > left && n.y < bottom && n.y + n.h > top)
+    .map((n) => n.id);
+}
+
+/** Nodes inside the bounding box spanning two nodes (Shift+click range). */
+export function nodesInRange(
+  nodes: Array<{ id: string; x: number; y: number; w: number; h: number }>,
+  fromId: string,
+  toId: string,
+): string[] {
+  const a = nodes.find((n) => n.id === fromId);
+  const b = nodes.find((n) => n.id === toId);
+  if (!a || !b) return [toId];
+  return nodesInRect(nodes, a.x, a.y, b.x + b.w, b.y + b.h);
+}
+
+export type NavDir = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
+
+/** Pick the nearest laid node in a compass direction from the current node. */
+export function nearestNodeInDirection(
+  nodes: Array<{ id: string; x: number; y: number; w: number; h: number; parentId: string | null }>,
+  fromId: string,
+  dir: NavDir,
+): string | null {
+  const from = nodes.find((n) => n.id === fromId);
+  if (!from) return null;
+  const fcx = from.x + from.w / 2;
+  const fcy = from.y + from.h / 2;
+
+  // Prefer structural neighbors when obvious.
+  if (dir === 'ArrowRight') {
+    const kids = nodes.filter((n) => n.parentId === fromId);
+    if (kids.length) {
+      kids.sort((a, b) => a.y - b.y || a.x - b.x);
+      return kids[Math.floor(kids.length / 2)].id;
+    }
+  }
+  if (dir === 'ArrowLeft' && from.parentId) return from.parentId;
+  if (dir === 'ArrowUp' || dir === 'ArrowDown') {
+    const parent = from.parentId ? nodes.find((n) => n.id === from.parentId) : null;
+    if (parent) {
+      const sibs = nodes.filter((n) => n.parentId === from.parentId).sort((a, b) => a.y - b.y);
+      const idx = sibs.findIndex((n) => n.id === fromId);
+      if (idx >= 0) {
+        const next = dir === 'ArrowUp' ? sibs[idx - 1] : sibs[idx + 1];
+        if (next) return next.id;
+      }
+    }
+  }
+
+  let best: { id: string; score: number } | null = null;
+  for (const n of nodes) {
+    if (n.id === fromId) continue;
+    const cx = n.x + n.w / 2;
+    const cy = n.y + n.h / 2;
+    const dx = cx - fcx;
+    const dy = cy - fcy;
+    let primary = 0;
+    let cross = 0;
+    if (dir === 'ArrowRight') {
+      if (dx <= 2) continue;
+      primary = dx;
+      cross = Math.abs(dy);
+    } else if (dir === 'ArrowLeft') {
+      if (dx >= -2) continue;
+      primary = -dx;
+      cross = Math.abs(dy);
+    } else if (dir === 'ArrowDown') {
+      if (dy <= 2) continue;
+      primary = dy;
+      cross = Math.abs(dx);
+    } else {
+      if (dy >= -2) continue;
+      primary = -dy;
+      cross = Math.abs(dx);
+    }
+    const score = primary + cross * 2.2;
+    if (!best || score < best.score) best = { id: n.id, score };
+  }
+  return best?.id ?? null;
+}
+

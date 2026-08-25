@@ -17,6 +17,9 @@ export type ExportNode = {
   subtitle: string;
   color: string;
   filePath: string;
+  /** When set, used as node fill (mind map). Else dark diagram fill. */
+  fill?: string;
+  textColor?: string;
 };
 
 export type ExportEdge = {
@@ -116,14 +119,35 @@ function wrapLabelLines(text: string, maxChars = 48, maxLines = 4): string[] {
   return lines.slice(0, maxLines);
 }
 
+export type DiagramExportOptions = {
+  /** Solid SVG background; defaults to app --cm-diagram-bg1 when available. */
+  background?: string;
+  htmlBackground?: string;
+  htmlColor?: string;
+};
+
+function readCssVar(name: string, fallback: string): string {
+  if (typeof document === 'undefined') return fallback;
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+function resolveExportBackground(explicit?: string): string {
+  return explicit || readCssVar('--cm-diagram-bg1', '#0b1220');
+}
+
 /**
  * Build a standalone, copy-friendly diagram SVG (no pan/zoom chrome, no cull, no region buttons).
  * Suitable for Word/Excel insert (SVG), HTML embedding, and PNG rasterization.
  */
-export function buildDiagramExportSvg(model: DiagramExportModel): { svg: string; width: number; height: number } {
+export function buildDiagramExportSvg(
+  model: DiagramExportModel,
+  options?: DiagramExportOptions,
+): { svg: string; width: number; height: number } {
   const { minX, minY, width, height } = contentBounds(model);
   const ox = -minX;
   const oy = -minY;
+  const background = resolveExportBackground(options?.background);
 
   const regionSvg = model.regions
     .map((r) => {
@@ -167,18 +191,21 @@ export function buildDiagramExportSvg(model: DiagramExportModel): { svg: string;
     .map((n) => {
       const x = n.x + ox;
       const y = n.y + oy;
+      const fill = n.fill || '#111827';
+      const titleColor = n.textColor || '#f3f4f6';
+      const subColor = n.textColor ? esc(n.textColor) : '#9ca3af';
       const lines = wrapLabelLines(n.name, Math.max(18, Math.floor(n.w / 7.2)), 3);
       const lineSvg = lines
         .map((line, i) => {
           const ty = y + 22 + i * 14;
-          return `<text x="${x + n.w / 2}" y="${ty}" text-anchor="middle" fill="#f3f4f6" font-size="12" font-weight="600" font-family="Segoe UI, Noto Sans, sans-serif">${esc(line)}</text>`;
+          return `<text x="${x + n.w / 2}" y="${ty}" text-anchor="middle" fill="${esc(titleColor)}" font-size="12" font-weight="600" font-family="Segoe UI, Noto Sans, sans-serif">${esc(line)}</text>`;
         })
         .join('\n');
       const subY = y + 22 + lines.length * 14 + 4;
       return `<g data-node="${esc(n.id)}" data-file="${esc(n.filePath)}">
-  <rect x="${x}" y="${y}" width="${n.w}" height="${n.h}" rx="6" fill="#111827" stroke="${esc(n.color)}" stroke-width="1.8"/>
+  <rect x="${x}" y="${y}" width="${n.w}" height="${n.h}" rx="6" fill="${esc(fill)}" stroke="${esc(n.color)}" stroke-width="1.8"/>
   ${lineSvg}
-  <text x="${x + n.w / 2}" y="${Math.min(y + n.h - 10, subY)}" text-anchor="middle" fill="#9ca3af" font-size="10" font-family="Segoe UI, Noto Sans, sans-serif">${esc(n.subtitle)}</text>
+  <text x="${x + n.w / 2}" y="${Math.min(y + n.h - 10, subY)}" text-anchor="middle" fill="${subColor}" font-size="10" font-family="Segoe UI, Noto Sans, sans-serif">${esc(n.subtitle)}</text>
   <title>${esc(n.name)}</title>
 </g>`;
     })
@@ -195,7 +222,7 @@ export function buildDiagramExportSvg(model: DiagramExportModel): { svg: string;
       <polygon points="0 0, 8 3, 0 6" fill="#a16207"/>
     </marker>
   </defs>
-  <rect width="100%" height="100%" fill="#0b1220"/>
+  <rect width="100%" height="100%" fill="${esc(background)}"/>
   ${regionSvg}
   ${edgeSvg}
   ${crossSvg}
@@ -205,17 +232,21 @@ export function buildDiagramExportSvg(model: DiagramExportModel): { svg: string;
   return { svg, width: Math.ceil(width), height: Math.ceil(height) };
 }
 
-export function wrapSvgAsHtml(svg: string, title = 'CodeMap diagram'): string {
+export function wrapSvgAsHtml(svg: string, title = 'CodeMap diagram', options?: DiagramExportOptions): string {
+  const background = options?.htmlBackground || options?.background || resolveExportBackground();
+  const color = options?.htmlColor || readCssVar('--cm-text', '#e5e7eb');
+  const border = readCssVar('--cm-border', '#374151');
+  const muted = readCssVar('--cm-muted', '#9ca3af');
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
 <title>${esc(title)}</title>
 <style>
-  html, body { margin: 0; background: #0b1220; color: #e5e7eb; font-family: Segoe UI, Noto Sans, sans-serif; }
+  html, body { margin: 0; background: ${esc(background)}; color: ${esc(color)}; font-family: Segoe UI, Noto Sans, sans-serif; }
   body { padding: 16px; }
-  .hint { font-size: 12px; color: #9ca3af; margin-bottom: 12px; }
-  .frame { overflow: auto; border: 1px solid #374151; border-radius: 8px; background: #0b1220; }
+  .hint { font-size: 12px; color: ${esc(muted)}; margin-bottom: 12px; }
+  .frame { overflow: auto; border: 1px solid ${esc(border)}; border-radius: 8px; background: ${esc(background)}; }
   svg { display: block; max-width: none; user-select: text; }
 </style>
 </head>

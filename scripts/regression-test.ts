@@ -32,7 +32,11 @@ import {
   deleteNode,
   updateNode,
   snapNodePosition,
+  alignBoxes,
+  nodesInRange,
+  nearestNodeInDirection,
 } from '../src/features/mindmap/mindmapModel';
+import { buildDiagramExportSvg } from '../src/utils/diagramExport';
 
 const fixtures = path.join(__dirname, '../test-fixtures');
 const root = path.join(__dirname, '..');
@@ -1491,10 +1495,31 @@ section('Mind map (MindMup-style) MVP');
   const snapped = snapNodePosition(100, 100, 80, 40, [{ x: 200, y: 108, w: 80, h: 40 }], 10);
   assert(Math.abs(snapped.y - 108) < 0.01, 'snap aligns to horizontal neighbor');
   assert(snapped.guides.some((g) => g.orient === 'h'), 'snap emits a horizontal guide');
+  const aligned = alignBoxes(
+    [
+      { id: 'a', x: 10, y: 10, w: 40, h: 20 },
+      { id: 'b', x: 80, y: 50, w: 40, h: 20 },
+    ],
+    'left',
+  );
+  assert(aligned.a.x === 10 && aligned.b.x === 10, 'align left docks both boxes to min X');
+  const rangeIds = nodesInRange(laidLong, laidLong[0].id, laidLong[laidLong.length - 1].id);
+  assert(rangeIds.length >= 2, 'shift-range select covers nodes in bbox');
+  const nav = nearestNodeInDirection(laid, withSib!.doc.root.id, 'ArrowRight');
+  assert(!!nav, 'arrow navigation finds a rightward neighbor');
+  const exportSvg = buildDiagramExportSvg(
+    { nodes: [], edges: [], regions: [], crossLinks: [] },
+    { background: '#e8eef4' },
+  ).svg;
+  assert(exportSvg.includes('fill="#e8eef4"'), 'export SVG background follows provided theme color');
   const canvasSrc = fs.readFileSync(path.join(root, 'src/features/mindmap/MindMapCanvas.tsx'), 'utf8');
   assert(canvasSrc.includes('var(--cm-diagram-bg0)'), 'mind map canvas uses app theme diagram background');
   assert(canvasSrc.includes('data-mind-resize'), 'mind map supports manual node resize handle');
   assert(canvasSrc.includes('snapNodePosition'), 'mind map snaps dragged nodes to guides');
+  assert(canvasSrc.includes('kind: \'marquee\'') || canvasSrc.includes('kind: "marquee"'), 'mind map supports marquee selection');
+  assert(canvasSrc.includes('applyAlign'), 'mind map exposes align/distribute tools');
+  assert(canvasSrc.includes('nearestNodeInDirection'), 'mind map supports arrow-key navigation');
+  assert(canvasSrc.includes('readThemeBg') || canvasSrc.includes('--cm-diagram-bg1'), 'mind map export uses app theme background');
   const removed = deleteNode(withSib!.doc, withSib!.nodeId);
   assert(!!removed && removed.root.children.length === 1, 'delete removes a non-root node');
   const fm = fs.readFileSync(path.join(root, 'src/components/FileManager.tsx'), 'utf8');
