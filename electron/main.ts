@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, ipcMain, dialog, Menu, Tray, nativeImage } from 'electron';
+import { writeSvgToClipboard } from './clipboardSvg';
 import * as path from 'path';
 import * as fs from 'fs';
 import { detectEncoding, decodeBytes, encodeText, Encoding } from './encoding';
@@ -474,14 +475,25 @@ ipcMain.handle(
   },
 );
 
-/** Write a PNG image to the system clipboard (paste into Excel / Word / PowerPoint). */
-ipcMain.handle('clipboard-write-image', async (_event, pngBytes: number[]) => {
+/** Write SVG vector to the system clipboard (editable in Excel / Word / PowerPoint). */
+ipcMain.handle('clipboard-write-svg', async (_event, payload: { svg: string; html: string }) => {
   try {
-    const buf = Buffer.from(pngBytes);
-    const img = nativeImage.createFromBuffer(buf);
-    if (img.isEmpty()) return { success: false, error: 'empty image' };
-    clipboard.writeImage(img);
-    return { success: true };
+    const svg = String(payload?.svg || '').trim();
+    const html = String(payload?.html || '').trim();
+    if (!svg.includes('<svg')) return { success: false, error: 'invalid svg' };
+    const formats = writeSvgToClipboard(clipboard, svg, html);
+    const hasSvg = formats.some((f) => /svg/i.test(f));
+    const hasRaster = formats.some((f) =>
+      /png|jpeg|CF_DIB|CF_DIBV5|Bitmap|Device Independent Bitmap/i.test(f),
+    );
+    return {
+      success: true,
+      format: 'svg',
+      formats,
+      hasSvg,
+      hasRaster,
+      editableVector: hasSvg && !hasRaster,
+    };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
   }

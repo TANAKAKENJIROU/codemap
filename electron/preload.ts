@@ -35,7 +35,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     filePath: string,
     payload: { format: 'svg' | 'png' | 'html'; content: string | number[] },
   ) => ipcRenderer.invoke('export-diagram-write', filePath, payload),
-  clipboardWriteImage: (pngBytes: number[]) => ipcRenderer.invoke('clipboard-write-image', pngBytes),
+  clipboardWriteSvg: (payload: { svg: string; html: string }) =>
+    ipcRenderer.invoke('clipboard-write-svg', payload),
   setWindowTheme: (mode: 'dark' | 'light') => ipcRenderer.invoke('set-window-theme', mode),
   onMenuNewFile: (callback: () => void) => ipcRenderer.on('menu-new-file', callback),
   onMenuLoadFile: (callback: () => void) => ipcRenderer.on('menu-load-file', callback),

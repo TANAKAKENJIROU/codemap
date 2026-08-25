@@ -50,6 +50,12 @@ import {
   cloneSelectionSubtrees,
 } from '../src/features/mindmap/mindmapModel';
 import { buildDiagramExportSvg } from '../src/utils/diagramExport';
+import {
+  buildSvgClipboardHtml,
+  buildSvgClipboardPayload,
+  clipboardHasRasterFormat,
+  clipboardHasSvgFormat,
+} from '../src/utils/svgClipboard';
 
 const fixtures = path.join(__dirname, '../test-fixtures');
 const root = path.join(__dirname, '..');
@@ -1234,8 +1240,16 @@ section('Stable diagram culling and manual-open startup');
   );
   assert(preload.includes('exportDiagramDialog'), 'preload exposes multi-format diagram export');
   assert(
-    main.includes('clipboard-write-image') && preload.includes('clipboardWriteImage'),
-    'IPC supports writing a PNG image to the system clipboard for Excel paste',
+    main.includes('clipboard-write-svg') && preload.includes('clipboardWriteSvg'),
+    'IPC supports writing SVG vector to the system clipboard for Excel paste',
+  );
+  assert(
+    !main.includes('clipboard-write-image') || main.includes('clipboard-write-svg'),
+    'clipboard IPC prefers SVG vector over PNG raster',
+  );
+  assert(
+    fs.existsSync(path.join(root, 'electron/clipboardSvg.ts')),
+    'electron clipboardSvg helper writes vector formats',
   );
 }
 
@@ -1581,7 +1595,10 @@ section('Mind map (MindMup-style) MVP');
   assert(canvasSrc.includes('onContextMenu') && canvasSrc.includes('Insert before'), 'right-click opens insert before/after menu');
   assert(!canvasSrc.includes('Ctrl+Shift++'), 'mind map no longer binds Ctrl+Shift++ for insert (avoids Details zoom conflict)');
   assert(canvasSrc.includes('seedText') || canvasSrc.includes('startEdit(selected, undefined, undefined, e.key)'), 'typing a key edits the selected node immediately');
-  assert(canvasSrc.includes('copyMapToClipboard') && canvasSrc.includes('clipboardWriteImage'), 'Copy button writes map PNG to system clipboard for Excel');
+  assert(canvasSrc.includes('copyMapToClipboard') && canvasSrc.includes('clipboardWriteSvg'), 'Copy button writes map SVG to system clipboard for Excel');
+  assert(canvasSrc.includes('buildSvgClipboardPayload'), 'Copy builds SVG clipboard payload (not PNG raster)');
+  assert(canvasSrc.includes('CheckCircle2') && canvasSrc.includes('copyToast'), 'Copy shows a success toast with icon');
+  assert(!canvasSrc.includes('clipboardWriteImage'), 'Copy no longer uses PNG image clipboard');
   assert(canvasSrc.includes('addChildSmart'), 'adding nodes uses smart branch spacing');
   assert(canvasSrc.includes('pasteNodesReplace'), 'Ctrl+V replaces from the selected node');
   assert(canvasSrc.includes('deleteNodesSmart'), 'delete reflows parents to stay centered');
@@ -1663,6 +1680,42 @@ section('Mind map (MindMup-style) MVP');
   assert(storeMm.includes('createUntitledMindMap'), 'store can create an untitled mind map');
   assert(diagramMm.includes('MindMapCanvas'), 'diagram center hosts the mind map editor');
   assert(fs.readFileSync(path.join(root, 'src/parser/formatParser.ts'), 'utf8').includes("'mindmap'"), 'mindmap is a detected format');
+}
+
+section('SVG clipboard payload (vector for Excel)');
+{
+  const sample = buildDiagramExportSvg(
+    {
+      nodes: [
+        {
+          id: 'a',
+          x: 0,
+          y: 0,
+          w: 80,
+          h: 36,
+          name: 'A',
+          subtitle: '',
+          color: '#4ade80',
+          fill: '#4ade80',
+          textColor: '#111',
+          preserveLineBreaks: true,
+          filePath: 'x.mup',
+        },
+      ],
+      edges: [],
+      regions: [],
+      crossLinks: [],
+    },
+    { background: '#fff' },
+  ).svg;
+  const payload = buildSvgClipboardPayload(sample);
+  assert(payload.svg.includes('<svg'), 'clipboard payload text is SVG XML');
+  assert(payload.html.includes('<!--StartFragment-->') && payload.html.includes('<svg'), 'clipboard HTML wraps SVG fragment');
+  assert(buildSvgClipboardHtml(sample).includes('<rect') || buildSvgClipboardHtml(sample).includes('<svg'), 'clipboard HTML keeps vector elements');
+  assert(clipboardHasSvgFormat(['text/plain', 'HTML Format', 'image/svg+xml']), 'detects SVG on clipboard format list');
+  assert(!clipboardHasRasterFormat(['text/plain', 'HTML Format', 'image/svg+xml']), 'no false raster detection for SVG-only clipboard');
+  assert(clipboardHasRasterFormat(['PNG', 'CF_DIB']), 'detects raster formats when present');
+  assert(!payload.svg.includes('data:image/png'), 'clipboard payload is not a PNG data URI');
 }
 
 runAsyncSuites()

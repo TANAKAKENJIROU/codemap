@@ -7,6 +7,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   Bold,
+  CheckCircle2,
   Copy,
   Download,
   Plus,
@@ -52,6 +53,7 @@ import {
   updateNode,
 } from './mindmapModel';
 import { buildDiagramExportSvg, svgToPngBytes, wrapSvgAsHtml } from '../../utils/diagramExport';
+import { buildSvgClipboardPayload } from '../../utils/svgClipboard';
 
 type History = { past: MindMapDoc[]; future: MindMapDoc[] };
 
@@ -162,7 +164,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   const [findQuery, setFindQuery] = useState('');
   const [findIndex, setFindIndex] = useState(0);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
-  const [copyFlash, setCopyFlash] = useState(false);
+  const [copyToast, setCopyToast] = useState<{ ok: boolean; message: string } | null>(null);
   const clipboardRef = useRef<{ nodes: MindNode[]; mode: 'copy' | 'cut' } | null>(null);
   const dragRef = useRef<ActiveDrag>(null);
   const draftPosRef = useRef(draftPos);
@@ -799,21 +801,31 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     }
   };
 
-  /** Copy full map as PNG to system clipboard so Excel/Word keep boxes, lines, and arrows. */
+  /** Copy full map as SVG vector to system clipboard (editable in Excel / Word). */
   const copyMapToClipboard = useCallback(async () => {
     const api = window.electronAPI;
-    if (!api?.clipboardWriteImage) return;
+    if (!api?.clipboardWriteSvg) return;
     const { bg, nodes, edges } = buildExportModel();
-    const { svg, width, height } = buildDiagramExportSvg(
+    const { svg } = buildDiagramExportSvg(
       { nodes, edges, regions: [], crossLinks: [] },
       { background: bg },
     );
-    const png = await svgToPngBytes(svg, width, height, 2);
-    const res = await api.clipboardWriteImage(Array.from(png));
-    if (res?.success) {
-      setCopyFlash(true);
-      window.setTimeout(() => setCopyFlash(false), 1400);
+    const payload = buildSvgClipboardPayload(svg);
+    const res = await api.clipboardWriteSvg(payload);
+    if (res?.success && res.editableVector !== false) {
+      setCopyToast({
+        ok: true,
+        message: 'Copied SVG vector ? paste into Excel to edit shapes',
+      });
+    } else if (res?.success) {
+      setCopyToast({
+        ok: true,
+        message: 'Copied SVG ? paste into Excel (Insert or Ctrl+V)',
+      });
+    } else {
+      setCopyToast({ ok: false, message: res?.error || 'Copy failed' });
     }
+    window.setTimeout(() => setCopyToast(null), 2600);
   }, [buildExportModel]);
 
   const toolbarStyle: React.CSSProperties | undefined = selected
@@ -888,10 +900,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
           <IconBtn title="Add child (Tab)" onClick={onAddChild}>
             <Plus size={14} />
           </IconBtn>
-          <IconBtn
-            title={copyFlash ? 'Copied ? paste into Excel' : 'Copy map for Excel (PNG)'}
-            onClick={() => void copyMapToClipboard()}
-          >
+          <IconBtn title="Copy map as SVG (paste into Excel)" onClick={() => void copyMapToClipboard()}>
             <Copy size={14} />
           </IconBtn>
           <IconBtn title="Export" onClick={() => void exportMap()}>
@@ -1350,6 +1359,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
           >
             Done
           </button>
+        </div>
+      )}
+
+      {copyToast && (
+        <div
+          className="fixed top-14 right-4 z-50 flex items-center gap-2 px-3 py-2 rounded-lg shadow-xl text-xs max-w-xs"
+          style={{
+            background: 'var(--cm-panel)',
+            color: 'var(--cm-text)',
+            border: `1px solid ${copyToast.ok ? '#22c55e' : '#ef4444'}`,
+          }}
+        >
+          {copyToast.ok ? (
+            <CheckCircle2 size={18} style={{ color: '#22c55e', flexShrink: 0 }} />
+          ) : (
+            <span style={{ color: '#ef4444', flexShrink: 0 }}>?</span>
+          )}
+          <span>{copyToast.message}</span>
         </div>
       )}
 
