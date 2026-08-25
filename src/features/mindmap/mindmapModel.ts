@@ -261,9 +261,120 @@ export function updateNode(doc: MindMapDoc, nodeId: string, patch: MindNodePatch
   return next;
 }
 
-export type SnapGuide = { orient: 'v' | 'h'; pos: number };
+export type SnapGuide = {
+  orient: 'v' | 'h';
+  pos: number;
+};
+
+/** Figma-style spacing measurement between two edges. */
+export type DistanceGuide = {
+  orient: 'v' | 'h';
+  /** Measurement line endpoints in world coords. */
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  label: string;
+  /** Midpoint for label placement. */
+  lx: number;
+  ly: number;
+};
 
 const SNAP_PX = 8;
+
+type BoxLike = { id?: string; x: number; y: number; w: number; h: number };
+
+function boxEdges(b: BoxLike) {
+  return {
+    left: b.x,
+    right: b.x + b.w,
+    top: b.y,
+    bottom: b.y + b.h,
+    cx: b.x + b.w / 2,
+    cy: b.y + b.h / 2,
+  };
+}
+
+/** Nearest-edge distance guides (Figma-like) around a live box. */
+export function distanceGuidesAround(self: BoxLike, others: BoxLike[]): DistanceGuide[] {
+  const s = boxEdges(self);
+  const out: DistanceGuide[] = [];
+  let bestL: { gap: number; o: BoxLike } | null = null;
+  let bestR: { gap: number; o: BoxLike } | null = null;
+  let bestT: { gap: number; o: BoxLike } | null = null;
+  let bestB: { gap: number; o: BoxLike } | null = null;
+
+  for (const o of others) {
+    if (o.id && self.id && o.id === self.id) continue;
+    const e = boxEdges(o);
+    const vOverlap = !(e.bottom < s.top || e.top > s.bottom);
+    const hOverlap = !(e.right < s.left || e.left > s.right);
+
+    if (vOverlap && e.right <= s.left + 0.5) {
+      const gap = s.left - e.right;
+      if (gap >= 0 && (!bestL || gap < bestL.gap)) bestL = { gap, o };
+    }
+    if (vOverlap && e.left >= s.right - 0.5) {
+      const gap = e.left - s.right;
+      if (gap >= 0 && (!bestR || gap < bestR.gap)) bestR = { gap, o };
+    }
+    if (hOverlap && e.bottom <= s.top + 0.5) {
+      const gap = s.top - e.bottom;
+      if (gap >= 0 && (!bestT || gap < bestT.gap)) bestT = { gap, o };
+    }
+    if (hOverlap && e.top >= s.bottom - 0.5) {
+      const gap = e.top - s.bottom;
+      if (gap >= 0 && (!bestB || gap < bestB.gap)) bestB = { gap, o };
+    }
+  }
+
+  const pushH = (gap: number, fromX: number, toX: number, y: number) => {
+    out.push({
+      orient: 'h',
+      x1: fromX,
+      y1: y,
+      x2: toX,
+      y2: y,
+      label: `${Math.round(gap)}`,
+      lx: (fromX + toX) / 2,
+      ly: y,
+    });
+  };
+  const pushV = (gap: number, x: number, fromY: number, toY: number) => {
+    out.push({
+      orient: 'v',
+      x1: x,
+      y1: fromY,
+      x2: x,
+      y2: toY,
+      label: `${Math.round(gap)}`,
+      lx: x,
+      ly: (fromY + toY) / 2,
+    });
+  };
+
+  if (bestL) {
+    const e = boxEdges(bestL.o);
+    const y = Math.max(s.top, e.top) / 2 + Math.min(s.bottom, e.bottom) / 2;
+    pushH(bestL.gap, e.right, s.left, y);
+  }
+  if (bestR) {
+    const e = boxEdges(bestR.o);
+    const y = Math.max(s.top, e.top) / 2 + Math.min(s.bottom, e.bottom) / 2;
+    pushH(bestR.gap, s.right, e.left, y);
+  }
+  if (bestT) {
+    const e = boxEdges(bestT.o);
+    const x = Math.max(s.left, e.left) / 2 + Math.min(s.right, e.right) / 2;
+    pushV(bestT.gap, x, e.bottom, s.top);
+  }
+  if (bestB) {
+    const e = boxEdges(bestB.o);
+    const x = Math.max(s.left, e.left) / 2 + Math.min(s.right, e.right) / 2;
+    pushV(bestB.gap, x, s.bottom, e.top);
+  }
+  return out;
+}
 
 /** Snap node box to other nodes' edges/centers (horizontal & vertical guides). */
 export function snapNodePosition(
@@ -332,6 +443,63 @@ export function snapNodePosition(
   }
 
   return { x: nx, y: ny, guides };
+}
+
+/** Snap resize (SE) so right/bottom edges align with nearby nodes. */
+export function snapNodeSize(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  others: Array<{ x: number; y: number; w: number; h: number }>,
+  threshold = SNAP_PX,
+): { w: number; h: number; guides: SnapGuide[] } {
+  let nw = w;
+  let nh = h;
+  const guides: SnapGuide[] = [];
+  const right = x + w;
+  const bottom = y + h;
+  let bestDw = threshold + 1;
+  let bestDh = threshold + 1;
+  let guideV: number | null = null;
+  let guideH: number | null = null;
+
+  for (const o of others) {
+    for (const tx of [o.x, o.x + o.w / 2, o.x + o.w]) {
+      const dw = Math.abs(right - tx);
+      if (dw < bestDw && tx - x >= MIN_W) {
+        bestDw = dw;
+        nw = tx - x;
+        guideV = tx;
+      }
+    }
+    for (const ty of [o.y, o.y + o.h / 2, o.y + o.h]) {
+      const dh = Math.abs(bottom - ty);
+      if (dh < bestDh && ty - y >= MIN_H) {
+        bestDh = dh;
+        nh = ty - y;
+        guideH = ty;
+      }
+    }
+  }
+
+  const outGuides: SnapGuide[] = [];
+  if (guideV != null && bestDw <= threshold) {
+    nw = Math.max(MIN_W, nw);
+    outGuides.push({ orient: 'v', pos: guideV });
+  } else {
+    nw = w;
+  }
+  if (guideH != null && bestDh <= threshold) {
+    nh = Math.max(MIN_H, nh);
+    outGuides.push({ orient: 'h', pos: guideH });
+  } else {
+    nh = h;
+  }
+  // Recompute if only one snapped ? keep the snapped values from above when within threshold.
+  if (guideV != null && bestDw <= threshold) nw = Math.max(MIN_W, guideV - x);
+  if (guideH != null && bestDh <= threshold) nh = Math.max(MIN_H, guideH - y);
+  return { w: nw, h: nh, guides: outGuides.length ? outGuides : guides };
 }
 
 /** Persist every laid box so later text/size changes cannot reflow the tree. */
@@ -566,5 +734,282 @@ export function nearestNodeInDirection(
     if (!best || score < best.score) best = { id: n.id, score };
   }
   return best?.id ?? null;
+}
+
+function remappedClone(node: MindNode): MindNode {
+  return {
+    id: newNodeId(),
+    text: node.text,
+    color: node.color,
+    textColor: node.textColor,
+    bold: node.bold,
+    autoSize: node.autoSize,
+    w: node.w,
+    h: node.h,
+    x: undefined,
+    y: undefined,
+    children: (node.children || []).map((c) => remappedClone(c)),
+  };
+}
+
+/** Deep-clone selected top-level subtrees (skip nodes whose ancestor is also selected). */
+export function cloneSelectionSubtrees(root: MindNode, selectedIds: string[]): MindNode[] {
+  const selected = new Set(selectedIds);
+  const isAncestorSelected = (id: string): boolean => {
+    let p = findParent(root, id);
+    while (p) {
+      if (selected.has(p.id)) return true;
+      p = findParent(root, p.id);
+    }
+    return false;
+  };
+  const out: MindNode[] = [];
+  for (const id of selectedIds) {
+    if (id === root.id) continue;
+    if (isAncestorSelected(id)) continue;
+    const n = findNode(root, id);
+    if (n) out.push(remappedClone(n));
+  }
+  return out;
+}
+
+/**
+ * Cut nodes: remove them and promote their children into the same parent slot
+ * (children reconnect directly to the grandmother).
+ */
+export function cutNodesPromoteChildren(doc: MindMapDoc, ids: string[]): { doc: MindMapDoc; cut: MindNode[] } | null {
+  const kill = ids.filter((id) => id !== doc.root.id);
+  if (!kill.length) return null;
+  const cut: MindNode[] = [];
+  const next = cloneDoc(doc);
+
+  // Process deepest nodes first so promote stays stable.
+  const depthOf = (id: string): number => {
+    let d = 0;
+    let p = findParent(next.root, id);
+    while (p) {
+      d += 1;
+      p = findParent(next.root, p.id);
+    }
+    return d;
+  };
+  const ordered = [...kill].sort((a, b) => depthOf(b) - depthOf(a));
+
+  for (const id of ordered) {
+    const parent = findParent(next.root, id);
+    if (!parent) continue;
+    const idx = parent.children.findIndex((c) => c.id === id);
+    if (idx < 0) continue;
+    const node = parent.children[idx];
+    // Clipboard keeps the cut node only; children stay and reconnect to the parent.
+    const shell = JSON.parse(JSON.stringify({ ...node, children: [] })) as MindNode;
+    cut.push(remappedClone(shell));
+    parent.children.splice(idx, 1, ...node.children);
+  }
+
+  return { doc: next, cut };
+}
+
+/** Paste cloned subtrees as children of target (or siblings after target). */
+export function pasteNodes(
+  doc: MindMapDoc,
+  targetId: string,
+  nodes: MindNode[],
+  asSibling = false,
+): { doc: MindMapDoc; nodeIds: string[] } | null {
+  if (!nodes.length) return null;
+  const next = cloneDoc(doc);
+  const clones = nodes.map((n) => remappedClone(n));
+  if (asSibling && targetId !== next.root.id) {
+    const parent = findParent(next.root, targetId);
+    if (!parent) return null;
+    const idx = parent.children.findIndex((c) => c.id === targetId);
+    parent.children.splice(idx + 1, 0, ...clones);
+  } else {
+    const parent = findNode(next.root, targetId);
+    if (!parent) return null;
+    parent.children.push(...clones);
+  }
+  return { doc: next, nodeIds: clones.map((c) => c.id) };
+}
+
+/** Insert a new node immediately before the target (same parent). */
+export function insertBefore(doc: MindMapDoc, nodeId: string, text = 'New idea'): { doc: MindMapDoc; nodeId: string } | null {
+  if (doc.root.id === nodeId) return addChild(doc, nodeId, text);
+  const next = cloneDoc(doc);
+  const parent = findParent(next.root, nodeId);
+  if (!parent) return null;
+  const idx = parent.children.findIndex((c) => c.id === nodeId);
+  const node: MindNode = {
+    id: newNodeId(),
+    text,
+    color: '#ffffff',
+    textColor: '#111827',
+    autoSize: true,
+    children: [],
+  };
+  parent.children.splice(idx, 0, node);
+  return { doc: next, nodeId: node.id };
+}
+
+function median(nums: number[]): number | null {
+  if (!nums.length) return null;
+  const s = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+type LaidBox = { id: string; x: number; y: number; w: number; h: number; depth: number; parentId: string | null };
+
+/** Infer H/V gaps from other branches; default sibling gap = half node height. */
+export function inferBranchGaps(
+  laid: LaidBox[],
+  parentId: string,
+): { hGap: number; vGap: number } {
+  const parent = laid.find((n) => n.id === parentId);
+  const DEFAULT_H = 64;
+  if (!parent) return { hGap: DEFAULT_H, vGap: 20 };
+
+  const hGaps: number[] = [];
+  const vGaps: number[] = [];
+  const byParent = new Map<string, LaidBox[]>();
+  for (const n of laid) {
+    if (!n.parentId) continue;
+    const list = byParent.get(n.parentId) || [];
+    list.push(n);
+    byParent.set(n.parentId, list);
+  }
+
+  for (const [pid, kids] of byParent) {
+    if (pid === parentId) continue;
+    const p = laid.find((n) => n.id === pid);
+    if (!p) continue;
+    // Prefer same-depth parents as spacing references.
+    if (p.depth !== parent.depth) continue;
+    kids.sort((a, b) => a.y - b.y || a.x - b.x);
+    for (const k of kids) hGaps.push(k.x - (p.x + p.w));
+    for (let i = 1; i < kids.length; i++) {
+      vGaps.push(kids[i].y - (kids[i - 1].y + kids[i - 1].h));
+    }
+  }
+
+  // Broader fallback: any sibling group.
+  if (!vGaps.length) {
+    for (const [, kids] of byParent) {
+      const sorted = [...kids].sort((a, b) => a.y - b.y);
+      for (let i = 1; i < sorted.length; i++) {
+        vGaps.push(sorted[i].y - (sorted[i - 1].y + sorted[i - 1].h));
+      }
+    }
+  }
+  if (!hGaps.length) {
+    for (const [pid, kids] of byParent) {
+      const p = laid.find((n) => n.id === pid);
+      if (!p) continue;
+      for (const k of kids) hGaps.push(k.x - (p.x + p.w));
+    }
+  }
+
+  const avgH = parent.h || 40;
+  const hGap = Math.max(24, median(hGaps.filter((g) => g > 0)) ?? DEFAULT_H);
+  const vGap = Math.max(8, median(vGaps.filter((g) => g >= 0)) ?? avgH / 2);
+  return { hGap, vGap };
+}
+
+/**
+ * Stack children under a parent with inferred gaps and center the parent
+ * on the children group (parent aligns with the middle of the stack).
+ */
+export function reflowChildrenOfParent(doc: MindMapDoc, parentId: string): MindMapDoc {
+  let next = cloneDoc(doc);
+  const laid = layoutMindMap(next.root);
+  const parentLaid = laid.find((n) => n.id === parentId);
+  const parent = findNode(next.root, parentId);
+  if (!parentLaid || !parent || !parent.children.length) return next;
+
+  const { hGap, vGap } = inferBranchGaps(laid, parentId);
+  const childLaid = parent.children
+    .map((c) => laid.find((n) => n.id === c.id))
+    .filter(Boolean) as LaidBox[];
+
+  const sizes = childLaid.map((c) => {
+    const raw = findNode(next.root, c.id)!;
+    const sz = nodeSize(raw);
+    return { id: c.id, w: sz.w, h: sz.h };
+  });
+
+  const totalH = sizes.reduce((s, c) => s + c.h, 0) + Math.max(0, sizes.length - 1) * vGap;
+  const startY = parentLaid.y + parentLaid.h / 2 - totalH / 2;
+  const childX = parentLaid.x + parentLaid.w + hGap;
+
+  let cursor = startY;
+  for (const c of sizes) {
+    const node = findNode(next.root, c.id);
+    if (!node) continue;
+    node.x = childX;
+    node.y = cursor;
+    if (node.autoSize !== false) {
+      node.w = c.w;
+      node.h = c.h;
+    }
+    cursor += c.h + vGap;
+  }
+
+  // Keep parent centered on children; freeze parent x/y.
+  parent.x = parentLaid.x;
+  parent.y = parentLaid.y;
+  return next;
+}
+
+/** Add child then reflow parent branch using reference spacing from other branches. */
+export function addChildSmart(doc: MindMapDoc, parentId: string, text = 'New idea'): { doc: MindMapDoc; nodeId: string } | null {
+  const res = addChild(doc, parentId, text);
+  if (!res) return null;
+  // Freeze current layout first so infer gaps sees real coords.
+  const laid = layoutMindMap(res.doc.root);
+  let frozen = snapshotExactLayout(res.doc, laid);
+  frozen = reflowChildrenOfParent(frozen, parentId);
+  return { doc: frozen, nodeId: res.nodeId };
+}
+
+/** Add sibling then reflow the shared parent branch. */
+export function addSiblingSmart(doc: MindMapDoc, nodeId: string, text = 'New idea'): { doc: MindMapDoc; nodeId: string } | null {
+  const res = addSibling(doc, nodeId, text);
+  if (!res) return null;
+  const parent = findParent(res.doc.root, res.nodeId);
+  const laid = layoutMindMap(res.doc.root);
+  let frozen = snapshotExactLayout(res.doc, laid);
+  if (parent) frozen = reflowChildrenOfParent(frozen, parent.id);
+  return { doc: frozen, nodeId: res.nodeId };
+}
+
+/** Insert before then reflow parent branch. */
+export function insertBeforeSmart(doc: MindMapDoc, nodeId: string, text = 'New idea'): { doc: MindMapDoc; nodeId: string } | null {
+  const res = insertBefore(doc, nodeId, text);
+  if (!res) return null;
+  const parent = findParent(res.doc.root, res.nodeId);
+  const laid = layoutMindMap(res.doc.root);
+  let frozen = snapshotExactLayout(res.doc, laid);
+  if (parent) frozen = reflowChildrenOfParent(frozen, parent.id);
+  else frozen = reflowChildrenOfParent(frozen, res.doc.root.id);
+  return { doc: frozen, nodeId: res.nodeId };
+}
+
+/**
+ * Smart beautify: for every parent, evenly space children with consistent gaps
+ * and center parents on their children. Walks deepest parents first.
+ */
+export function smartBeautifyLayout(doc: MindMapDoc): MindMapDoc {
+  const laid = layoutMindMap(doc.root);
+  let next = snapshotExactLayout(doc, laid);
+  const parents = laid
+    .filter((n) => laid.some((c) => c.parentId === n.id))
+    .sort((a, b) => b.depth - a.depth);
+  for (const p of parents) {
+    next = reflowChildrenOfParent(next, p.id);
+  }
+  // Second pass: also evenly distribute root's children using global median gap.
+  next = reflowChildrenOfParent(next, next.root.id);
+  return next;
 }
 

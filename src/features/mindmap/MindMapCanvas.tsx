@@ -4,12 +4,14 @@ import {
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
+  AlignHorizontalSpaceAround,
   AlignStartHorizontal,
   AlignStartVertical,
   Bold,
   Download,
   Plus,
   Redo2,
+  Sparkles,
   UnfoldHorizontal,
   UnfoldVertical,
   Undo2,
@@ -17,24 +19,34 @@ import {
 import { useAnalysisStore } from '../../store/analysisStore';
 import {
   AlignMode,
+  DistanceGuide,
   MIND_COLORS,
   MindMapDoc,
+  MindNode,
   LaidMindNode,
   NavDir,
   SnapGuide,
-  addChild,
-  addSibling,
+  addChildSmart,
+  addSiblingSmart,
   alignBoxes,
+  cloneSelectionSubtrees,
   createEmptyMindMap,
+  cutNodesPromoteChildren,
   deleteNodes,
+  distanceGuidesAround,
+  insertBeforeSmart,
   layoutMindMap,
   measureText,
   nearestNodeInDirection,
   nodesInRange,
   nodesInRect,
   parseMindMap,
+  pasteNodes,
+  reflowChildrenOfParent,
   serializeMindMap,
+  smartBeautifyLayout,
   snapNodePosition,
+  snapNodeSize,
   snapshotExactLayout,
   updateNode,
 } from './mindmapModel';
@@ -143,10 +155,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   const [draftPos, setDraftPos] = useState<Record<string, { x: number; y: number }>>({});
   const [draftSize, setDraftSize] = useState<Record<string, { w: number; h: number }>>({});
   const [guides, setGuides] = useState<SnapGuide[]>([]);
+  const [distGuides, setDistGuides] = useState<DistanceGuide[]>([]);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findIndex, setFindIndex] = useState(0);
+  const clipboardRef = useRef<{ nodes: MindNode[]; mode: 'copy' | 'cut' } | null>(null);
   const dragRef = useRef<ActiveDrag>(null);
   const draftPosRef = useRef(draftPos);
   const draftSizeRef = useRef(draftSize);
@@ -307,28 +321,38 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   }, [commit, doc, editText, editingId, laid]);
 
   const onAddChild = useCallback(() => {
-    const res = addChild(doc, selectedId);
+    const res = addChildSmart(doc, selectedId);
     if (!res) return;
-    const laidNew = layoutMindMap(res.doc.root);
-    const frozen = snapshotExactLayout(res.doc, laidNew);
-    commit(frozen, res.nodeId);
+    commit(res.doc, res.nodeId);
     window.setTimeout(() => {
-      const node = layoutMindMap(frozen.root).find((n) => n.id === res.nodeId);
+      const node = layoutMindMap(res.doc.root).find((n) => n.id === res.nodeId);
       if (node) startEdit(node);
     }, 0);
   }, [commit, doc, selectedId, startEdit]);
 
   const onAddSibling = useCallback(() => {
-    const res = addSibling(doc, selectedId);
+    const res = addSiblingSmart(doc, selectedId);
     if (!res) return;
-    const laidNew = layoutMindMap(res.doc.root);
-    const frozen = snapshotExactLayout(res.doc, laidNew);
-    commit(frozen, res.nodeId);
+    commit(res.doc, res.nodeId);
     window.setTimeout(() => {
-      const node = layoutMindMap(frozen.root).find((n) => n.id === res.nodeId);
+      const node = layoutMindMap(res.doc.root).find((n) => n.id === res.nodeId);
       if (node) startEdit(node);
     }, 0);
   }, [commit, doc, selectedId, startEdit]);
+
+  const onInsertBefore = useCallback(() => {
+    const res = insertBeforeSmart(doc, selectedId);
+    if (!res) return;
+    commit(res.doc, res.nodeId);
+    window.setTimeout(() => {
+      const node = layoutMindMap(res.doc.root).find((n) => n.id === res.nodeId);
+      if (node) startEdit(node);
+    }, 0);
+  }, [commit, doc, selectedId, startEdit]);
+
+  const onSmartBeautify = useCallback(() => {
+    commit(smartBeautifyLayout(doc), selectedIds);
+  }, [commit, doc, selectedIds]);
 
   const applyAlign = useCallback(
     (mode: AlignMode) => {
@@ -343,6 +367,43 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     },
     [commit, doc, laid, selectedIds, selectedSet],
   );
+
+  const onCopy = useCallback(() => {
+    const nodes = cloneSelectionSubtrees(doc.root, selectedIds);
+    if (!nodes.length) return;
+    clipboardRef.current = { nodes, mode: 'copy' };
+  }, [doc.root, selectedIds]);
+
+  const onCut = useCallback(() => {
+    const nodes = cloneSelectionSubtrees(doc.root, selectedIds);
+    if (!nodes.length) return;
+    const res = cutNodesPromoteChildren(doc, selectedIds);
+    if (!res) return;
+    clipboardRef.current = { nodes: res.cut.length ? res.cut : nodes, mode: 'cut' };
+    const laidNow = layoutMindMap(res.doc.root);
+    let next = snapshotExactLayout(res.doc, laidNow);
+    // Reflow parents that received promoted children.
+    const parentIds = new Set<string>();
+    for (const id of selectedIds) {
+      const p = laid.find((n) => n.id === id)?.parentId;
+      if (p) parentIds.add(p);
+    }
+    for (const pid of parentIds) next = reflowChildrenOfParent(next, pid);
+    commit(next, next.root.id);
+  }, [commit, doc, laid, selectedIds]);
+
+  const onPaste = useCallback(() => {
+    const clip = clipboardRef.current;
+    if (!clip?.nodes.length) return;
+    const asSibling = selectedId !== doc.root.id;
+    const res = pasteNodes(doc, selectedId, clip.nodes, asSibling);
+    if (!res) return;
+    let next = snapshotExactLayout(res.doc, layoutMindMap(res.doc.root));
+    const first = layoutMindMap(next.root).find((n) => n.id === res.nodeIds[0]);
+    if (first?.parentId) next = reflowChildrenOfParent(next, first.parentId);
+    else next = reflowChildrenOfParent(next, next.root.id);
+    commit(next, res.nodeIds);
+  }, [commit, doc, selectedId]);
 
   const handleNodeClick = useCallback(
     (e: React.MouseEvent, nodeId: string) => {
@@ -400,6 +461,30 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         setSelectedId(selectedId && ids.includes(selectedId) ? selectedId : ids[0]);
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        if (inField) return;
+        e.preventDefault();
+        onCopy();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+        if (inField) return;
+        e.preventDefault();
+        onCut();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        if (inField) return;
+        e.preventDefault();
+        onPaste();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd')) {
+        if (inField) return;
+        e.preventDefault();
+        onInsertBefore();
+        return;
+      }
       if (inField) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -453,7 +538,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [commit, doc, editingId, laid, onAddChild, onAddSibling, redo, selectOnly, selected, selectedId, selectedIds, startEdit, undo]);
+  }, [commit, doc, editingId, laid, onAddChild, onAddSibling, onCopy, onCut, onInsertBefore, onPaste, redo, selectOnly, selected, selectedId, selectedIds, startEdit, undo]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -503,6 +588,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     const d = dragRef.current;
     dragRef.current = null;
     setGuides([]);
+    setDistGuides([]);
     setMarquee(null);
     if (!d) return;
 
@@ -586,9 +672,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         const origin = d.origins[d.primaryId];
         const rawX = origin.x + dx;
         const rawY = origin.y + dy;
-        const others = laid
-          .filter((n) => !d.ids.includes(n.id))
-          .map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h }));
+        const othersFull = laid.filter((n) => !d.ids.includes(n.id));
+        const others = othersFull.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h }));
         const snapped = snapNodePosition(rawX, rawY, d.w, d.h, others, 8 / transform.k);
         const odx = snapped.x - origin.x;
         const ody = snapped.y - origin.y;
@@ -599,6 +684,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         }
         setDraftPos(next);
         setGuides(snapped.guides);
+        setDistGuides(distanceGuidesAround({ id: d.primaryId, x: snapped.x, y: snapped.y, w: d.w, h: d.h }, others));
         return;
       }
       if (d.kind === 'resize') {
@@ -607,12 +693,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         const dw = world.x - start.x;
         const dh = world.y - start.y;
         if (Math.abs(dw) + Math.abs(dh) > 2 / transform.k) d.moved = true;
-        setDraftSize({
-          [d.id]: {
-            w: Math.max(72, d.ow + dw),
-            h: Math.max(36, d.oh + dh),
-          },
-        });
+        const rawW = Math.max(72, d.ow + dw);
+        const rawH = Math.max(36, d.oh + dh);
+        const others = laid
+          .filter((n) => n.id !== d.id)
+          .map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h }));
+        const snapped = snapNodeSize(d.ox, d.oy, rawW, rawH, others, 8 / transform.k);
+        setDraftSize({ [d.id]: { w: snapped.w, h: snapped.h } });
+        setGuides(snapped.guides);
+        setDistGuides(
+          distanceGuidesAround({ id: d.id, x: d.ox, y: d.oy, w: snapped.w, h: snapped.h }, others),
+        );
       }
     },
     [clientToWorld, laid, transform.k],
@@ -728,6 +819,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
               <span className="w-px h-4 mx-1" style={{ background: 'var(--cm-border)' }} />
             </>
           )}
+          <IconBtn title="Smart beautify layout" onClick={onSmartBeautify}>
+            <Sparkles size={14} />
+          </IconBtn>
+          <IconBtn title="Insert before (Ctrl+Shift++)" onClick={onInsertBefore}>
+            <AlignHorizontalSpaceAround size={14} />
+          </IconBtn>
           <IconBtn title="Undo" onClick={undo}>
             <Undo2 size={14} />
           </IconBtn>
@@ -837,6 +934,41 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                 />
               ),
             )}
+
+            {distGuides.map((g, i) => (
+              <g key={`dg-${i}`} opacity={0.95}>
+                <line
+                  x1={g.x1}
+                  y1={g.y1}
+                  x2={g.x2}
+                  y2={g.y2}
+                  stroke="var(--cm-accent)"
+                  strokeWidth={1.25 / transform.k}
+                />
+                <circle cx={g.x1} cy={g.y1} r={2.5 / transform.k} fill="var(--cm-accent)" />
+                <circle cx={g.x2} cy={g.y2} r={2.5 / transform.k} fill="var(--cm-accent)" />
+                <rect
+                  x={g.lx - (g.label.length * 3.2) / transform.k}
+                  y={g.ly - 8 / transform.k}
+                  width={(g.label.length * 6.4 + 8) / transform.k}
+                  height={14 / transform.k}
+                  rx={3 / transform.k}
+                  fill="var(--cm-accent)"
+                />
+                <text
+                  x={g.lx}
+                  y={g.ly + 1 / transform.k}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fill="#fff"
+                  fontSize={10 / transform.k}
+                  fontFamily="Noto Sans, Segoe UI, sans-serif"
+                  style={{ pointerEvents: 'none' }}
+                >
+                  {g.label}
+                </text>
+              </g>
+            ))}
 
             {marquee && (
               <rect

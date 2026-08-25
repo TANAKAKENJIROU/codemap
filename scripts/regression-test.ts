@@ -37,6 +37,13 @@ import {
   nearestNodeInDirection,
   snapshotExactLayout,
   measureText,
+  addSiblingSmart,
+  cutNodesPromoteChildren,
+  insertBeforeSmart,
+  smartBeautifyLayout,
+  addChildSmart,
+  distanceGuidesAround,
+  snapNodeSize,
 } from '../src/features/mindmap/mindmapModel';
 import { buildDiagramExportSvg } from '../src/utils/diagramExport';
 
@@ -1560,6 +1567,37 @@ section('Mind map (MindMup-style) MVP');
   assert(canvasSrc.includes("key.toLowerCase() === 'a'"), 'mind map Ctrl+A selects all nodes');
   assert(!canvasSrc.includes('Marquee select'), 'mind map header no longer shows the long shortcut hint');
   assert(canvasSrc.includes('onDoubleClick'), 'mind map edits text on double-click');
+  assert(canvasSrc.includes('distanceGuidesAround') && canvasSrc.includes('snapNodeSize'), 'resize/move shows Figma-like distance guides');
+  assert(canvasSrc.includes('onCopy') && canvasSrc.includes('onCut') && canvasSrc.includes('onPaste'), 'mind map supports copy/cut/paste');
+  assert(canvasSrc.includes('onInsertBefore') && canvasSrc.includes('onSmartBeautify'), 'mind map supports insert-before and smart beautify');
+  assert(canvasSrc.includes('addChildSmart'), 'adding nodes uses smart branch spacing');
+  {
+    const base = createEmptyMindMap('Root');
+    const a = addChildSmart(base, base.root.id, 'A');
+    const b = addChildSmart(a!.doc, a!.nodeId, 'B');
+    const cut = cutNodesPromoteChildren(b!.doc, [a!.nodeId]);
+    assert(!!cut && cut.doc.root.children.some((c) => c.text === 'B'), 'cut promotes child to reconnect with parent');
+    assert(cut!.cut.length === 1 && cut!.cut[0].text === 'A', 'cut clipboard keeps the removed node');
+    const branch = addChildSmart(createEmptyMindMap('Root'), createEmptyMindMap('Root').root.id, 'X');
+    // Rebuild a small tree: Root -> [First, Second]
+    let tree = createEmptyMindMap('Root');
+    const first = addChildSmart(tree, tree.root.id, 'First');
+    tree = first!.doc;
+    const second = addSiblingSmart(tree, first!.nodeId, 'Second');
+    tree = second!.doc;
+    const ins = insertBeforeSmart(tree, second!.nodeId, 'Before');
+    const kids = ins!.doc.root.children.map((c) => c.text);
+    assert(kids[0] === 'First' && kids[1] === 'Before' && kids[2] === 'Second', 'insert-before places a node ahead of the target');
+    const pretty = smartBeautifyLayout(ins!.doc);
+    assert(pretty.root.children.length >= 2, 'smart beautify keeps the tree intact');
+    const dists = distanceGuidesAround(
+      { id: 's', x: 100, y: 100, w: 40, h: 30 },
+      [{ id: 'o', x: 160, y: 100, w: 40, h: 30 }],
+    );
+    assert(dists.some((d) => d.label === '20'), 'distance guides report gap between nearby nodes');
+    const sized = snapNodeSize(0, 0, 100, 50, [{ x: 108, y: 0, w: 40, h: 80 }], 10);
+    assert(Math.abs(sized.w - 108) < 0.01 && sized.guides.some((g) => g.orient === 'v'), 'resize snap can align to neighbor edges');
+  }
   const removed = deleteNode(withSib!.doc, withSib!.nodeId);
   assert(!!removed && removed.root.children.length === 1, 'delete removes a non-root node');
   const fm = fs.readFileSync(path.join(root, 'src/components/FileManager.tsx'), 'utf8');
