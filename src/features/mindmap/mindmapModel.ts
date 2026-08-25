@@ -6,6 +6,16 @@ export type MindNode = {
   color: string;
   textColor: string;
   bold?: boolean;
+  /** World X; omit = auto tree layout. */
+  x?: number;
+  /** World Y; omit = auto tree layout. */
+  y?: number;
+  /** Manual width when autoSize === false. */
+  w?: number;
+  /** Manual height when autoSize === false. */
+  h?: number;
+  /** Default true: box size follows text. False after manual resize. */
+  autoSize?: boolean;
   children: MindNode[];
 };
 
@@ -36,6 +46,15 @@ export const MIND_COLORS = [
   { bg: '#ffffff', fg: '#111827', label: 'White' },
 ];
 
+const PAD_X = 28;
+const PAD_Y = 18;
+const LINE_H = 18;
+const MIN_W = 72;
+const MAX_W = 520;
+const MIN_H = 36;
+
+let measureCanvas: HTMLCanvasElement | null = null;
+
 export function newNodeId(): string {
   return `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -51,6 +70,7 @@ export function createEmptyMindMap(title = 'Central Idea'): MindMapDoc {
       color: '#1f2937',
       textColor: '#f9fafb',
       bold: true,
+      autoSize: true,
       children: [],
     },
   };
@@ -101,34 +121,66 @@ export function walkNodes(root: MindNode, visit: (n: MindNode, parent: MindNode 
   for (const c of root.children) walkNodes(c, visit, root);
 }
 
-function measureText(text: string, bold?: boolean): { w: number; h: number } {
+/** Measure text box; prefers canvas metrics so width matches rendered glyphs. */
+export function measureText(text: string, bold?: boolean): { w: number; h: number } {
   const lines = String(text || 'Idea').split(/\n/);
-  const maxLen = Math.max(...lines.map((l) => l.length), 1);
-  const charW = bold ? 8.2 : 7.4;
-  const w = Math.min(360, Math.max(96, maxLen * charW + 28));
-  const h = Math.max(40, lines.length * 18 + 20);
-  return { w, h };
+  const font = `${bold ? 700 : 500} 13px "Noto Sans", "Segoe UI", sans-serif`;
+  let maxW = 0;
+
+  if (typeof document !== 'undefined') {
+    if (!measureCanvas) measureCanvas = document.createElement('canvas');
+    const ctx = measureCanvas.getContext('2d');
+    if (ctx) {
+      ctx.font = font;
+      for (const line of lines) {
+        maxW = Math.max(maxW, ctx.measureText(line || ' ').width);
+      }
+    }
+  }
+
+  if (maxW <= 0) {
+    const charW = bold ? 8.2 : 7.4;
+    maxW = Math.max(...lines.map((l) => l.length), 1) * charW;
+  }
+
+  return {
+    w: Math.min(MAX_W, Math.max(MIN_W, Math.ceil(maxW + PAD_X))),
+    h: Math.max(MIN_H, lines.length * LINE_H + PAD_Y),
+  };
 }
 
-/** Right-growing tree layout (MindMup-like). */
+export function nodeSize(n: MindNode): { w: number; h: number } {
+  const measured = measureText(n.text, n.bold);
+  if (n.autoSize === false && n.w != null && n.h != null) {
+    return {
+      w: Math.max(MIN_W, n.w),
+      h: Math.max(MIN_H, n.h),
+    };
+  }
+  return measured;
+}
+
+/** Right-growing tree layout; honors saved x/y and manual sizes. */
 export function layoutMindMap(root: MindNode, originX = 80, originY = 320): LaidMindNode[] {
   const out: LaidMindNode[] = [];
   const H_GAP = 64;
   const V_GAP = 18;
 
   const subtreeHeight = (n: MindNode): number => {
-    const { h } = measureText(n.text, n.bold);
+    const { h } = nodeSize(n);
     if (!n.children.length) return h;
     const kids = n.children.reduce((sum, c) => sum + subtreeHeight(c), 0) + (n.children.length - 1) * V_GAP;
     return Math.max(h, kids);
   };
 
-  const place = (n: MindNode, depth: number, x: number, centerY: number, parentId: string | null) => {
-    const { w, h } = measureText(n.text, n.bold);
+  const place = (n: MindNode, depth: number, autoX: number, centerY: number, parentId: string | null) => {
+    const { w, h } = nodeSize(n);
+    const x = n.x != null && Number.isFinite(n.x) ? n.x : autoX;
+    const y = n.y != null && Number.isFinite(n.y) ? n.y : centerY - h / 2;
     out.push({
       ...n,
       x,
-      y: centerY - h / 2,
+      y,
       w,
       h,
       depth,
@@ -136,7 +188,7 @@ export function layoutMindMap(root: MindNode, originX = 80, originY = 320): Laid
     });
     if (!n.children.length) return;
     const total = n.children.reduce((sum, c) => sum + subtreeHeight(c), 0) + (n.children.length - 1) * V_GAP;
-    let cursor = centerY - total / 2;
+    let cursor = (n.y != null ? n.y + h / 2 : centerY) - total / 2;
     for (const child of n.children) {
       const ch = subtreeHeight(child);
       const childCenter = cursor + ch / 2;
@@ -158,6 +210,7 @@ export function addChild(doc: MindMapDoc, parentId: string, text = 'New idea'): 
     text,
     color: '#ffffff',
     textColor: '#111827',
+    autoSize: true,
     children: [],
   };
   parent.children.push(node);
@@ -175,6 +228,7 @@ export function addSibling(doc: MindMapDoc, nodeId: string, text = 'New idea'): 
     text,
     color: '#ffffff',
     textColor: '#111827',
+    autoSize: true,
     children: [],
   };
   parent.children.splice(idx + 1, 0, node);
@@ -190,15 +244,92 @@ export function deleteNode(doc: MindMapDoc, nodeId: string): MindMapDoc | null {
   return next;
 }
 
-export function updateNode(
-  doc: MindMapDoc,
-  nodeId: string,
-  patch: Partial<Pick<MindNode, 'text' | 'color' | 'textColor' | 'bold'>>,
-): MindMapDoc | null {
+export type MindNodePatch = Partial<
+  Pick<MindNode, 'text' | 'color' | 'textColor' | 'bold' | 'x' | 'y' | 'w' | 'h' | 'autoSize'>
+>;
+
+export function updateNode(doc: MindMapDoc, nodeId: string, patch: MindNodePatch): MindMapDoc | null {
   const next = cloneDoc(doc);
   const node = findNode(next.root, nodeId);
   if (!node) return null;
-  Object.assign(node, patch);
+  for (const key of Object.keys(patch) as Array<keyof MindNodePatch>) {
+    const value = patch[key];
+    if (value === undefined) delete (node as MindNode)[key as keyof MindNode];
+    else (node as Record<string, unknown>)[key] = value;
+  }
   if (nodeId === next.root.id && patch.text != null) next.title = patch.text;
   return next;
+}
+
+export type SnapGuide = { orient: 'v' | 'h'; pos: number };
+
+const SNAP_PX = 8;
+
+/** Snap node box to other nodes' edges/centers (horizontal & vertical guides). */
+export function snapNodePosition(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  others: Array<{ x: number; y: number; w: number; h: number }>,
+  threshold = SNAP_PX,
+): { x: number; y: number; guides: SnapGuide[] } {
+  let nx = x;
+  let ny = y;
+  const guides: SnapGuide[] = [];
+
+  const self = {
+    left: x,
+    right: x + w,
+    cx: x + w / 2,
+    top: y,
+    bottom: y + h,
+    cy: y + h / 2,
+  };
+
+  let bestDx = threshold + 1;
+  let bestDy = threshold + 1;
+  let snapX: number | null = null;
+  let snapY: number | null = null;
+  let guideV: number | null = null;
+  let guideH: number | null = null;
+
+  for (const o of others) {
+    const targetsX = [o.x, o.x + o.w / 2, o.x + o.w];
+    const selfX = [self.left, self.cx, self.right];
+    for (const tx of targetsX) {
+      for (let i = 0; i < selfX.length; i++) {
+        const dx = Math.abs(selfX[i] - tx);
+        if (dx < bestDx) {
+          bestDx = dx;
+          snapX = x + (tx - selfX[i]);
+          guideV = tx;
+        }
+      }
+    }
+
+    const targetsY = [o.y, o.y + o.h / 2, o.y + o.h];
+    const selfY = [self.top, self.cy, self.bottom];
+    for (const ty of targetsY) {
+      for (let i = 0; i < selfY.length; i++) {
+        const dy = Math.abs(selfY[i] - ty);
+        if (dy < bestDy) {
+          bestDy = dy;
+          snapY = y + (ty - selfY[i]);
+          guideH = ty;
+        }
+      }
+    }
+  }
+
+  if (snapX != null && bestDx <= threshold) {
+    nx = snapX;
+    if (guideV != null) guides.push({ orient: 'v', pos: guideV });
+  }
+  if (snapY != null && bestDy <= threshold) {
+    ny = snapY;
+    if (guideH != null) guides.push({ orient: 'h', pos: guideH });
+  }
+
+  return { x: nx, y: ny, guides };
 }

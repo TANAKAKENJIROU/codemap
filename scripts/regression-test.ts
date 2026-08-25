@@ -30,6 +30,8 @@ import {
   addSibling,
   layoutMindMap,
   deleteNode,
+  updateNode,
+  snapNodePosition,
 } from '../src/features/mindmap/mindmapModel';
 
 const fixtures = path.join(__dirname, '../test-fixtures');
@@ -1481,6 +1483,18 @@ section('Mind map (MindMup-style) MVP');
   const laid = layoutMindMap(withSib!.doc.root);
   assert(laid.length === 3, 'layout places root + 2 children');
   assert(laid.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y)), 'layout assigns coordinates');
+  const long = updateNode(withSib!.doc, withSib!.doc.root.id, { text: 'Very long central idea title text' });
+  const laidLong = layoutMindMap(long!.root);
+  const short = layoutMindMap(withSib!.doc.root).find((n) => n.id === withSib!.doc.root.id)!;
+  const longNode = laidLong.find((n) => n.id === withSib!.doc.root.id)!;
+  assert(longNode.w > short.w, 'node width auto-grows with longer text');
+  const snapped = snapNodePosition(100, 100, 80, 40, [{ x: 200, y: 108, w: 80, h: 40 }], 10);
+  assert(Math.abs(snapped.y - 108) < 0.01, 'snap aligns to horizontal neighbor');
+  assert(snapped.guides.some((g) => g.orient === 'h'), 'snap emits a horizontal guide');
+  const canvasSrc = fs.readFileSync(path.join(root, 'src/features/mindmap/MindMapCanvas.tsx'), 'utf8');
+  assert(canvasSrc.includes('var(--cm-diagram-bg0)'), 'mind map canvas uses app theme diagram background');
+  assert(canvasSrc.includes('data-mind-resize'), 'mind map supports manual node resize handle');
+  assert(canvasSrc.includes('snapNodePosition'), 'mind map snaps dragged nodes to guides');
   const removed = deleteNode(withSib!.doc, withSib!.nodeId);
   assert(!!removed && removed.root.children.length === 1, 'delete removes a non-root node');
   const fm = fs.readFileSync(path.join(root, 'src/components/FileManager.tsx'), 'utf8');

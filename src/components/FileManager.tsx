@@ -6,7 +6,7 @@ import { DataFormat, FORMAT_OPTIONS } from '../parser/formatParser';
 import { buildExplorerTree, flattenTree, revealFoldersForFile, findVisiblePathRowIndex } from '../utils/fileTree';
 import appLogo from '../../assets/icon.png';
 
-const APP_VERSION = '3.2.64';
+const APP_VERSION = '3.2.65';
 const EXPANDED_FOLDERS_KEY = 'codemap-expanded-folders';
 /** Compact VS Code-style rows: one line per folder/file. */
 const FILE_ROW_HEIGHT = 24;

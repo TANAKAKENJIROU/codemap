@@ -5,18 +5,46 @@ import {
   MIND_COLORS,
   MindMapDoc,
   LaidMindNode,
+  SnapGuide,
   addChild,
   addSibling,
   createEmptyMindMap,
   deleteNode,
+  findNode,
   layoutMindMap,
   parseMindMap,
   serializeMindMap,
+  snapNodePosition,
   updateNode,
 } from './mindmapModel';
 import { buildDiagramExportSvg, svgToPngBytes, wrapSvgAsHtml } from '../../utils/diagramExport';
 
 type History = { past: MindMapDoc[]; future: MindMapDoc[] };
+
+type PanDrag = { kind: 'pan'; moved: boolean; sx: number; sy: number; ox: number; oy: number };
+type NodeDrag = {
+  kind: 'node';
+  id: string;
+  moved: boolean;
+  sx: number;
+  sy: number;
+  ox: number;
+  oy: number;
+  w: number;
+  h: number;
+};
+type ResizeDrag = {
+  kind: 'resize';
+  id: string;
+  moved: boolean;
+  sx: number;
+  sy: number;
+  ow: number;
+  oh: number;
+  ox: number;
+  oy: number;
+};
+type ActiveDrag = PanDrag | NodeDrag | ResizeDrag | null;
 
 interface MindMapCanvasProps {
   filePath: string;
@@ -33,17 +61,36 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   const [transform, setTransform] = useState({ x: 40, y: 40, k: 1 });
   const [history, setHistory] = useState<History>({ past: [], future: [] });
   const [helpOpen, setHelpOpen] = useState(true);
-  const dragRef = useRef({ active: false, moved: false, sx: 0, sy: 0, ox: 0, oy: 0 });
+  const [draftPos, setDraftPos] = useState<Record<string, { x: number; y: number }>>({});
+  const [draftSize, setDraftSize] = useState<Record<string, { w: number; h: number }>>({});
+  const [guides, setGuides] = useState<SnapGuide[]>([]);
+  const dragRef = useRef<ActiveDrag>(null);
+  const draftPosRef = useRef(draftPos);
+  const draftSizeRef = useRef(draftSize);
   const containerRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<number | null>(null);
   const skipNextContentSync = useRef(false);
   const editRef = useRef<HTMLTextAreaElement>(null);
+  draftPosRef.current = draftPos;
+  draftSizeRef.current = draftSize;
 
-  const laid = useMemo(() => layoutMindMap(doc.root), [doc]);
+  const laidBase = useMemo(() => layoutMindMap(doc.root), [doc]);
+  const laid = useMemo(() => {
+    return laidBase.map((n) => {
+      const p = draftPos[n.id];
+      const s = draftSize[n.id];
+      return {
+        ...n,
+        x: p?.x ?? n.x,
+        y: p?.y ?? n.y,
+        w: s?.w ?? n.w,
+        h: s?.h ?? n.h,
+      };
+    });
+  }, [laidBase, draftPos, draftSize]);
   const byId = useMemo(() => new Map(laid.map((n) => [n.id, n])), [laid]);
   const selected = byId.get(selectedId) || laid[0];
 
-  // Sync from store when another source updates content (load/open).
   useEffect(() => {
     if (skipNextContentSync.current) {
       skipNextContentSync.current = false;
@@ -55,6 +102,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
       setSelectedId(parsed.root.id);
       setEditingId(null);
       setHistory({ past: [], future: [] });
+      setDraftPos({});
+      setDraftSize({});
+      setGuides([]);
     }
   }, [filePath, content]);
 
@@ -102,25 +152,28 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     });
   }, [doc, persist]);
 
-  const startEdit = useCallback(
-    (node: LaidMindNode) => {
-      setSelectedId(node.id);
-      setEditingId(node.id);
-      setEditText(node.text);
-      window.setTimeout(() => {
-        editRef.current?.focus();
-        editRef.current?.select();
-      }, 0);
-    },
-    [],
-  );
+  const startEdit = useCallback((node: LaidMindNode) => {
+    setSelectedId(node.id);
+    setEditingId(node.id);
+    setEditText(node.text);
+    window.setTimeout(() => {
+      editRef.current?.focus();
+      editRef.current?.select();
+    }, 0);
+  }, []);
 
   const finishEdit = useCallback(() => {
     if (!editingId) return;
-    const next = updateNode(doc, editingId, { text: editText.trim() || 'Idea' });
+    const node = byId.get(editingId);
+    const text = editText.trim() || 'Idea';
+    const patch =
+      node?.autoSize === false
+        ? { text }
+        : { text, autoSize: true as const, w: undefined, h: undefined };
+    const next = updateNode(doc, editingId, patch);
     setEditingId(null);
     if (next) commit(next, editingId);
-  }, [commit, doc, editText, editingId]);
+  }, [byId, commit, doc, editText, editingId]);
 
   const onAddChild = useCallback(() => {
     const res = addChild(doc, selectedId);
@@ -214,6 +267,111 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  const clientToWorld = useCallback(
+    (clientX: number, clientY: number) => {
+      const el = containerRef.current;
+      if (!el) return { x: 0, y: 0 };
+      const rect = el.getBoundingClientRect();
+      return {
+        x: (clientX - rect.left - transform.x) / transform.k,
+        y: (clientY - rect.top - transform.y) / transform.k,
+      };
+    },
+    [transform],
+  );
+
+  const endDrag = useCallback(() => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    setGuides([]);
+    if (!d) return;
+
+    if (d.kind === 'pan') {
+      if (!d.moved) setSelectedId(doc.root.id);
+      return;
+    }
+
+    if (d.kind === 'node') {
+      const pos = draftPosRef.current[d.id];
+      setDraftPos({});
+      if (!d.moved || !pos) return;
+      // Freeze auto-laid nodes so the tree does not jump after the first manual move.
+      let next = doc;
+      const laidNow = layoutMindMap(doc.root);
+      for (const n of laidNow) {
+        const raw = findNode(next.root, n.id);
+        if (!raw) continue;
+        if (n.id === d.id) {
+          const patched = updateNode(next, n.id, { x: pos.x, y: pos.y });
+          if (patched) next = patched;
+        } else if (raw.x == null || raw.y == null) {
+          const patched = updateNode(next, n.id, { x: n.x, y: n.y });
+          if (patched) next = patched;
+        }
+      }
+      commit(next, d.id);
+      return;
+    }
+
+    if (d.kind === 'resize') {
+      const size = draftSizeRef.current[d.id];
+      setDraftSize({});
+      if (!d.moved || !size) return;
+      const next = updateNode(doc, d.id, {
+        w: size.w,
+        h: size.h,
+        autoSize: false,
+        x: d.ox,
+        y: d.oy,
+      });
+      commit(next, d.id);
+    }
+  }, [commit, doc]);
+
+  const onPointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      if (d.kind === 'pan') {
+        const dx = e.clientX - d.sx;
+        const dy = e.clientY - d.sy;
+        if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+        setTransform((t) => ({ ...t, x: d.ox + dx, y: d.oy + dy }));
+        return;
+      }
+      if (d.kind === 'node') {
+        const world = clientToWorld(e.clientX, e.clientY);
+        const start = clientToWorld(d.sx, d.sy);
+        const dx = world.x - start.x;
+        const dy = world.y - start.y;
+        if (Math.abs(dx) + Math.abs(dy) > 2 / transform.k) d.moved = true;
+        const rawX = d.ox + dx;
+        const rawY = d.oy + dy;
+        const others = laid
+          .filter((n) => n.id !== d.id)
+          .map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h }));
+        const snapped = snapNodePosition(rawX, rawY, d.w, d.h, others, 8 / transform.k);
+        setDraftPos({ [d.id]: { x: snapped.x, y: snapped.y } });
+        setGuides(snapped.guides);
+        return;
+      }
+      if (d.kind === 'resize') {
+        const world = clientToWorld(e.clientX, e.clientY);
+        const start = clientToWorld(d.sx, d.sy);
+        const dw = world.x - start.x;
+        const dh = world.y - start.y;
+        if (Math.abs(dw) + Math.abs(dh) > 2 / transform.k) d.moved = true;
+        setDraftSize({
+          [d.id]: {
+            w: Math.max(72, d.ow + dw),
+            h: Math.max(36, d.oh + dh),
+          },
+        });
+      }
+    },
+    [clientToWorld, laid, transform.k],
+  );
+
   const exportMap = async () => {
     const api = window.electronAPI;
     if (!api?.exportDiagramDialog || !api.exportDiagramWrite) return;
@@ -266,55 +424,63 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
       }
     : undefined;
 
+  const dragCursor =
+    dragRef.current?.kind === 'pan'
+      ? 'grabbing'
+      : dragRef.current?.kind === 'resize'
+        ? 'nwse-resize'
+        : dragRef.current?.kind === 'node'
+          ? 'grabbing'
+          : 'grab';
+
   return (
-    <div className="flex-1 flex flex-col bg-[#f8fafc] overflow-hidden min-w-0 relative">
-      <div className="px-3 py-2 border-b border-gray-200 bg-white flex items-center justify-between shrink-0 gap-2">
+    <div className="flex-1 flex flex-col overflow-hidden min-w-0 relative" style={{ background: 'var(--cm-bg)', color: 'var(--cm-text)' }}>
+      <div
+        className="px-3 py-2 flex items-center justify-between shrink-0 gap-2"
+        style={{ borderBottom: '1px solid var(--cm-border)', background: 'var(--cm-panel)' }}
+      >
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-gray-900 truncate">{doc.title || 'Mind map'}</h2>
-          <p className="text-[10px] text-gray-500">MindMup-style | Tab child ? Enter sibling ? Space edit</p>
+          <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--cm-text)' }}>
+            {doc.title || 'Mind map'}
+          </h2>
+          <p className="text-[10px]" style={{ color: 'var(--cm-muted)' }}>
+            MindMup-style | Tab child ? Enter sibling ? Space edit ? Drag node ? Corner resize
+          </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <button type="button" className="p-1.5 rounded hover:bg-gray-100 text-gray-600" title="Undo" onClick={undo}>
+          <IconBtn title="Undo" onClick={undo}>
             <Undo2 size={14} />
-          </button>
-          <button type="button" className="p-1.5 rounded hover:bg-gray-100 text-gray-600" title="Redo" onClick={redo}>
+          </IconBtn>
+          <IconBtn title="Redo" onClick={redo}>
             <Redo2 size={14} />
-          </button>
-          <button type="button" className="p-1.5 rounded hover:bg-gray-100 text-gray-600" title="Add child (Tab)" onClick={onAddChild}>
+          </IconBtn>
+          <IconBtn title="Add child (Tab)" onClick={onAddChild}>
             <Plus size={14} />
-          </button>
-          <button type="button" className="p-1.5 rounded hover:bg-gray-100 text-gray-600" title="Export" onClick={() => void exportMap()}>
+          </IconBtn>
+          <IconBtn title="Export" onClick={() => void exportMap()}>
             <Download size={14} />
-          </button>
+          </IconBtn>
         </div>
       </div>
 
       <div
         ref={containerRef}
         className="flex-1 overflow-hidden relative touch-none"
-        style={{ cursor: dragRef.current.active ? 'grabbing' : 'grab' }}
+        style={{ cursor: dragCursor }}
         onPointerDown={(e) => {
-          if ((e.target as Element).closest?.('[data-mind-node],[data-mind-toolbar],[data-mind-plus]')) return;
-          dragRef.current = { active: true, moved: false, sx: e.clientX, sy: e.clientY, ox: transform.x, oy: transform.y };
+          if ((e.target as Element).closest?.('[data-mind-node],[data-mind-toolbar],[data-mind-plus],[data-mind-resize]')) return;
+          dragRef.current = { kind: 'pan', moved: false, sx: e.clientX, sy: e.clientY, ox: transform.x, oy: transform.y };
           (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
         }}
-        onPointerMove={(e) => {
-          if (!dragRef.current.active) return;
-          const dx = e.clientX - dragRef.current.sx;
-          const dy = e.clientY - dragRef.current.sy;
-          if (Math.abs(dx) + Math.abs(dy) > 3) dragRef.current.moved = true;
-          setTransform((t) => ({ ...t, x: dragRef.current.ox + dx, y: dragRef.current.oy + dy }));
-        }}
-        onPointerUp={() => {
-          if (dragRef.current.active && !dragRef.current.moved) setSelectedId(doc.root.id);
-          dragRef.current.active = false;
-        }}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
       >
         {selected && !editingId && (
           <div
             data-mind-toolbar="1"
-            className="absolute z-20 flex items-center gap-1 px-2 py-1 rounded-lg bg-gray-900/90 text-white shadow-lg"
-            style={toolbarStyle}
+            className="absolute z-20 flex items-center gap-1 px-2 py-1 rounded-lg shadow-lg"
+            style={{ ...toolbarStyle, background: 'color-mix(in srgb, var(--cm-panel) 92%, #000)', color: 'var(--cm-text)', border: '1px solid var(--cm-border)' }}
             onPointerDown={(e) => e.stopPropagation()}
           >
             {MIND_COLORS.map((c) => (
@@ -322,8 +488,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                 key={c.bg}
                 type="button"
                 title={c.label}
-                className="w-4 h-4 rounded-full border border-white/30"
-                style={{ background: c.bg }}
+                className="w-4 h-4 rounded-full border"
+                style={{ background: c.bg, borderColor: 'var(--cm-border)' }}
                 onClick={() => {
                   const next = updateNode(doc, selectedId, { color: c.bg, textColor: c.fg });
                   commit(next, selectedId);
@@ -332,7 +498,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
             ))}
             <button
               type="button"
-              className={`px-1.5 py-0.5 rounded text-xs ${selected.bold ? 'bg-blue-500' : 'hover:bg-white/10'}`}
+              className="px-1.5 py-0.5 rounded text-xs"
+              style={{ background: selected.bold ? 'var(--cm-accent)' : 'transparent', color: selected.bold ? '#fff' : 'var(--cm-text)' }}
               title="Bold"
               onClick={() => {
                 const next = updateNode(doc, selectedId, { bold: !selected.bold });
@@ -344,8 +511,41 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
           </div>
         )}
 
-        <svg className="w-full h-full select-none" style={{ background: 'radial-gradient(circle at 20% 20%, #eef2ff 0%, #f8fafc 45%, #f1f5f9 100%)' }}>
+        <svg
+          className="w-full h-full select-none"
+          style={{
+            background: 'radial-gradient(ellipse at center, var(--cm-diagram-bg0) 0%, var(--cm-diagram-bg1) 100%)',
+          }}
+        >
           <g transform={`translate(${transform.x},${transform.y}) scale(${transform.k})`}>
+            {guides.map((g, i) =>
+              g.orient === 'v' ? (
+                <line
+                  key={`gv-${i}`}
+                  x1={g.pos}
+                  y1={-4000}
+                  x2={g.pos}
+                  y2={8000}
+                  stroke="var(--cm-accent)"
+                  strokeWidth={1 / transform.k}
+                  strokeDasharray={`${4 / transform.k} ${4 / transform.k}`}
+                  opacity={0.85}
+                />
+              ) : (
+                <line
+                  key={`gh-${i}`}
+                  x1={-4000}
+                  y1={g.pos}
+                  x2={8000}
+                  y2={g.pos}
+                  stroke="var(--cm-accent)"
+                  strokeWidth={1 / transform.k}
+                  strokeDasharray={`${4 / transform.k} ${4 / transform.k}`}
+                  opacity={0.85}
+                />
+              ),
+            )}
+
             {laid
               .filter((n) => n.parentId)
               .map((n) => {
@@ -361,7 +561,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                     key={`e-${n.id}`}
                     d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`}
                     fill="none"
-                    stroke="#cbd5e1"
+                    stroke="var(--cm-border)"
                     strokeWidth={2}
                   />
                 );
@@ -374,8 +574,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                   key={n.id}
                   data-mind-node="1"
                   transform={`translate(${n.x},${n.y})`}
-                  style={{ cursor: 'pointer' }}
-                  onPointerDown={(e) => e.stopPropagation()}
+                  style={{ cursor: 'grab' }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (editingId === n.id) return;
+                    setSelectedId(n.id);
+                    dragRef.current = {
+                      kind: 'node',
+                      id: n.id,
+                      moved: false,
+                      sx: e.clientX,
+                      sy: e.clientY,
+                      ox: n.x,
+                      oy: n.y,
+                      w: n.w,
+                      h: n.h,
+                    };
+                    (containerRef.current as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
                     setSelectedId(n.id);
@@ -390,7 +606,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                     height={n.h}
                     rx={10}
                     fill={n.color}
-                    stroke={isSel ? '#3b82f6' : '#94a3b8'}
+                    stroke={isSel ? 'var(--cm-accent)' : 'var(--cm-border)'}
                     strokeWidth={isSel ? 2.5 : 1}
                     filter={isSel ? 'url(#mmShadow)' : undefined}
                   />
@@ -403,7 +619,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                       fill={n.textColor}
                       fontSize={13}
                       fontWeight={n.bold ? 700 : 500}
-                      fontFamily="Segoe UI, Noto Sans, sans-serif"
+                      fontFamily="Noto Sans, Segoe UI, sans-serif"
                       style={{ pointerEvents: 'none', userSelect: 'none' }}
                     >
                       {n.text.split(/\n/).map((line, i, arr) => (
@@ -418,17 +634,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                       <g
                         data-mind-plus="1"
                         transform={`translate(${n.w + 14}, ${n.h / 2})`}
+                        style={{ cursor: 'pointer' }}
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           onAddChild();
                         }}
                       >
-                        <circle r={10} fill="#3b82f6" />
+                        <circle r={10} fill="var(--cm-accent)" />
                         <path d="M-4 0 H4 M0 -4 V4" stroke="#fff" strokeWidth={2} strokeLinecap="round" />
                       </g>
                       <g
                         data-mind-plus="1"
                         transform={`translate(-14, ${n.h / 2})`}
+                        style={{ cursor: 'pointer' }}
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           onAddSibling();
@@ -437,6 +657,34 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                         <circle r={10} fill="#6366f1" />
                         <path d="M-4 0 H4 M0 -4 V4" stroke="#fff" strokeWidth={2} strokeLinecap="round" />
                       </g>
+                      <rect
+                        data-mind-resize="1"
+                        x={n.w - 8}
+                        y={n.h - 8}
+                        width={10}
+                        height={10}
+                        rx={2}
+                        fill="var(--cm-accent)"
+                        stroke="#fff"
+                        strokeWidth={1}
+                        style={{ cursor: 'nwse-resize' }}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          setSelectedId(n.id);
+                          dragRef.current = {
+                            kind: 'resize',
+                            id: n.id,
+                            moved: false,
+                            sx: e.clientX,
+                            sy: e.clientY,
+                            ow: n.w,
+                            oh: n.h,
+                            ox: n.x,
+                            oy: n.y,
+                          };
+                          (containerRef.current as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
+                        }}
+                      />
                     </>
                   )}
                 </g>
@@ -462,7 +710,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                 finishEdit();
               }
             }}
-            className="absolute z-30 rounded-lg border-2 border-blue-500 px-2 py-1 text-[13px] shadow-lg resize-none"
+            className="absolute z-30 rounded-lg border-2 px-2 py-1 text-[13px] shadow-lg resize-none"
             style={{
               left: selected.x * transform.k + transform.x,
               top: selected.y * transform.k + transform.y,
@@ -471,32 +719,55 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
               background: selected.color,
               color: selected.textColor,
               fontWeight: selected.bold ? 700 : 500,
+              borderColor: 'var(--cm-accent)',
             }}
           />
         )}
       </div>
 
       {helpOpen && (
-        <div className="absolute bottom-3 right-3 z-20 w-56 rounded-lg border border-gray-200 bg-white shadow-xl p-3 text-[11px] text-gray-700">
-          <p className="font-semibold text-gray-900 mb-2">Welcome. Try the basics</p>
-          <ul className="space-y-1">
+        <div
+          className="absolute bottom-3 right-3 z-20 w-60 rounded-lg shadow-xl p-3 text-[11px]"
+          style={{
+            background: 'var(--cm-panel)',
+            color: 'var(--cm-text)',
+            border: '1px solid var(--cm-border)',
+          }}
+        >
+          <p className="font-semibold mb-2">Welcome. Try the basics</p>
+          <ul className="space-y-1" style={{ color: 'var(--cm-muted)' }}>
             <li>
-              <kbd className="px-1 bg-gray-100 rounded">Tab</kbd> Add child
+              <kbd className="px-1 rounded" style={{ background: 'var(--cm-panel-2)' }}>
+                Tab
+              </kbd>{' '}
+              Add child
             </li>
             <li>
-              <kbd className="px-1 bg-gray-100 rounded">Enter</kbd> Add sibling
+              <kbd className="px-1 rounded" style={{ background: 'var(--cm-panel-2)' }}>
+                Enter
+              </kbd>{' '}
+              Add sibling
             </li>
             <li>
-              <kbd className="px-1 bg-gray-100 rounded">Space</kbd> Edit text
+              <kbd className="px-1 rounded" style={{ background: 'var(--cm-panel-2)' }}>
+                Space
+              </kbd>{' '}
+              Edit text
             </li>
+            <li>Drag node to move (snap H/V)</li>
+            <li>Corner handle to resize</li>
             <li>Drag canvas to pan</li>
             <li>
-              <kbd className="px-1 bg-gray-100 rounded">Ctrl</kbd>+Scroll zoom
+              <kbd className="px-1 rounded" style={{ background: 'var(--cm-panel-2)' }}>
+                Ctrl
+              </kbd>
+              +Scroll zoom
             </li>
           </ul>
           <button
             type="button"
-            className="mt-2 w-full py-1 rounded bg-gray-900 text-white text-[11px]"
+            className="mt-2 w-full py-1 rounded text-[11px]"
+            style={{ background: 'var(--cm-accent)', color: '#fff' }}
             onClick={() => setHelpOpen(false)}
           >
             Done
@@ -506,5 +777,25 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     </div>
   );
 };
+
+function IconBtn({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      className="p-1.5 rounded"
+      title={title}
+      onClick={onClick}
+      style={{ color: 'var(--cm-muted)' }}
+      onMouseEnter={(e) => {
+        (e.currentTarget as HTMLButtonElement).style.background = 'var(--cm-panel-2)';
+      }}
+      onMouseLeave={(e) => {
+        (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
+      }}
+    >
+      {children}
+    </button>
+  );
+}
 
 export default MindMapCanvas;
