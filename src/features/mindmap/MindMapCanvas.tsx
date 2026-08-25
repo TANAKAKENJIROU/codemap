@@ -25,16 +25,17 @@ import {
   addChild,
   addSibling,
   alignBoxes,
-  applyPositions,
   createEmptyMindMap,
   deleteNodes,
   layoutMindMap,
+  measureText,
   nearestNodeInDirection,
   nodesInRange,
   nodesInRect,
   parseMindMap,
   serializeMindMap,
   snapNodePosition,
+  snapshotExactLayout,
   updateNode,
 } from './mindmapModel';
 import { buildDiagramExportSvg, svgToPngBytes, wrapSvgAsHtml } from '../../utils/diagramExport';
@@ -92,6 +93,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   const [draftSize, setDraftSize] = useState<Record<string, { w: number; h: number }>>({});
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findIndex, setFindIndex] = useState(0);
   const dragRef = useRef<ActiveDrag>(null);
   const draftPosRef = useRef(draftPos);
   const draftSizeRef = useRef(draftSize);
@@ -99,6 +103,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   const saveTimer = useRef<number | null>(null);
   const skipNextContentSync = useRef(false);
   const editRef = useRef<HTMLTextAreaElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const nodeMovedRef = useRef(false);
   draftPosRef.current = draftPos;
   draftSizeRef.current = draftSize;
 
@@ -126,6 +132,27 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   const byId = useMemo(() => new Map(laid.map((n) => [n.id, n])), [laid]);
   const selected = byId.get(selectedId) || laid[0];
   const multiSelected = selectedIds.length >= 2;
+  const findMatches = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!q) return [] as string[];
+    return laid.filter((n) => n.text.toLowerCase().includes(q)).map((n) => n.id);
+  }, [findQuery, laid]);
+
+  const focusFindMatch = useCallback(
+    (id: string) => {
+      selectOnly(id);
+      const node = byId.get(id) || laid.find((n) => n.id === id);
+      const el = containerRef.current;
+      if (!node || !el) return;
+      const rect = el.getBoundingClientRect();
+      setTransform((t) => ({
+        ...t,
+        x: rect.width / 2 - (node.x + node.w / 2) * t.k,
+        y: rect.height / 2 - (node.y + node.h / 2) * t.k,
+      }));
+    },
+    [byId, laid, selectOnly],
+  );
 
   useEffect(() => {
     if (skipNextContentSync.current) {
@@ -201,29 +228,29 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     setEditText(node.text);
     window.setTimeout(() => {
       editRef.current?.focus();
-      editRef.current?.select();
+      // Place caret at end so double-click edit keeps multiline text intact.
+      const len = node.text.length;
+      editRef.current?.setSelectionRange(len, len);
     }, 0);
   }, [selectOnly]);
 
   const finishEdit = useCallback(() => {
     if (!editingId) return;
-    const node = byId.get(editingId);
-    const text = editText.trim() || 'Idea';
-    const patch =
-      node?.autoSize === false
-        ? { text }
-        : { text, autoSize: true as const, w: undefined, h: undefined };
-    const next = updateNode(doc, editingId, patch);
+    let text = editText.replace(/\r\n/g, '\n');
+    if (!text.trim()) text = 'Idea';
+    const frozen = snapshotExactLayout(doc, laid, { id: editingId, text });
     setEditingId(null);
-    if (next) commit(next, editingId);
-  }, [byId, commit, doc, editText, editingId]);
+    commit(frozen, editingId);
+  }, [commit, doc, editText, editingId, laid]);
 
   const onAddChild = useCallback(() => {
     const res = addChild(doc, selectedId);
     if (!res) return;
-    commit(res.doc, res.nodeId);
+    const laidNew = layoutMindMap(res.doc.root);
+    const frozen = snapshotExactLayout(res.doc, laidNew);
+    commit(frozen, res.nodeId);
     window.setTimeout(() => {
-      const node = layoutMindMap(res.doc.root).find((n) => n.id === res.nodeId);
+      const node = layoutMindMap(frozen.root).find((n) => n.id === res.nodeId);
       if (node) startEdit(node);
     }, 0);
   }, [commit, doc, selectedId, startEdit]);
@@ -231,9 +258,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   const onAddSibling = useCallback(() => {
     const res = addSibling(doc, selectedId);
     if (!res) return;
-    commit(res.doc, res.nodeId);
+    const laidNew = layoutMindMap(res.doc.root);
+    const frozen = snapshotExactLayout(res.doc, laidNew);
+    commit(frozen, res.nodeId);
     window.setTimeout(() => {
-      const node = layoutMindMap(res.doc.root).find((n) => n.id === res.nodeId);
+      const node = layoutMindMap(frozen.root).find((n) => n.id === res.nodeId);
       if (node) startEdit(node);
     }, 0);
   }, [commit, doc, selectedId, startEdit]);
@@ -243,7 +272,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
       const boxes = laid.filter((n) => selectedSet.has(n.id)).map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h }));
       if (boxes.length < 2) return;
       const positions = alignBoxes(boxes, mode);
-      commit(applyPositions(doc, positions), selectedIds);
+      const laidNow = laid.map((n) => {
+        const p = positions[n.id];
+        return p ? { ...n, x: p.x, y: p.y } : n;
+      });
+      commit(snapshotExactLayout(doc, laidNow), selectedIds);
     },
     [commit, doc, laid, selectedIds, selectedSet],
   );
@@ -285,6 +318,25 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         }
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFindOpen(true);
+        window.setTimeout(() => {
+          findInputRef.current?.focus();
+          findInputRef.current?.select();
+        }, 0);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        if (inField) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const ids = laid.map((n) => n.id);
+        setSelectedIds(ids);
+        setSelectedId(selectedId && ids.includes(selectedId) ? selectedId : ids[0]);
+        return;
+      }
       if (inField) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -307,7 +359,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         onAddSibling();
         return;
       }
-      if (e.key === ' ' || e.key === 'F2') {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        if (selected) startEdit(selected);
+        return;
+      }
+      if (e.key === ' ') {
         e.preventDefault();
         if (selected) startEdit(selected);
         return;
@@ -331,8 +388,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [commit, doc, editingId, laid, onAddChild, onAddSibling, redo, selectOnly, selected, selectedId, selectedIds, startEdit, undo]);
 
   useEffect(() => {
@@ -406,7 +463,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         if (p) positions[id] = p;
       }
       if (!Object.keys(positions).length) return;
-      commit(applyPositions(doc, positions), d.ids);
+      // Freeze entire map so later text edits never reflow neighbors.
+      const laidNow = laid.map((n) => {
+        const p = positions[n.id];
+        return p ? { ...n, x: p.x, y: p.y } : n;
+      });
+      commit(snapshotExactLayout(doc, laidNow), d.ids);
       return;
     }
 
@@ -414,13 +476,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
       const size = draftSizeRef.current[d.id];
       setDraftSize({});
       if (!d.moved || !size) return;
-      const next = updateNode(doc, d.id, {
-        w: size.w,
-        h: size.h,
-        autoSize: false,
-        x: d.ox,
-        y: d.oy,
-      });
+      const laidNow = laid.map((n) =>
+        n.id === d.id ? { ...n, w: size.w, h: size.h, x: d.ox, y: d.oy, autoSize: false } : n,
+      );
+      let next = snapshotExactLayout(doc, laidNow);
+      next = updateNode(next, d.id, { w: size.w, h: size.h, autoSize: false, x: d.ox, y: d.oy }) || next;
       commit(next, d.id);
     }
   }, [commit, doc, laid, selectOnly]);
@@ -449,7 +509,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         const start = clientToWorld(d.sx, d.sy);
         const dx = world.x - start.x;
         const dy = world.y - start.y;
-        if (Math.abs(dx) + Math.abs(dy) > 2 / transform.k) d.moved = true;
+        if (Math.abs(dx) + Math.abs(dy) > 2 / transform.k) {
+          d.moved = true;
+          nodeMovedRef.current = true;
+        }
         const origin = d.origins[d.primaryId];
         const rawX = origin.x + dx;
         const rawY = origin.y + dy;
@@ -502,6 +565,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
       color: n.color,
       fill: n.color,
       textColor: n.textColor,
+      preserveLineBreaks: true,
       filePath,
     }));
     const edges = laid
@@ -563,9 +627,6 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
           <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--cm-text)' }}>
             {doc.title || 'Mind map'}
           </h2>
-          <p className="text-[10px]" style={{ color: 'var(--cm-muted)' }}>
-            Marquee select ? Ctrl/Shift click ? Arrows ? Align when multi-selected
-          </p>
         </div>
         <div className="flex items-center gap-0.5 shrink-0 flex-wrap justify-end">
           {multiSelected && (
@@ -754,6 +815,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                     e.stopPropagation();
                     if (editingId === n.id) return;
                     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+                    nodeMovedRef.current = false;
                     const ids = selectedSet.has(n.id) ? selectedIds : [n.id];
                     if (!selectedSet.has(n.id)) selectOnly(n.id);
                     else setSelectedId(n.id);
@@ -778,6 +840,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                   onClick={(e) => handleNodeClick(e, n.id)}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
+                    e.preventDefault();
                     startEdit(n);
                   }}
                 >
@@ -878,31 +941,97 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
           </defs>
         </svg>
 
-        {editingId && selected && (
+        {findOpen && (
+          <div
+            className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1 rounded-lg shadow-lg"
+            style={{ background: 'var(--cm-panel)', border: '1px solid var(--cm-border)', color: 'var(--cm-text)' }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <input
+              ref={findInputRef}
+              value={findQuery}
+              onChange={(e) => {
+                setFindQuery(e.target.value);
+                setFindIndex(0);
+                const q = e.target.value.trim().toLowerCase();
+                if (!q) return;
+                const hit = laid.find((n) => n.text.toLowerCase().includes(q));
+                if (hit) focusFindMatch(hit.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setFindOpen(false);
+                  return;
+                }
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (!findMatches.length) return;
+                  const next = e.shiftKey
+                    ? (findIndex - 1 + findMatches.length) % findMatches.length
+                    : (findIndex + 1) % findMatches.length;
+                  setFindIndex(next);
+                  focusFindMatch(findMatches[next]);
+                }
+              }}
+              placeholder="Find in nodes"
+              className="px-2 py-1 text-xs rounded border-0 outline-none min-w-[160px]"
+              style={{ background: 'var(--cm-panel-2)', color: 'var(--cm-text)' }}
+            />
+            <span className="text-[10px] px-1" style={{ color: 'var(--cm-muted)' }}>
+              {findQuery.trim() ? `${findMatches.length ? findIndex + 1 : 0}/${findMatches.length}` : ''}
+            </span>
+            <button
+              type="button"
+              className="px-1.5 py-0.5 text-[10px] rounded"
+              style={{ background: 'var(--cm-panel-2)' }}
+              onClick={() => setFindOpen(false)}
+            >
+              Esc
+            </button>
+          </div>
+        )}
+
+        {editingId && selected && (() => {
+          const live = measureText(editText, selected.bold);
+          const boxW = selected.autoSize === false ? selected.w : live.w;
+          const boxH = selected.autoSize === false ? selected.h : live.h;
+          return (
           <textarea
             ref={editRef}
             value={editText}
             onChange={(e) => setEditText(e.target.value)}
             onBlur={finishEdit}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setEditingId(null);
+                return;
+              }
+              // Enter = newline; Ctrl/Cmd+Enter commits.
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 finishEdit();
               }
             }}
-            className="absolute z-30 rounded-lg border-2 px-2 py-1 text-[13px] shadow-lg resize-none"
+            className="absolute z-30 rounded-lg border-2 px-2 py-1 text-[13px] shadow-lg"
             style={{
               left: selected.x * transform.k + transform.x,
               top: selected.y * transform.k + transform.y,
-              width: Math.max(120, selected.w * transform.k),
-              height: Math.max(40, selected.h * transform.k),
+              width: Math.max(72, boxW * transform.k),
+              height: Math.max(36, boxH * transform.k),
               background: selected.color,
               color: selected.textColor,
               fontWeight: selected.bold ? 700 : 500,
               borderColor: 'var(--cm-accent)',
+              resize: 'none',
+              whiteSpace: 'pre-wrap',
+              lineHeight: '18px',
+              fontFamily: 'Noto Sans, Segoe UI, sans-serif',
             }}
           />
-        )}
+          );
+        })()}
       </div>
 
       {helpOpen && (

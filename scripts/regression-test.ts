@@ -35,6 +35,8 @@ import {
   alignBoxes,
   nodesInRange,
   nearestNodeInDirection,
+  snapshotExactLayout,
+  measureText,
 } from '../src/features/mindmap/mindmapModel';
 import { buildDiagramExportSvg } from '../src/utils/diagramExport';
 
@@ -1512,6 +1514,35 @@ section('Mind map (MindMup-style) MVP');
     { background: '#e8eef4' },
   ).svg;
   assert(exportSvg.includes('fill="#e8eef4"'), 'export SVG background follows provided theme color');
+  const multi = snapshotExactLayout(withSib!.doc, laid, { id: withSib!.doc.root.id, text: 'Line1\nLine2' });
+  assert(multi.root.text.includes('\n'), 'snapshotExactLayout keeps explicit newlines in node text');
+  assert(multi.root.x != null && multi.root.y != null, 'snapshotExactLayout freezes node positions');
+  const multiExport = buildDiagramExportSvg(
+    {
+      nodes: [
+        {
+          id: 'm1',
+          x: 0,
+          y: 0,
+          w: 120,
+          h: 56,
+          name: 'Line1\nLine2',
+          subtitle: '',
+          color: '#111',
+          fill: '#111',
+          textColor: '#fff',
+          preserveLineBreaks: true,
+          filePath: 'x.mup',
+        },
+      ],
+      edges: [],
+      regions: [],
+      crossLinks: [],
+    },
+    { background: '#fff' },
+  ).svg;
+  assert(multiExport.includes('Line1') && multiExport.includes('Line2'), 'export keeps multiline node text as separate lines');
+  assert(!multiExport.includes('Line1 Line2'), 'export does not collapse multiline into one wrapped line');
   const canvasSrc = fs.readFileSync(path.join(root, 'src/features/mindmap/MindMapCanvas.tsx'), 'utf8');
   assert(canvasSrc.includes('var(--cm-diagram-bg0)'), 'mind map canvas uses app theme diagram background');
   assert(canvasSrc.includes('data-mind-resize'), 'mind map supports manual node resize handle');
@@ -1520,6 +1551,11 @@ section('Mind map (MindMup-style) MVP');
   assert(canvasSrc.includes('applyAlign'), 'mind map exposes align/distribute tools');
   assert(canvasSrc.includes('nearestNodeInDirection'), 'mind map supports arrow-key navigation');
   assert(canvasSrc.includes('readThemeBg') || canvasSrc.includes('--cm-diagram-bg1'), 'mind map export uses app theme background');
+  assert(canvasSrc.includes('snapshotExactLayout'), 'mind map freezes layout on edit/save');
+  assert(canvasSrc.includes('Find in nodes') && canvasSrc.includes("key.toLowerCase() === 'f'"), 'mind map Ctrl+F finds node text');
+  assert(canvasSrc.includes("key.toLowerCase() === 'a'"), 'mind map Ctrl+A selects all nodes');
+  assert(!canvasSrc.includes('Marquee select'), 'mind map header no longer shows the long shortcut hint');
+  assert(canvasSrc.includes('onDoubleClick'), 'mind map edits text on double-click');
   const removed = deleteNode(withSib!.doc, withSib!.nodeId);
   assert(!!removed && removed.root.children.length === 1, 'delete removes a non-root node');
   const fm = fs.readFileSync(path.join(root, 'src/components/FileManager.tsx'), 'utf8');

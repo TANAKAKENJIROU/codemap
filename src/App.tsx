@@ -133,6 +133,8 @@ const App: React.FC = () => {
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        // Mind map has its own in-canvas find; do not steal the shortcut.
+        if (useAnalysisStore.getState().selectedFile?.format === 'mindmap') return;
         // Anywhere, any time: open Details + Search and select the query for quick paste.
         e.preventDefault();
         e.stopPropagation();
@@ -325,7 +327,7 @@ const App: React.FC = () => {
               </span>
             </>
           )}
-          <span>v3.2.66</span>
+          <span>v3.2.67</span>
         </span>
       </footer>
       {quickOpen && <QuickOpenPalette onClose={() => setQuickOpen(false)} />}

@@ -334,6 +334,48 @@ export function snapNodePosition(
   return { x: nx, y: ny, guides };
 }
 
+/** Persist every laid box so later text/size changes cannot reflow the tree. */
+export function snapshotExactLayout(
+  doc: MindMapDoc,
+  laid: Array<{
+    id: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    text: string;
+    bold?: boolean;
+    autoSize?: boolean;
+  }>,
+  patch?: { id: string; text: string },
+): MindMapDoc {
+  let next = cloneDoc(doc);
+  for (const n of laid) {
+    const node = findNode(next.root, n.id);
+    if (!node) continue;
+    const text = patch?.id === n.id ? patch.text : node.text;
+    node.text = text;
+    node.x = n.x;
+    node.y = n.y;
+    if (node.autoSize === false && node.w != null && node.h != null) {
+      // Keep manual size; only refresh text/position.
+      if (patch?.id !== n.id) {
+        node.w = n.w;
+        node.h = n.h;
+      }
+    } else {
+      const measured = measureText(text, node.bold);
+      node.w = measured.w;
+      node.h = measured.h;
+      node.autoSize = true;
+    }
+  }
+  if (patch && patch.id === next.root.id) {
+    next.title = patch.text.split(/\n/)[0]?.trim() || next.title;
+  }
+  return next;
+}
+
 export type AlignMode =
   | 'left'
   | 'right'

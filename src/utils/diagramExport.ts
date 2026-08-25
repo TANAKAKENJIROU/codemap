@@ -20,6 +20,8 @@ export type ExportNode = {
   /** When set, used as node fill (mind map). Else dark diagram fill. */
   fill?: string;
   textColor?: string;
+  /** Keep exact \\n line breaks (no word-wrap reflow). */
+  preserveLineBreaks?: boolean;
 };
 
 export type ExportEdge = {
@@ -194,18 +196,29 @@ export function buildDiagramExportSvg(
       const fill = n.fill || '#111827';
       const titleColor = n.textColor || '#f3f4f6';
       const subColor = n.textColor ? esc(n.textColor) : '#9ca3af';
-      const lines = wrapLabelLines(n.name, Math.max(18, Math.floor(n.w / 7.2)), 3);
+      const lines = n.preserveLineBreaks
+        ? String(n.name || '').split(/\n/)
+        : wrapLabelLines(n.name, Math.max(18, Math.floor(n.w / 7.2)), 3);
+      const lineH = n.preserveLineBreaks ? 16 : 14;
+      const fontSize = n.preserveLineBreaks ? 13 : 12;
+      const blockH = Math.max(lineH, lines.length * lineH);
+      const baseY = n.preserveLineBreaks
+        ? y + n.h / 2 - blockH / 2 + lineH * 0.75
+        : y + 22;
       const lineSvg = lines
         .map((line, i) => {
-          const ty = y + 22 + i * 14;
-          return `<text x="${x + n.w / 2}" y="${ty}" text-anchor="middle" fill="${esc(titleColor)}" font-size="12" font-weight="600" font-family="Segoe UI, Noto Sans, sans-serif">${esc(line)}</text>`;
+          const ty = baseY + i * lineH;
+          return `<text x="${x + n.w / 2}" y="${ty}" text-anchor="middle" fill="${esc(titleColor)}" font-size="${fontSize}" font-weight="600" font-family="Segoe UI, Noto Sans, sans-serif">${esc(line || ' ')}</text>`;
         })
         .join('\n');
-      const subY = y + 22 + lines.length * 14 + 4;
+      const subY = n.preserveLineBreaks ? y + n.h - 8 : y + 22 + lines.length * 14 + 4;
+      const subSvg = n.subtitle
+        ? `<text x="${x + n.w / 2}" y="${Math.min(y + n.h - 10, subY)}" text-anchor="middle" fill="${subColor}" font-size="10" font-family="Segoe UI, Noto Sans, sans-serif">${esc(n.subtitle)}</text>`
+        : '';
       return `<g data-node="${esc(n.id)}" data-file="${esc(n.filePath)}">
   <rect x="${x}" y="${y}" width="${n.w}" height="${n.h}" rx="6" fill="${esc(fill)}" stroke="${esc(n.color)}" stroke-width="1.8"/>
   ${lineSvg}
-  <text x="${x + n.w / 2}" y="${Math.min(y + n.h - 10, subY)}" text-anchor="middle" fill="${subColor}" font-size="10" font-family="Segoe UI, Noto Sans, sans-serif">${esc(n.subtitle)}</text>
+  ${subSvg}
   <title>${esc(n.name)}</title>
 </g>`;
     })
