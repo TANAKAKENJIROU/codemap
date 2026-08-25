@@ -4,10 +4,10 @@ import {
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
-  AlignHorizontalSpaceAround,
   AlignStartHorizontal,
   AlignStartVertical,
   Bold,
+  Copy,
   Download,
   Plus,
   Redo2,
@@ -34,6 +34,7 @@ import {
   cutNodesPromoteChildren,
   deleteNodesSmart,
   distanceGuidesAround,
+  insertAfterSmart,
   insertBeforeSmart,
   layoutMindMap,
   measureText,
@@ -160,6 +161,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findIndex, setFindIndex] = useState(0);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
+  const [copyFlash, setCopyFlash] = useState(false);
   const clipboardRef = useRef<{ nodes: MindNode[]; mode: 'copy' | 'cut' } | null>(null);
   const dragRef = useRef<ActiveDrag>(null);
   const draftPosRef = useRef(draftPos);
@@ -288,14 +291,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
   }, [doc, persist]);
 
   const startEdit = useCallback(
-    (node: LaidMindNode, clientX?: number, clientY?: number) => {
+    (node: LaidMindNode, clientX?: number, clientY?: number, seedText?: string) => {
       selectOnly(node.id);
       setEditingId(node.id);
-      setEditText(node.text);
-      let caret = node.text.length;
-      if (clientX != null && clientY != null && containerRef.current) {
+      setCtxMenu(null);
+      const seeded = seedText != null;
+      const text = seeded ? seedText : node.text;
+      setEditText(text);
+      let caret = text.length;
+      if (!seeded && clientX != null && clientY != null && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
-        // Use current transform from state via closure ? recomputed after layout paint.
         const localX = (clientX - rect.left - transform.x) / transform.k - node.x;
         const localY = (clientY - rect.top - transform.y) / transform.k - node.y;
         caret = caretIndexAtLocalPoint(node.text, node.bold, node.w, node.h, localX, localY);
@@ -304,7 +309,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         const ta = editRef.current;
         if (!ta) return;
         ta.focus();
-        const c = Math.max(0, Math.min(node.text.length, caret));
+        const c = Math.max(0, Math.min(text.length, caret));
         ta.setSelectionRange(c, c);
       }, 0);
     },
@@ -340,15 +345,33 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     }, 0);
   }, [commit, doc, selectedId, startEdit]);
 
-  const onInsertBefore = useCallback(() => {
-    const res = insertBeforeSmart(doc, selectedId);
-    if (!res) return;
-    commit(res.doc, res.nodeId);
-    window.setTimeout(() => {
-      const node = layoutMindMap(res.doc.root).find((n) => n.id === res.nodeId);
-      if (node) startEdit(node);
-    }, 0);
-  }, [commit, doc, selectedId, startEdit]);
+  const onInsertBefore = useCallback(
+    (nodeId = selectedId) => {
+      const res = insertBeforeSmart(doc, nodeId);
+      if (!res) return;
+      setCtxMenu(null);
+      commit(res.doc, res.nodeId);
+      window.setTimeout(() => {
+        const node = layoutMindMap(res.doc.root).find((n) => n.id === res.nodeId);
+        if (node) startEdit(node);
+      }, 0);
+    },
+    [commit, doc, selectedId, startEdit],
+  );
+
+  const onInsertAfter = useCallback(
+    (nodeId = selectedId) => {
+      const res = insertAfterSmart(doc, nodeId);
+      if (!res) return;
+      setCtxMenu(null);
+      commit(res.doc, res.nodeId);
+      window.setTimeout(() => {
+        const node = layoutMindMap(res.doc.root).find((n) => n.id === res.nodeId);
+        if (node) startEdit(node);
+      }, 0);
+    },
+    [commit, doc, selectedId, startEdit],
+  );
 
   const onSmartBeautify = useCallback(() => {
     commit(smartBeautifyLayout(doc), selectedIds);
@@ -443,6 +466,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         }
         return;
       }
+      if (e.key === 'Escape' && ctxMenu) {
+        e.preventDefault();
+        setCtxMenu(null);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         e.stopPropagation();
@@ -478,12 +506,6 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         if (inField) return;
         e.preventDefault();
         onPaste();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd')) {
-        if (inField) return;
-        e.preventDefault();
-        onInsertBefore();
         return;
       }
       if (inField) return;
@@ -534,11 +556,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         } else {
           selectOnly(nextId);
         }
+        return;
+      }
+      // Type-to-edit: printable key starts editing the selected node immediately.
+      if (
+        selected &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.length === 1 &&
+        !e.isComposing
+      ) {
+        e.preventDefault();
+        startEdit(selected, undefined, undefined, e.key);
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [commit, doc, editingId, laid, onAddChild, onAddSibling, onCopy, onCut, onDelete, onInsertBefore, onPaste, redo, selectOnly, selected, selectedId, selectedIds, startEdit, undo]);
+  }, [commit, ctxMenu, doc, editingId, laid, onAddChild, onAddSibling, onCopy, onCut, onDelete, onPaste, redo, selectOnly, selected, selectedId, selectedIds, startEdit, undo]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -709,11 +744,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
     [clientToWorld, laid, transform.k],
   );
 
-  const exportMap = async () => {
-    const api = window.electronAPI;
-    if (!api?.exportDiagramDialog || !api.exportDiagramWrite) return;
-    const choice = await api.exportDiagramDialog();
-    if (!choice.success || !choice.path || !choice.format) return;
+  const buildExportModel = useCallback(() => {
     const bg = readThemeBg();
     const nodes = laid.map((n) => ({
       id: n.id,
@@ -742,6 +773,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         };
       })
       .filter(Boolean) as { x1: number; y1: number; x2: number; y2: number }[];
+    return { bg, nodes, edges };
+  }, [byId, filePath, laid]);
+
+  const exportMap = async () => {
+    const api = window.electronAPI;
+    if (!api?.exportDiagramDialog || !api.exportDiagramWrite) return;
+    const choice = await api.exportDiagramDialog();
+    if (!choice.success || !choice.path || !choice.format) return;
+    const { bg, nodes, edges } = buildExportModel();
     const { svg, width, height } = buildDiagramExportSvg(
       { nodes, edges, regions: [], crossLinks: [] },
       { background: bg },
@@ -758,6 +798,23 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
       await api.exportDiagramWrite(choice.path, { format: 'svg', content: svg });
     }
   };
+
+  /** Copy full map as PNG to system clipboard so Excel/Word keep boxes, lines, and arrows. */
+  const copyMapToClipboard = useCallback(async () => {
+    const api = window.electronAPI;
+    if (!api?.clipboardWriteImage) return;
+    const { bg, nodes, edges } = buildExportModel();
+    const { svg, width, height } = buildDiagramExportSvg(
+      { nodes, edges, regions: [], crossLinks: [] },
+      { background: bg },
+    );
+    const png = await svgToPngBytes(svg, width, height, 2);
+    const res = await api.clipboardWriteImage(Array.from(png));
+    if (res?.success) {
+      setCopyFlash(true);
+      window.setTimeout(() => setCopyFlash(false), 1400);
+    }
+  }, [buildExportModel]);
 
   const toolbarStyle: React.CSSProperties | undefined = selected
     ? {
@@ -822,9 +879,6 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
           <IconBtn title="Smart beautify layout" onClick={onSmartBeautify}>
             <Sparkles size={14} />
           </IconBtn>
-          <IconBtn title="Insert before (Ctrl+Shift++)" onClick={onInsertBefore}>
-            <AlignHorizontalSpaceAround size={14} />
-          </IconBtn>
           <IconBtn title="Undo" onClick={undo}>
             <Undo2 size={14} />
           </IconBtn>
@@ -833,6 +887,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
           </IconBtn>
           <IconBtn title="Add child (Tab)" onClick={onAddChild}>
             <Plus size={14} />
+          </IconBtn>
+          <IconBtn
+            title={copyFlash ? 'Copied ? paste into Excel' : 'Copy map for Excel (PNG)'}
+            onClick={() => void copyMapToClipboard()}
+          >
+            <Copy size={14} />
           </IconBtn>
           <IconBtn title="Export" onClick={() => void exportMap()}>
             <Download size={14} />
@@ -845,7 +905,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
         className="flex-1 overflow-hidden relative touch-none"
         style={{ cursor: dragCursor }}
         onPointerDown={(e) => {
-          if ((e.target as Element).closest?.('[data-mind-node],[data-mind-toolbar],[data-mind-plus],[data-mind-resize]')) return;
+          setCtxMenu(null);
+          if ((e.target as Element).closest?.('[data-mind-node],[data-mind-toolbar],[data-mind-plus],[data-mind-resize],[data-mind-ctx]')) return;
           // Empty drag = pan map; Alt / middle-button drag = marquee multi-select.
           const marqueeSelect = e.button === 1 || e.altKey;
           if (marqueeSelect) {
@@ -1017,6 +1078,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     if (editingId === n.id) return;
+                    if (e.button !== 0) return;
                     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
                     nodeMovedRef.current = false;
                     const ids = selectedSet.has(n.id) ? selectedIds : [n.id];
@@ -1045,6 +1107,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
                     e.stopPropagation();
                     e.preventDefault();
                     startEdit(n, e.clientX, e.clientY);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selectOnly(n.id);
+                    setCtxMenu({ x: e.clientX, y: e.clientY, nodeId: n.id });
                   }}
                 >
                   <rect
@@ -1261,7 +1329,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
               </kbd>
               +scroll for horizontal pan
             </li>
-            <li>Double-click to edit (Enter done, Shift+Enter newline)</li>
+            <li>Double-click text (or type) to edit ? Enter done, Shift+Enter newline</li>
+            <li>Right-click a node to insert before / after</li>
             <li>
               <kbd className="px-1 rounded" style={{ background: 'var(--cm-panel-2)' }}>
                 Ctrl
@@ -1280,6 +1349,50 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({ filePath, content 
             onClick={() => setHelpOpen(false)}
           >
             Done
+          </button>
+        </div>
+      )}
+
+      {ctxMenu && (
+        <div
+          data-mind-ctx="1"
+          className="fixed z-50 min-w-[180px] rounded-lg shadow-xl py-1 text-xs"
+          style={{
+            left: ctxMenu.x,
+            top: ctxMenu.y,
+            background: 'var(--cm-panel)',
+            color: 'var(--cm-text)',
+            border: '1px solid var(--cm-border)',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="w-full text-left px-3 py-1.5 hover:opacity-90"
+            style={{ background: 'transparent' }}
+            onMouseEnter={(e) => {
+              (e.currentTarget as HTMLButtonElement).style.background = 'var(--cm-panel-2)';
+            }}
+            onMouseLeave={(e) => {
+              (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
+            }}
+            onClick={() => onInsertBefore(ctxMenu.nodeId)}
+          >
+            Insert before (between parent)
+          </button>
+          <button
+            type="button"
+            className="w-full text-left px-3 py-1.5 hover:opacity-90"
+            style={{ background: 'transparent' }}
+            onMouseEnter={(e) => {
+              (e.currentTarget as HTMLButtonElement).style.background = 'var(--cm-panel-2)';
+            }}
+            onMouseLeave={(e) => {
+              (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
+            }}
+            onClick={() => onInsertAfter(ctxMenu.nodeId)}
+          >
+            Insert after (sibling below)
           </button>
         </div>
       )}

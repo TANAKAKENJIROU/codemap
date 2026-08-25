@@ -957,23 +957,39 @@ export function pasteNodes(
   return { doc: next, nodeIds: clones.map((c) => c.id) };
 }
 
-/** Insert a new node immediately before the target (same parent). */
+/**
+ * Insert a node between the target and its parent (Parent ¨ NEW ¨ target).
+ * If the target is the root (first node), wrap it with a new parent root.
+ */
 export function insertBefore(doc: MindMapDoc, nodeId: string, text = 'New idea'): { doc: MindMapDoc; nodeId: string } | null {
-  if (doc.root.id === nodeId) return addChild(doc, nodeId, text);
   const next = cloneDoc(doc);
-  const parent = findParent(next.root, nodeId);
-  if (!parent) return null;
-  const idx = parent.children.findIndex((c) => c.id === nodeId);
-  const node: MindNode = {
+  const make = (child: MindNode): MindNode => ({
     id: newNodeId(),
     text,
     color: '#ffffff',
     textColor: '#111827',
     autoSize: true,
-    children: [],
-  };
-  parent.children.splice(idx, 0, node);
+    children: [child],
+  });
+  if (next.root.id === nodeId) {
+    const newRoot = make(next.root);
+    next.root = newRoot;
+    next.title = text;
+    return { doc: next, nodeId: newRoot.id };
+  }
+  const parent = findParent(next.root, nodeId);
+  if (!parent) return null;
+  const idx = parent.children.findIndex((c) => c.id === nodeId);
+  if (idx < 0) return null;
+  const selected = parent.children[idx];
+  const node = make(selected);
+  parent.children[idx] = node;
   return { doc: next, nodeId: node.id };
+}
+
+/** Insert a sibling immediately after the target (same parent), then reflow via insertAfterSmart. */
+export function insertAfter(doc: MindMapDoc, nodeId: string, text = 'New idea'): { doc: MindMapDoc; nodeId: string } | null {
+  return addSibling(doc, nodeId, text);
 }
 
 function median(nums: number[]): number | null {
@@ -1140,7 +1156,7 @@ export function addSiblingSmart(doc: MindMapDoc, nodeId: string, text = 'New ide
   return { doc: frozen, nodeId: res.nodeId };
 }
 
-/** Insert before then reflow parent branch. */
+/** Insert between parent and target, then reflow. */
 export function insertBeforeSmart(doc: MindMapDoc, nodeId: string, text = 'New idea'): { doc: MindMapDoc; nodeId: string } | null {
   const res = insertBefore(doc, nodeId, text);
   if (!res) return null;
@@ -1149,7 +1165,14 @@ export function insertBeforeSmart(doc: MindMapDoc, nodeId: string, text = 'New i
   let frozen = snapshotExactLayout(res.doc, laid);
   if (parent) frozen = reflowBranchAndAncestors(frozen, parent.id);
   else frozen = reflowBranchAndAncestors(frozen, res.doc.root.id);
+  // Also reflow the new node's children (the former target may need spacing).
+  frozen = reflowBranchAndAncestors(frozen, res.nodeId);
   return { doc: frozen, nodeId: res.nodeId };
+}
+
+/** Insert sibling after target, then reflow parent so siblings do not overlap. */
+export function insertAfterSmart(doc: MindMapDoc, nodeId: string, text = 'New idea'): { doc: MindMapDoc; nodeId: string } | null {
+  return addSiblingSmart(doc, nodeId, text);
 }
 
 /**

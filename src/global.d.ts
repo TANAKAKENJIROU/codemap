@@ -56,6 +56,7 @@ interface ElectronAPI {
     filePath: string,
     payload: { format: 'svg' | 'png' | 'html'; content: string | number[] },
   ) => Promise<{ success: boolean; path?: string; error?: string }>;
+  clipboardWriteImage: (pngBytes: number[]) => Promise<{ success: boolean; error?: string }>;
   setWindowTheme: (mode: 'dark' | 'light') => Promise<{ success: boolean }>;
   onMenuNewFile: (callback: () => void) => void;
   onMenuLoadFile: (callback: () => void) => void;

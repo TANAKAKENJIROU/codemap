@@ -40,6 +40,7 @@ import {
   addSiblingSmart,
   cutNodesPromoteChildren,
   insertBeforeSmart,
+  insertAfterSmart,
   smartBeautifyLayout,
   addChildSmart,
   distanceGuidesAround,
@@ -1232,6 +1233,10 @@ section('Stable diagram culling and manual-open startup');
     'export dialog lists SVG as an Office-friendly vector format',
   );
   assert(preload.includes('exportDiagramDialog'), 'preload exposes multi-format diagram export');
+  assert(
+    main.includes('clipboard-write-image') && preload.includes('clipboardWriteImage'),
+    'IPC supports writing a PNG image to the system clipboard for Excel paste',
+  );
 }
 
 /* -------------------- New untitled buffer stays editable -------------------- */
@@ -1572,7 +1577,11 @@ section('Mind map (MindMup-style) MVP');
   assert(canvasSrc.includes('onDoubleClick'), 'mind map edits text on double-click');
   assert(canvasSrc.includes('distanceGuidesAround') && canvasSrc.includes('snapNodeSize'), 'resize/move shows Figma-like distance guides');
   assert(canvasSrc.includes('onCopy') && canvasSrc.includes('onCut') && canvasSrc.includes('onPaste'), 'mind map supports copy/cut/paste');
-  assert(canvasSrc.includes('onInsertBefore') && canvasSrc.includes('onSmartBeautify'), 'mind map supports insert-before and smart beautify');
+  assert(canvasSrc.includes('onInsertBefore') && canvasSrc.includes('onInsertAfter') && canvasSrc.includes('onSmartBeautify'), 'mind map supports insert before/after and smart beautify');
+  assert(canvasSrc.includes('onContextMenu') && canvasSrc.includes('Insert before'), 'right-click opens insert before/after menu');
+  assert(!canvasSrc.includes('Ctrl+Shift++'), 'mind map no longer binds Ctrl+Shift++ for insert (avoids Details zoom conflict)');
+  assert(canvasSrc.includes('seedText') || canvasSrc.includes('startEdit(selected, undefined, undefined, e.key)'), 'typing a key edits the selected node immediately');
+  assert(canvasSrc.includes('copyMapToClipboard') && canvasSrc.includes('clipboardWriteImage'), 'Copy button writes map PNG to system clipboard for Excel');
   assert(canvasSrc.includes('addChildSmart'), 'adding nodes uses smart branch spacing');
   assert(canvasSrc.includes('pasteNodesReplace'), 'Ctrl+V replaces from the selected node');
   assert(canvasSrc.includes('deleteNodesSmart'), 'delete reflows parents to stay centered');
@@ -1591,8 +1600,23 @@ section('Mind map (MindMup-style) MVP');
     const second = addSiblingSmart(tree, first!.nodeId, 'Second');
     tree = second!.doc;
     const ins = insertBeforeSmart(tree, second!.nodeId, 'Before');
-    const kids = ins!.doc.root.children.map((c) => c.text);
-    assert(kids[0] === 'First' && kids[1] === 'Before' && kids[2] === 'Second', 'insert-before places a node ahead of the target');
+    assert(
+      !!ins &&
+        ins.doc.root.children.map((c) => c.text).join(',') === 'First,Before' &&
+        ins.doc.root.children[1].children[0]?.text === 'Second',
+      'insert-before places a node between parent and target',
+    );
+    const empty = createEmptyMindMap('Root');
+    const wrapRoot = insertBeforeSmart(empty, empty.root.id, 'Parent');
+    assert(
+      !!wrapRoot && wrapRoot.doc.root.text === 'Parent' && wrapRoot.doc.root.children[0]?.text === 'Root',
+      'insert-before on first/root wraps with a new parent',
+    );
+    const after = insertAfterSmart(ins!.doc, first!.nodeId, 'After');
+    assert(
+      !!after && after.doc.root.children.map((c) => c.text).includes('After'),
+      'insert-after adds a sibling after the target with reflow',
+    );
     const pretty = smartBeautifyLayout(ins!.doc);
     assert(pretty.root.children.length >= 2, 'smart beautify keeps the tree intact');
     const dists = distanceGuidesAround(

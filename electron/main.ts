@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, Tray, nativeImage } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, dialog, Menu, Tray, nativeImage } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { detectEncoding, decodeBytes, encodeText, Encoding } from './encoding';
@@ -473,6 +473,19 @@ ipcMain.handle(
     }
   },
 );
+
+/** Write a PNG image to the system clipboard (paste into Excel / Word / PowerPoint). */
+ipcMain.handle('clipboard-write-image', async (_event, pngBytes: number[]) => {
+  try {
+    const buf = Buffer.from(pngBytes);
+    const img = nativeImage.createFromBuffer(buf);
+    if (img.isEmpty()) return { success: false, error: 'empty image' };
+    clipboard.writeImage(img);
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+});
 
 async function chooseDiagramExportPath(): Promise<{
   success: boolean;
