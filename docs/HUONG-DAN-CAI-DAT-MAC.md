@@ -3,7 +3,7 @@
 **Nha phat hanh:** NGUYEN TRAN HOANG  
 **Phien ban:** xem ten file trong thu muc `release/` (vi du `CodeMap.3.2.75-mac.dmg`)
 
-CodeMap chay **100% offline**, khong can mang sau kai cai dat.
+CodeMap chay **100% offline**, khong can mang sau khi cai dat.
 
 ---
 
