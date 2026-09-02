@@ -745,6 +745,69 @@ section('Cross-file missing / active / path diagnostics');
   }
 }
 
+/* -------------------- Extended reference patterns + shell/batch -------------------- */
+section('Include/reference lines for shell, C, PHP, and more extensions');
+{
+  const dir = path.join(root, 'tmp-reg-refs');
+  fs.mkdirSync(dir, { recursive: true });
+  const mainBat = path.join(dir, 'main.bat');
+  const utilBat = path.join(dir, 'util.bat');
+  const headerH = path.join(dir, 'header.h');
+  const libPhp = path.join(dir, 'lib.php');
+  const pagePhp = path.join(dir, 'page.php');
+  const mainC = path.join(dir, 'main.c');
+  fs.writeFileSync(mainBat, '@echo off\ncall util.bat\n');
+  fs.writeFileSync(utilBat, '@echo off\necho util\n');
+  fs.writeFileSync(headerH, '#define X 1\n');
+  fs.writeFileSync(mainC, '#include "header.h"\nint main() { return 0; }\n');
+  fs.writeFileSync(libPhp, '<?php function lib() { return 1; }\n');
+  fs.writeFileSync(pagePhp, '<?php include "lib.php"; lib();\n');
+
+  const batDeps = analyzeCrossFileDependencies([
+    { path: mainBat, content: fs.readFileSync(mainBat, 'utf8') },
+    { path: utilBat, content: fs.readFileSync(utilBat, 'utf8') },
+  ]);
+  assert(
+    batDeps.some((d) => d.from === mainBat && d.to === utilBat && d.status === 'resolved' && d.type === 'reference'),
+    'batch call util.bat resolves to a cross-file reference link',
+  );
+
+  const cDeps = analyzeCrossFileDependencies([
+    { path: mainC, content: fs.readFileSync(mainC, 'utf8') },
+    { path: headerH, content: fs.readFileSync(headerH, 'utf8') },
+  ]);
+  assert(
+    cDeps.some((d) => d.from === mainC && d.to === headerH && d.type === 'include' && d.status === 'resolved'),
+    'C #include resolves as include link',
+  );
+
+  const phpDeps = analyzeCrossFileDependencies([
+    { path: pagePhp, content: fs.readFileSync(pagePhp, 'utf8') },
+    { path: libPhp, content: fs.readFileSync(libPhp, 'utf8') },
+  ]);
+  assert(
+    phpDeps.some((d) => d.from === pagePhp && d.to === libPhp && d.type === 'include' && d.status === 'resolved'),
+    'PHP include resolves as include link',
+  );
+
+  assert(detectFormat('@echo off', 'run.bat') === 'shell', 'detectFormat maps .bat to shell');
+  assert(detectFormat('Imports System.IO', 'mod.vb') === 'vb', 'detectFormat maps .vb to vb');
+  assert(isCodeDataFormat('shell') && isCodeDataFormat('vb'), 'shell and vb build code-structure diagrams');
+
+  const supported = fs.readFileSync(path.join(root, 'electron/supportedFiles.ts'), 'utf8');
+  assert(supported.includes("'bat'") && supported.includes("'cmd'") && supported.includes("'ps1'"), 'supported extensions include batch and shell scripts');
+
+  const diagram = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
+  assert(diagram.includes('inactiveReferencedFiles'), 'diagram shows ghost regions for inactive referenced files');
+  assert(diagram.includes("dep.reason !== 'inactive_target'"), 'diagram renders inactive_target reference lines');
+
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
 /* -------------------- Python extract -------------------- */
 section('Python structure');
 {

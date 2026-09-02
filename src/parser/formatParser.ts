@@ -15,8 +15,10 @@ export type DataFormat =
   | 'ts'
   | 'py'
   | 'cs'
+  | 'vb'
   | 'java'
   | 'aspx'
+  | 'shell'
   | 'mermaid'
   | 'mindmap'
   | 'custom';
@@ -33,7 +35,9 @@ export const FORMAT_OPTIONS: { value: DataFormat; label: string }[] = [
   { value: 'py', label: 'PY' },
   { value: 'java', label: 'JAVA' },
   { value: 'cs', label: 'C#' },
+  { value: 'vb', label: 'VB' },
   { value: 'aspx', label: 'ASPX' },
+  { value: 'shell', label: 'Shell' },
   { value: 'code', label: 'Code' },
   { value: 'mermaid', label: 'MMD' },
   { value: 'mindmap', label: 'Mind' },
@@ -48,8 +52,10 @@ export function isCodeDataFormat(fmt: DataFormat): boolean {
     fmt === 'ts' ||
     fmt === 'py' ||
     fmt === 'cs' ||
+    fmt === 'vb' ||
     fmt === 'java' ||
     fmt === 'aspx' ||
+    fmt === 'shell' ||
     fmt === 'html' ||
     fmt === 'css' ||
     fmt === 'xml'
@@ -67,9 +73,11 @@ export function detectFormat(content: string, filePath = ''): DataFormat {
   const base = filePath.replace(/^untitled:\/\//i, '').split(/[\\/]/).pop() || filePath;
   const ext = base.includes('.') ? base.split('.').pop()?.toLowerCase() || '' : '';
 
-  if (ext === 'aspx' || ext === 'ascx' || ext === 'ashx' || ext === 'asp') return 'aspx';
+  if (ext === 'aspx' || ext === 'ascx' || ext === 'ashx' || ext === 'asp' || ext === 'asmx' || ext === 'asax' || ext === 'master') return 'aspx';
   if (ext === 'cs') return 'cs';
+  if (ext === 'vb') return 'vb';
   if (ext === 'java') return 'java';
+  if (['bat', 'cmd', 'ps1', 'psm1', 'sh', 'bash', 'zsh'].includes(ext)) return 'shell';
   if (['js', 'jsx', 'mjs', 'cjs'].includes(ext)) return 'js';
   if (['ts', 'tsx'].includes(ext)) return 'ts';
   if (ext === 'py') return 'py';
@@ -273,8 +281,10 @@ export async function parseData(
       case 'ts':
       case 'py':
       case 'cs':
+      case 'vb':
       case 'java':
       case 'aspx':
+      case 'shell':
         return codeToDiagramData(content, filePath);
       case 'mermaid':
         return { type: 'MermaidDiagram', content, isMermaid: true };

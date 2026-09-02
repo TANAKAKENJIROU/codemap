@@ -45,6 +45,13 @@ export const SUPPORTED_EXTENSIONS = [
   'txt',
   'sql',
   'svg',
+  'bat',
+  'cmd',
+  'ps1',
+  'psm1',
+  'sh',
+  'bash',
+  'zsh',
 ] as const;
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_EXTENSIONS.map((ext) => `.${ext}`));
@@ -62,7 +69,7 @@ export const FILE_DIALOG_FILTERS: Array<{ name: string; extensions: string[] }> 
   { name: 'XML / XSL', extensions: ['xml', 'xsl', 'xslt', 'xsd', 'dtd', 'config', 'resx', 'wsdl'] },
   {
     name: 'Code',
-    extensions: ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'java', 'cs', 'aspx', 'ascx', 'master', 'asp'],
+    extensions: ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'java', 'cs', 'vb', 'aspx', 'ascx', 'master', 'asp', 'bat', 'cmd', 'ps1', 'sh'],
   },
   { name: 'Web', extensions: ['html', 'htm', 'css', 'js', 'ts', 'xsl', 'xslt'] },
   { name: 'Data', extensions: ['json', 'yml', 'yaml', 'xml', 'csv'] },

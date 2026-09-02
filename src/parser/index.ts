@@ -24,8 +24,15 @@ export function parseCode(code: string, filePath: string): FileAnalysis {
   if (ext === 'cs') {
     return parseCSharp(code, filePath);
   }
-  if (ext === 'aspx' || ext === 'ascx' || ext === 'ashx') {
+  if (ext === 'vb') {
+    const analysis = parseCSharp(code, filePath);
+    return { ...analysis, language: 'vb' };
+  }
+  if (ext === 'aspx' || ext === 'ascx' || ext === 'ashx' || ext === 'asmx' || ext === 'asax' || ext === 'master') {
     return parseAspx(code, filePath);
+  }
+  if (['bat', 'cmd', 'ps1', 'psm1', 'sh', 'bash', 'zsh'].includes(ext)) {
+    return emptyAnalysis(filePath, 'shell');
   }
   if (ext === 'java') {
     // Reuse C# brace parser heuristics for class/method names

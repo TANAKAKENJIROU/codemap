@@ -54,21 +54,46 @@ const FILE_EXTS = [
   '.mjs',
   '.cjs',
   '.cs',
+  '.vb',
+  '.java',
   '.aspx',
   '.aspx.cs',
-  '.py',
-  '.master',
   '.ascx',
   '.ashx',
+  '.asmx',
+  '.asax',
+  '.asp',
+  '.master',
+  '.cshtml',
+  '.py',
   '.html',
   '.htm',
   '.css',
+  '.scss',
+  '.less',
   '.xml',
   '.xsl',
   '.xslt',
   '.xsd',
+  '.dtd',
   '.json',
+  '.jsonc',
   '.config',
+  '.resx',
+  '.sitemap',
+  '.wsdl',
+  '.bat',
+  '.cmd',
+  '.ps1',
+  '.psm1',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.sql',
+  '.md',
+  '.txt',
+  '.csv',
+  '.tsv',
   '.png',
   '.jpg',
   '.jpeg',
@@ -136,15 +161,32 @@ export function resolvePathReference(
     if (loaded === fromFile) continue;
     const fp = norm(loaded);
     const fpNoDrive = fp.replace(/^[A-Za-z]:/, '');
+    const fpLower = fp.toLowerCase();
+    const fpNoDriveLower = fpNoDrive.toLowerCase();
     for (const c of candidates) {
       for (const ext of FILE_EXTS) {
         const tryPath = !ext || c.toLowerCase().endsWith(ext.toLowerCase()) ? c : c + ext;
         const tryNorm = norm(tryPath);
-        if (fp === tryNorm || fp.endsWith('/' + tryNorm) || fpNoDrive.endsWith('/' + tryNorm)) {
+        const tryLower = tryNorm.toLowerCase();
+        if (
+          fp === tryNorm ||
+          fp.endsWith('/' + tryNorm) ||
+          fpNoDrive.endsWith('/' + tryNorm) ||
+          fpLower === tryLower ||
+          fpLower.endsWith('/' + tryLower) ||
+          fpNoDriveLower.endsWith('/' + tryLower)
+        ) {
           return loaded;
         }
         if (tryNorm.includes('/')) {
-          if (fp.endsWith(tryNorm) || fpNoDrive.endsWith(tryNorm)) return loaded;
+          if (
+            fp.endsWith(tryNorm) ||
+            fpNoDrive.endsWith(tryNorm) ||
+            fpLower.endsWith(tryLower) ||
+            fpNoDriveLower.endsWith(tryLower)
+          ) {
+            return loaded;
+          }
         }
       }
     }
@@ -253,6 +295,62 @@ function isCSharpSource(path: string): boolean {
   return /\.(cs|aspx\.cs)$/i.test(path);
 }
 
+function collectShellRefs(content: string, out: PathHit[]) {
+  const patterns: Array<{ re: RegExp; kind: PathHit['kind'] }> = [
+    { re: /^\s*call\s+["']?([^\s&|><"']+)/gim, kind: 'reference' },
+    { re: /^\s*(?:source|\.)\s+["']?([^\s&|;#><"']+)/gim, kind: 'include' },
+    { re: /(?:^|\s)(?:bash|sh|zsh|powershell|pwsh)\s+["']?([^\s&|;><"']+)/gim, kind: 'reference' },
+    { re: /&\s*['"]([^'"]+)['"]/g, kind: 'reference' },
+    { re: /Start-Process\s+(?:-FilePath\s+)?['"]([^'"]+)['"]/gi, kind: 'reference' },
+    { re: /Invoke-Expression\s+['"]([^'"]+)['"]/gi, kind: 'reference' },
+    { re: /^\s*start\s+["']?([^\s&|><"']+)/gim, kind: 'reference' },
+  ];
+  for (const { re, kind } of patterns) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(content)) !== null) {
+      pushHit(out, m[1], m.index, kind);
+    }
+  }
+}
+
+function extractJavaPackage(content: string): string | null {
+  const m = content.match(/^\s*package\s+([\w.]+)\s*;/m);
+  return m?.[1] ?? null;
+}
+
+function extractJavaImports(content: string): string[] {
+  const imports: string[] = [];
+  const re = /^\s*import\s+(?:static\s+)?([\w.*]+)\s*;/gm;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    if (!m[1].endsWith('.*')) imports.push(m[1]);
+  }
+  return imports;
+}
+
+function javaImportToPath(importName: string): string {
+  return importName.replace(/\./g, '/') + '.java';
+}
+
+function isJavaSource(path: string): boolean {
+  return /\.java$/i.test(path);
+}
+
+function isVbSource(path: string): boolean {
+  return /\.vb$/i.test(path);
+}
+
+function extractVbImports(content: string): string[] {
+  const imports: string[] = [];
+  const re = /^\s*Imports\s+([\w.]+)/gim;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    imports.push(m[1]);
+  }
+  return imports;
+}
+
 /** Collect file-path references from source (imports, includes, CodeBehind, Src, ...). */
 function collectPathRefs(
   content: string,
@@ -266,17 +364,20 @@ function collectPathRefs(
     { re: /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g, kind: 'import' },
     { re: /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g, kind: 'import' },
     { re: /\bexport\s+[\w*\s{},]*\s+from\s+['"]([^'"]+)['"]/g, kind: 'import' },
+    { re: /#\s*include\s+[<"]([^>"]+)[>"]/g, kind: 'include' },
+    { re: /\b(?:include|require)(?:_once)?\s*[\(\s]+['"]([^'"]+)['"]/gi, kind: 'include' },
     { re: /CodeBehind\s*=\s*["']([^"']+)["']/gi, kind: 'reference' },
     { re: /MasterPageFile\s*=\s*["']([^"']+)["']/gi, kind: 'reference' },
     { re: /Inherits\s*=\s*["']([^"']+\.aspx[^"']*)["']/gi, kind: 'reference' },
     { re: /#\s*INCLUDE\s+(?:VIRTUAL|FILE)\s*=\s*["']([^"']+)["']/gi, kind: 'include' },
     { re: /<!--\s*#\s*INCLUDE\s+(?:VIRTUAL|FILE)\s*=\s*["']([^"']+)["']\s*-->/gi, kind: 'include' },
+    { re: /<%@\s*include\s+file\s*=\s*["']([^"']+)["']/gi, kind: 'include' },
     {
-      re: /\b(?:src|Src|href|data)\s*=\s*["']([^"']+\.(?:js|mjs|cjs|ts|tsx|jsx|css|png|jpe?g|gif|svg|ico|woff2?|html?|xml|xsl|xslt)(?:\?[^"']*)?)["']/gi,
+      re: /\b(?:src|Src|href|data)\s*=\s*["']([^"']+\.(?:js|mjs|cjs|ts|tsx|jsx|css|png|jpe?g|gif|svg|ico|woff2?|html?|xml|xsl|xslt|aspx|ascx|cs|vb|master|ashx|bat|cmd|ps1|sh|sql|json|config)(?:\?[^"']*)?)["']/gi,
       kind: 'resource',
     },
     {
-      re: /\b(?:Src|src)\s*=\s*["']([^"']+\.(?:aspx|ascx|cs|master|ashx)(?:\?[^"']*)?)["']/gi,
+      re: /\b(?:Src|src)\s*=\s*["']([^"']+\.(?:aspx|ascx|cs|vb|master|ashx|asmx)(?:\?[^"']*)?)["']/gi,
       kind: 'reference',
     },
     {
@@ -296,6 +397,8 @@ function collectPathRefs(
     { re: /@\s*Register\b[^>]*\bSrc\s*=\s*["']([^"']+)["']/gi, kind: 'reference' },
     { re: /CodeFile\s*=\s*["']([^"']+)["']/gi, kind: 'reference' },
     { re: /Src\s*=\s*["']([^"']+\.ascx)["']/gi, kind: 'reference' },
+    { re: /^\s*Imports\s+([\w.]+)/gim, kind: 'import' },
+    { re: /^\s*using\s+([\w.]+)\s*;/gim, kind: 'import' },
   ];
 
   for (const { re, kind } of patterns) {
@@ -308,6 +411,7 @@ function collectPathRefs(
 
   collectCssUrls(content, refs);
   collectPythonModules(content, fromFile, loadedPaths, refs);
+  collectShellRefs(content, refs);
   return refs;
 }
 
@@ -553,6 +657,87 @@ export function analyzeCrossFileDependencies(
           status: 'resolved',
         });
       }
+    }
+  }
+
+  const javaPackageToFiles = new Map<string, string[]>();
+  for (const file of files) {
+    if (!isJavaSource(file.path)) continue;
+    const pkg = extractJavaPackage(file.content);
+    if (!pkg) continue;
+    const list = javaPackageToFiles.get(pkg) || [];
+    list.push(file.path);
+    javaPackageToFiles.set(pkg, list);
+  }
+
+  for (const file of files) {
+    if (!isJavaSource(file.path)) continue;
+    const structure = structures.get(file.path) || [];
+    const fileRoot = structure.find((b) => b.type === 'file') || structure[0];
+    for (const imp of extractJavaImports(file.content)) {
+      const rel = javaImportToPath(imp);
+      const activeTarget = resolvePathReference(rel, file.path, loadedPaths);
+      const inactiveTarget = activeTarget ? null : resolvePathReference(rel, file.path, inactivePaths);
+      const target = activeTarget || inactiveTarget;
+      const missing: MissingReason | undefined = activeTarget
+        ? undefined
+        : inactiveTarget
+          ? 'inactive_target'
+          : 'path_unresolved';
+      const key = `${file.path}|${target || rel}|import|${imp}|0|${missing || 'ok'}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const targetStruct = target ? structures.get(target) || [] : [];
+      const targetRoot = targetStruct.find((b) => b.type === 'file') || targetStruct[0];
+      dependencies.push({
+        from: file.path,
+        to: target || rel,
+        functionName: imp,
+        fromFunction: fileRoot?.name,
+        fromNodeId: fileRoot?.id,
+        toNodeId: missing ? undefined : targetRoot?.id,
+        lineNumber: 1,
+        definedLine: missing ? undefined : targetRoot?.startLine || 1,
+        type: 'import',
+        status: missing ? 'missing' : 'resolved',
+        reason: missing,
+      });
+    }
+  }
+
+  for (const file of files) {
+    if (!isVbSource(file.path)) continue;
+    const structure = structures.get(file.path) || [];
+    const fileRoot = structure.find((b) => b.type === 'file') || structure[0];
+    for (const imp of extractVbImports(file.content)) {
+      if (!imp.includes('.') && !imp.includes('/')) continue;
+      const rel = imp.replace(/\./g, '/') + '.vb';
+      const activeTarget = resolvePathReference(rel, file.path, loadedPaths);
+      const inactiveTarget = activeTarget ? null : resolvePathReference(rel, file.path, inactivePaths);
+      const target = activeTarget || inactiveTarget;
+      const missing: MissingReason | undefined = activeTarget
+        ? undefined
+        : inactiveTarget
+          ? 'inactive_target'
+          : 'path_unresolved';
+      const key = `${file.path}|${target || rel}|import|${imp}|0|${missing || 'ok'}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const targetStruct = target ? structures.get(target) || [] : [];
+      const targetRoot = targetStruct.find((b) => b.type === 'file') || targetStruct[0];
+      dependencies.push({
+        from: file.path,
+        to: target || rel,
+        functionName: imp,
+        fromFunction: fileRoot?.name,
+        fromNodeId: fileRoot?.id,
+        toNodeId: missing ? undefined : targetRoot?.id,
+        lineNumber: 1,
+        definedLine: missing ? undefined : targetRoot?.startLine || 1,
+        type: 'import',
+        status: missing ? 'missing' : 'resolved',
+        reason: missing,
+      });
     }
   }
 

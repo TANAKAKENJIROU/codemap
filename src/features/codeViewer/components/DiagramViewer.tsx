@@ -602,16 +602,33 @@ const DiagramViewer: React.FC = () => {
     () => files.filter((f) => f.active && f.loaded && f.format !== 'mindmap'),
     [files],
   );
+  /** Loaded but unchecked files referenced by active files ? shown as ghost regions so link lines have endpoints. */
+  const inactiveReferencedFiles = useMemo(() => {
+    const activeSet = new Set(activeFiles.map((f) => f.path));
+    const refPaths = new Set<string>();
+    for (const dep of crossFileDependencies) {
+      if (dep.reason === 'inactive_target' && dep.to && !activeSet.has(dep.to)) {
+        refPaths.add(dep.to);
+      }
+    }
+    return files.filter((f) => f.loaded && refPaths.has(f.path) && !activeSet.has(f.path));
+  }, [activeFiles, crossFileDependencies, files]);
+  const diagramFiles = useMemo(
+    () => [...activeFiles, ...inactiveReferencedFiles],
+    [activeFiles, inactiveReferencedFiles],
+  );
   const checkedPathsKey = useMemo(() => activeFiles.map((f) => f.path).join('\0'), [activeFiles]);
-  const activeKey = useMemo(() => activeFiles.map((f) => structureFingerprint(f)).join(';'), [activeFiles]);
-  const activePaths = useMemo(() => activeFiles.map((f) => f.path), [checkedPathsKey]);
+  const diagramPathsKey = useMemo(() => diagramFiles.map((f) => f.path).join('\0'), [diagramFiles]);
+  const activeKey = useMemo(() => diagramFiles.map((f) => structureFingerprint(f)).join(';'), [diagramFiles]);
+  const activePaths = useMemo(() => diagramFiles.map((f) => f.path), [diagramPathsKey]);
+  const activePathSet = useMemo(() => new Set(activeFiles.map((f) => f.path)), [activeFiles]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const map = new Map<string, CodeBlock>();
       await Promise.all(
-        activeFiles.map(async (f) => {
+        diagramFiles.map(async (f) => {
           try {
             // Reuse store structure for code formats ? avoid second full extract after Save/Open
             if (isCodeDataFormat(f.format) && f.codeStructure?.length) {
@@ -1301,10 +1318,11 @@ const DiagramViewer: React.FC = () => {
       dep: FileDependency;
       caller: LaidOutBlock;
       callee: LaidOutBlock;
+      inactive?: boolean;
     }[] = [];
 
     for (const dep of crossFileDependencies) {
-      if (dep.status === 'missing') continue;
+      if (dep.status === 'missing' && dep.reason !== 'inactive_target') continue;
       const caller = resolveVisibleEndpoint(laidOutCode, dep.from, dep.fromNodeId, dep.lineNumber, nodesByFile);
       const callee = resolveVisibleEndpoint(
         laidOutCode,
@@ -1325,6 +1343,7 @@ const DiagramViewer: React.FC = () => {
         dep,
         caller,
         callee,
+        inactive: dep.reason === 'inactive_target',
       });
     }
     return links;
@@ -1669,9 +1688,10 @@ const DiagramViewer: React.FC = () => {
                     r.y + 16,
                     Math.min(visibleWorld.top + pad, r.y + Math.max(28, r.h - 28)),
                   );
+                  const isGhostRegion = !activePathSet.has(r.filePath);
                   return (
                   <g key={r.filePath}>
-                    <rect x={r.x} y={r.y} width={r.w} height={r.h} rx={10} fill={`${r.color}18`} stroke={r.color} strokeWidth={1.5} strokeDasharray="5 3" />
+                    <rect x={r.x} y={r.y} width={r.w} height={r.h} rx={10} fill={`${r.color}${isGhostRegion ? '10' : '18'}`} stroke={r.color} strokeWidth={1.5} strokeDasharray={isGhostRegion ? '4 4' : '5 3'} strokeOpacity={isGhostRegion ? 0.55 : 1} />
                     <rect
                       x={r.x + 4}
                       y={stickyY - 14}
@@ -1750,7 +1770,8 @@ const DiagramViewer: React.FC = () => {
                   const vis = linkVisual(l.kind);
                   const mx = l.ctrlX;
                   const my = l.ctrlY;
-                  const dimmed = !!selectedLinkKey && !selected;
+                  const dimmed = (!!selectedLinkKey && !selected) || !!l.inactive;
+                  const linkOpacity = selected ? 1 : l.inactive ? 0.42 : dimmed ? 0.18 : 1;
                   return (
                     <g
                       key={`x-${i}-${l.kind}-${l.dep.from}-${l.dep.to}-${l.label}`}
@@ -1776,7 +1797,7 @@ const DiagramViewer: React.FC = () => {
                         fill="none"
                         stroke={selected ? '#fde047' : vis.stroke}
                         strokeWidth={selected ? vis.width + 2.2 : vis.width}
-                        strokeOpacity={dimmed ? 0.18 : 1}
+                        strokeOpacity={linkOpacity}
                         strokeDasharray={selected ? undefined : vis.dash}
                         markerEnd={selected ? 'url(#arrow-selected)' : vis.marker}
                       />

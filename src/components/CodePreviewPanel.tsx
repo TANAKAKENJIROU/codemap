@@ -38,6 +38,14 @@ function detectLanguage(filePath: string, format?: string, blockLang?: string): 
   if (format === 'cs') return 'csharp';
   if (format === 'aspx') return 'markup';
   if (format === 'java') return 'java';
+  if (format === 'vb') return 'vb';
+  if (format === 'shell') {
+    const path = (filePath || '').toLowerCase();
+    if (path.endsWith('.ps1') || path.endsWith('.psm1')) return 'powershell';
+    if (path.endsWith('.sh') || path.endsWith('.bash') || path.endsWith('.zsh')) return 'bash';
+    if (path.endsWith('.bat') || path.endsWith('.cmd')) return 'batch';
+    return 'shell';
+  }
   if (format === 'html') return 'markup';
   if (format === 'css') return 'css';
   if (format === 'json') return 'json';
@@ -65,6 +73,10 @@ function detectLanguage(filePath: string, format?: string, blockLang?: string): 
     return 'markup';
   }
   if (path.endsWith('.yaml') || path.endsWith('.yml')) return 'yaml';
+  if (path.endsWith('.vb')) return 'vb';
+  if (path.endsWith('.ps1') || path.endsWith('.psm1')) return 'powershell';
+  if (path.endsWith('.sh') || path.endsWith('.bash') || path.endsWith('.zsh')) return 'bash';
+  if (path.endsWith('.bat') || path.endsWith('.cmd')) return 'batch';
   return 'text';
 }
 

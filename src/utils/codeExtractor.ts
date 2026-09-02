@@ -40,7 +40,9 @@ export type ExtractLanguage =
   | 'java'
   | 'html'
   | 'css'
-  | 'xml';
+  | 'xml'
+  | 'shell'
+  | 'vb';
 
 export function detectExtractLanguage(filePath: string, formatHint?: string): ExtractLanguage {
   if (formatHint === 'py' || formatHint === 'python') return 'python';
@@ -50,10 +52,14 @@ export function detectExtractLanguage(filePath: string, formatHint?: string): Ex
   if (formatHint === 'html' || formatHint === 'htm') return 'html';
   if (formatHint === 'css') return 'css';
   if (formatHint === 'xml') return 'xml';
+  if (formatHint === 'shell' || formatHint === 'bat' || formatHint === 'cmd') return 'shell';
+  if (formatHint === 'vb') return 'vb';
   if (formatHint === 'ts' || formatHint === 'tsx' || formatHint === 'typescript') return 'typescript';
   if (formatHint === 'js' || formatHint === 'jsx' || formatHint === 'javascript') return 'javascript';
   const p = filePath.toLowerCase().replace(/^untitled:\/\//i, '');
   if (p.endsWith('.py')) return 'python';
+  if (p.endsWith('.vb')) return 'vb';
+  if (p.endsWith('.bat') || p.endsWith('.cmd') || p.endsWith('.ps1') || p.endsWith('.psm1') || p.endsWith('.sh') || p.endsWith('.bash') || p.endsWith('.zsh')) return 'shell';
   if (p.endsWith('.aspx') || p.endsWith('.ascx') || p.endsWith('.ashx') || p.endsWith('.master')) return 'aspx';
   if (p.endsWith('.cs')) return 'csharp';
   if (p.endsWith('.java')) return 'java';
@@ -96,13 +102,17 @@ export function extractCodeStructure(content: string, filePath: string, formatHi
     blocks = extractAspxStructure(content, lines, filePath);
   } else if (lang === 'css') {
     blocks = extractCssStructure(content, lines, filePath);
+  } else if (lang === 'shell') {
+    blocks = extractShellStructure(content, lines, filePath);
+  } else if (lang === 'vb') {
+    blocks = extractCSharpStructure(content, lines, filePath);
   } else {
     blocks = extractJSStructure(content, lines, filePath, lang);
   }
 
   // Capture orphan comments/code between structural nodes (attach below or new nodes)
   // Markup outlines already form a complete tree ? skip gap merge
-  if (lang !== 'html' && lang !== 'css' && lang !== 'xml' && lang !== 'aspx') {
+  if (lang !== 'html' && lang !== 'css' && lang !== 'xml' && lang !== 'aspx' && lang !== 'shell') {
     blocks = fillStructureGaps(blocks, lines, filePath, lang);
   }
 
@@ -1997,6 +2007,49 @@ function extractAspxStructure(content: string, lines: string[], filePath: string
 
   // Do not dump leftover C#/JS noise onto file root
   return markup;
+}
+
+/** Shell/batch: labels and file-reference commands as structural nodes. */
+function extractShellStructure(content: string, lines: string[], filePath: string): CodeBlock[] {
+  const blocks: CodeBlock[] = [];
+  const refRe = /^(?:\s*(?:call|start|source|\.|bash|sh|powershell|pwsh)\s+)(.+)$/i;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('REM ') || trimmed.startsWith('#') || trimmed.startsWith('::')) continue;
+    const label = trimmed.match(/^:([A-Za-z_][\w]*)$/);
+    if (label) {
+      blocks.push({
+        id: `label-${i + 1}`,
+        type: 'code',
+        name: `:${label[1]}`,
+        startLine: i + 1,
+        endLine: i + 1,
+        signature: trimmed,
+        body: line,
+        children: [],
+        file: filePath,
+        language: 'shell',
+      });
+      continue;
+    }
+    const ref = trimmed.match(refRe);
+    if (ref) {
+      blocks.push({
+        id: `ref-${i + 1}`,
+        type: 'code',
+        name: ref[1].replace(/^["']|["']$/g, '').slice(0, 80),
+        startLine: i + 1,
+        endLine: i + 1,
+        signature: trimmed,
+        body: line,
+        children: [],
+        file: filePath,
+        language: 'shell',
+      });
+    }
+  }
+  return blocks;
 }
 
 /** CSS: rule / at-rule blocks. */
