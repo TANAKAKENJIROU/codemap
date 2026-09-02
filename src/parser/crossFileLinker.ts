@@ -341,6 +341,137 @@ function isVbSource(path: string): boolean {
   return /\.vb$/i.test(path);
 }
 
+/** BusinessFormat XML: <!ENTITY> identity + <References><Data folder namespace title>. */
+type BusinessFormatHit = {
+  folder?: string;
+  title?: string;
+  namespace?: string;
+  index: number;
+  label: string;
+};
+
+function parseXmlAttributeString(attrs: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const re = /([\w:-]+)\s*=\s*["']([^"']*)["']/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(attrs)) !== null) {
+    out[m[1].toLowerCase()] = m[2];
+  }
+  return out;
+}
+
+/** Read DOCTYPE BusinessFormat ENTITY declarations from a rule file. */
+export function extractBusinessFormatIdentity(
+  content: string,
+): { folder?: string; title?: string; namespace?: string } | null {
+  if (!/<!DOCTYPE\s+BusinessFormat\b/i.test(content)) return null;
+  const entities: Record<string, string> = {};
+  const re = /<!ENTITY\s+(\w+)\s+"([^"]*)"\s*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    entities[m[1].toLowerCase()] = m[2];
+  }
+  if (!entities.title && !entities.namespace && !entities.folder) return null;
+  return {
+    folder: entities.folder,
+    title: entities.title,
+    namespace: entities.namespace,
+  };
+}
+
+function namespaceToFolderPath(ns: string): string {
+  return norm(ns.replace(/\./g, '/'));
+}
+
+function collectBusinessFormatRefs(content: string): BusinessFormatHit[] {
+  if (!/<!DOCTYPE\s+BusinessFormat\b/i.test(content) && !/<References\b/i.test(content)) {
+    return [];
+  }
+  const hits: BusinessFormatHit[] = [];
+  const re = /<Data\b([^>]*)\/?>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    const attrs = parseXmlAttributeString(m[1]);
+    const title = attrs.title;
+    const folder = attrs.folder;
+    const namespace = attrs.namespace;
+    if (!title && !folder && !namespace) continue;
+    const label =
+      namespace && title ? `${namespace} Å® ${title}` : title || namespace || folder || 'Data';
+    hits.push({ folder, title, namespace, index: m.index, label });
+  }
+  return hits;
+}
+
+/** Path guesses for BusinessFormat: project-root folder + title.xml (primary convention). */
+export function businessFormatPathCandidates(hit: Pick<BusinessFormatHit, 'folder' | 'title' | 'namespace'>): string[] {
+  const title = hit.title?.trim();
+  if (!title) return [];
+  const folder = hit.folder?.trim()
+    ? norm(hit.folder)
+    : hit.namespace?.trim()
+      ? namespaceToFolderPath(hit.namespace)
+      : '';
+  const base = folder ? `${folder}/${title}` : title;
+  const out: string[] = [];
+  if (!/\.xml$/i.test(base)) out.push(`${base}.xml`);
+  out.push(base);
+  return out;
+}
+
+type BusinessFormatIndex = Map<string, string>;
+
+function bfIndexKey(kind: 'ns' | 'folder' | 'title', a: string, b?: string): string {
+  return b ? `${kind}:${norm(a)}|${b}` : `${kind}:${a}`;
+}
+
+/** Index loaded BusinessFormat files by namespace/title ENTITY metadata. */
+export function buildBusinessFormatIndex(files: Array<{ path: string; content: string }>): BusinessFormatIndex {
+  const index: BusinessFormatIndex = new Map();
+  const titleCounts = new Map<string, string[]>();
+  for (const file of files) {
+    const id = extractBusinessFormatIdentity(file.content);
+    if (!id?.title) continue;
+    const folder = id.folder ? norm(id.folder) : id.namespace ? namespaceToFolderPath(id.namespace) : '';
+    if (id.namespace) index.set(bfIndexKey('ns', id.namespace, id.title), file.path);
+    if (folder) index.set(bfIndexKey('folder', folder, id.title), file.path);
+    const list = titleCounts.get(id.title) || [];
+    list.push(file.path);
+    titleCounts.set(id.title, list);
+  }
+  for (const [title, paths] of titleCounts) {
+    if (paths.length === 1) index.set(bfIndexKey('title', title), paths[0]);
+  }
+  return index;
+}
+
+function resolveBusinessFormatRef(
+  hit: BusinessFormatHit,
+  fromFile: string,
+  searchPaths: string[],
+  index: BusinessFormatIndex,
+): string | null {
+  for (const candidate of businessFormatPathCandidates(hit)) {
+    const resolved = resolvePathReference(candidate, fromFile, searchPaths);
+    if (resolved) return resolved;
+  }
+  const title = hit.title?.trim();
+  if (hit.namespace && title) {
+    const p = index.get(bfIndexKey('ns', hit.namespace, title));
+    if (p && searchPaths.includes(p)) return p;
+  }
+  const folder = hit.folder ? norm(hit.folder) : hit.namespace ? namespaceToFolderPath(hit.namespace) : '';
+  if (folder && title) {
+    const p = index.get(bfIndexKey('folder', folder, title));
+    if (p && searchPaths.includes(p)) return p;
+  }
+  if (title) {
+    const p = index.get(bfIndexKey('title', title));
+    if (p && searchPaths.includes(p)) return p;
+  }
+  return null;
+}
+
 function extractVbImports(content: string): string[] {
   const imports: string[] = [];
   const re = /^\s*Imports\s+([\w.]+)/gim;
@@ -565,6 +696,14 @@ export function analyzeCrossFileDependencies(
     structures.set(file.path, extractCodeStructure(file.content, file.path));
   }
 
+  const bfFiles = [
+    ...files,
+    ...(options?.inactiveFiles || [])
+      .filter((f) => f.content)
+      .map((f) => ({ path: f.path, content: f.content! })),
+  ];
+  const businessFormatIndex = buildBusinessFormatIndex(bfFiles);
+
   for (const file of files) {
     const structure = structures.get(file.path) || [];
     const fileRoot = structure.find((b) => b.type === 'file') || structure[0];
@@ -594,6 +733,39 @@ export function analyzeCrossFileDependencies(
         lineNumber,
         definedLine: missing ? undefined : targetRoot?.startLine || 1,
         type: kind,
+        status: missing ? 'missing' : 'resolved',
+        reason: missing,
+      });
+    }
+    for (const bfHit of collectBusinessFormatRefs(file.content)) {
+      const lineNumber = lineAt(file.content, bfHit.index);
+      const caller = findInnermostAtLine(structure, lineNumber);
+      const activeTarget = resolveBusinessFormatRef(bfHit, file.path, loadedPaths, businessFormatIndex);
+      const inactiveTarget = activeTarget
+        ? null
+        : resolveBusinessFormatRef(bfHit, file.path, inactivePaths, businessFormatIndex);
+      const target = activeTarget || inactiveTarget;
+      const missing: MissingReason | undefined = activeTarget
+        ? undefined
+        : inactiveTarget
+          ? 'inactive_target'
+          : 'path_unresolved';
+      const refLabel = bfHit.label;
+      const key = `${file.path}|${target || refLabel}|bfref|${norm(refLabel)}|${lineNumber}|${missing || 'ok'}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const targetStruct = target ? structures.get(target) || [] : [];
+      const targetRoot = targetStruct.find((b) => b.type === 'file') || targetStruct[0];
+      dependencies.push({
+        from: file.path,
+        to: target || refLabel,
+        functionName: refLabel,
+        fromFunction: caller?.name,
+        fromNodeId: caller?.id,
+        toNodeId: missing ? undefined : targetRoot?.id || fileRoot?.id,
+        lineNumber,
+        definedLine: missing ? undefined : targetRoot?.startLine || 1,
+        type: 'reference',
         status: missing ? 'missing' : 'resolved',
         reason: missing,
       });

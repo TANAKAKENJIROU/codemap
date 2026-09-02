@@ -11,6 +11,9 @@ import {
   analyzeCrossFileDependencies,
   resolvePathReference,
   summarizeCrossFileLinks,
+  extractBusinessFormatIdentity,
+  businessFormatPathCandidates,
+  buildBusinessFormatIndex,
 } from '../src/parser/crossFileLinker';
 import { extractCodeStructure, CodeBlock, detectExtractLanguage, resolveNodeFullSource } from '../src/utils/codeExtractor';
 import { prettyPrintContent } from '../src/utils/prettyPrint';
@@ -800,6 +803,88 @@ section('Include/reference lines for shell, C, PHP, and more extensions');
   const diagram = fs.readFileSync(path.join(root, 'src/features/codeViewer/components/DiagramViewer.tsx'), 'utf8');
   assert(diagram.includes('inactiveReferencedFiles'), 'diagram shows ghost regions for inactive referenced files');
   assert(diagram.includes("dep.reason !== 'inactive_target'"), 'diagram renders inactive_target reference lines');
+
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
+/* -------------------- BusinessFormat XML references -------------------- */
+section('BusinessFormat references');
+{
+  const dir = path.join(root, 'tmp-reg-bf');
+  fs.mkdirSync(dir, { recursive: true });
+  const source = path.join(dir, 'batch/mro_purchaseone/linkage_shipping/Rule_ShippingLinkageForPurchaseOne.xml');
+  const target = path.join(dir, 'batch/common/Rule_GetPayLoadID.xml');
+  fs.mkdirSync(path.dirname(source), { recursive: true });
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const sourceXml = `<!DOCTYPE BusinessFormat[
+<!ENTITY title "Rule_ShippingLinkageForPurchaseOne">
+<!ENTITY namespace "batch.mro_purchaseone.linkage_shipping">
+<!ENTITY folder "batch\\mro_purchaseone\\linkage_shipping">
+]>
+<References>
+  <Data folder="batch\\common" namespace="batch.common" title="Rule_GetPayLoadID" />
+</References>
+`;
+  const targetXml = `<!DOCTYPE BusinessFormat[
+<!ENTITY title "Rule_GetPayLoadID">
+<!ENTITY namespace "batch.common">
+<!ENTITY folder "batch\\common">
+]>
+<Rule name="Rule_GetPayLoadID" />
+`;
+  fs.writeFileSync(source, sourceXml);
+  fs.writeFileSync(target, targetXml);
+
+  const id = extractBusinessFormatIdentity(targetXml);
+  assert(id?.title === 'Rule_GetPayLoadID' && id?.namespace === 'batch.common', 'extract BusinessFormat ENTITY identity');
+  const candidates = businessFormatPathCandidates({ folder: 'batch\\common', title: 'Rule_GetPayLoadID' });
+  assert(candidates.includes('batch/common/Rule_GetPayLoadID.xml'), 'folder+title resolves to .xml path candidate');
+
+  const idx = buildBusinessFormatIndex([{ path: target, content: targetXml }]);
+  assert(idx.get('ns:batch.common|Rule_GetPayLoadID') === target, 'index by namespace+title');
+
+  const deps = analyzeCrossFileDependencies([
+    { path: source, content: sourceXml },
+    { path: target, content: targetXml },
+  ]);
+  assert(
+    deps.some(
+      (d) =>
+        d.from === source &&
+        d.to === target &&
+        d.type === 'reference' &&
+        d.status === 'resolved' &&
+        d.functionName.includes('Rule_GetPayLoadID'),
+    ),
+    'BusinessFormat <Data folder namespace title> resolves to target rule file',
+  );
+
+  const nsOnlyXml = `<!DOCTYPE BusinessFormat[]>
+<References>
+  <Data namespace="batch.common" title="Rule_GetPayLoadID" />
+</References>
+`;
+  const nsDeps = analyzeCrossFileDependencies([
+    { path: source, content: nsOnlyXml },
+    { path: target, content: targetXml },
+  ]);
+  assert(
+    nsDeps.some((d) => d.to === target && d.status === 'resolved'),
+    'namespace+title fallback resolves when folder attribute omitted',
+  );
+
+  const inactiveDeps = analyzeCrossFileDependencies(
+    [{ path: source, content: sourceXml }],
+    { inactiveFiles: [{ path: target, content: targetXml }] },
+  );
+  assert(
+    inactiveDeps.some((d) => d.to === target && d.reason === 'inactive_target'),
+    'inactive BusinessFormat target is linked with inactive_target reason',
+  );
 
   try {
     fs.rmSync(dir, { recursive: true, force: true });
