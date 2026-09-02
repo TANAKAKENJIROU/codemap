@@ -14,6 +14,7 @@ import {
   extractBusinessFormatIdentity,
   businessFormatPathCandidates,
   buildBusinessFormatIndex,
+  businessFormatConfigPathCandidates,
   extractXmlEntities,
   expandXmlEntities,
 } from '../src/parser/crossFileLinker';
@@ -255,6 +256,40 @@ section('Cross-file strict path links');
         (d.functionName === 'Helper.Run' || d.functionName === 'Run'),
     ),
     'C# call resolves across files via using namespace link',
+  );
+
+  const globalCs = path.join(dir, 'GlobalUsings.cs');
+  const staticCs = path.join(dir, 'StaticUse.cs');
+  const aliasCs = path.join(dir, 'AliasUse.cs');
+  fs.writeFileSync(
+    globalCs,
+    `global using MyApp.Utils;\nnamespace MyApp { public class Boot { public void Go() { Helper.Run(); } } }\n`,
+  );
+  fs.writeFileSync(
+    staticCs,
+    `using static MyApp.Utils.Helper;\nnamespace MyApp { public class StaticMain { public void Go() { Run(); } } }\n`,
+  );
+  fs.writeFileSync(
+    aliasCs,
+    `using H = MyApp.Utils.Helper;\nnamespace MyApp { public class AliasMain { public void Go() { H.Run(); } } }\n`,
+  );
+  const modernCsDeps = analyzeCrossFileDependencies([
+    { path: utilCs, content: fs.readFileSync(utilCs, 'utf8') },
+    { path: globalCs, content: fs.readFileSync(globalCs, 'utf8') },
+    { path: staticCs, content: fs.readFileSync(staticCs, 'utf8') },
+    { path: aliasCs, content: fs.readFileSync(aliasCs, 'utf8') },
+  ]);
+  assert(
+    modernCsDeps.some((d) => d.from === globalCs && d.to === utilCs && d.type === 'import'),
+    'C# global using creates import link',
+  );
+  assert(
+    modernCsDeps.some((d) => d.from === staticCs && d.to === utilCs && d.type === 'import'),
+    'C# using static creates import link',
+  );
+  assert(
+    modernCsDeps.some((d) => d.from === aliasCs && d.to === utilCs && d.type === 'import'),
+    'C# using alias creates import link to aliased namespace',
   );
 
   // ASP.NET redirect / transfer paths
@@ -959,6 +994,42 @@ section('BusinessFormat references');
       'Rule_ShippingLinkageForPurchaseOne.xml',
     ),
     'expandXmlEntities composes folder/title',
+  );
+
+  const configXml = path.join(dir, 'batch/mro_purchaseone/linkage_shipping/app.config.xml');
+  const configContent = `<Root>
+  <Config>
+    <ContainerFolderName>batch.mro_purchaseone.linkage_shipping</ContainerFolderName>
+    <ContainerName>ShippingLinkageForPurchaseOne</ContainerName>
+    <DeptID>sB000000</DeptID>
+    <TraceLevel><Info>1</Info></TraceLevel>
+  </Config>
+</Root>
+`;
+  fs.writeFileSync(configXml, configContent);
+  const configCandidates = businessFormatConfigPathCandidates(
+    'batch.mro_purchaseone.linkage_shipping',
+    'ShippingLinkageForPurchaseOne',
+  );
+  assert(
+    configCandidates.includes('batch/mro_purchaseone/linkage_shipping/Container_ShippingLinkageForPurchaseOne.xml'),
+    'Config folder+name resolves to Container_*.xml path',
+  );
+  const configDeps = analyzeCrossFileDependencies([
+    { path: configXml, content: configContent },
+    { path: container, content: containerXml },
+    { path: rule, content: ruleXml },
+  ]);
+  assert(
+    configDeps.some(
+      (d) =>
+        d.from === configXml &&
+        d.to === container &&
+        d.type === 'reference' &&
+        d.status === 'resolved' &&
+        d.functionName.includes('Container_ShippingLinkageForPurchaseOne'),
+    ),
+    'Config ContainerFolderName+ContainerName resolves to Container xml',
   );
 
   const linkerSrc = fs.readFileSync(path.join(root, 'src/parser/crossFileLinker.ts'), 'utf8');

@@ -272,20 +272,32 @@ function extractDeclaredNamespace(content: string): string | null {
 }
 
 function extractCSharpUsings(content: string): string[] {
-  const usings: string[] = [];
-  const re = /^\s*using\s+(?:static\s+)?([\w.]+)\s*;/gm;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
-    usings.push(m[1]);
+  const usings = new Set<string>();
+  const patterns = [
+    /^\s*global\s+using\s+(?:static\s+)?(?:global::)?([\w.]+)\s*;/gim,
+    /^\s*using\s+(?:static\s+)?(?:global::)?([\w.]+)\s*;/gim,
+    /^\s*using\s+[\w]+\s*=\s*(?:global::)?([\w.]+)\s*;/gim,
+  ];
+  for (const re of patterns) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(content)) !== null) {
+      usings.add(m[1]);
+    }
   }
-  return usings;
+  return [...usings];
 }
 
 function resolveNamespaceTargets(usingNs: string, namespaceToFiles: Map<string, string[]>): string[] {
   const out = new Set<string>();
-  for (const [ns, paths] of namespaceToFiles) {
-    if (ns === usingNs || ns.startsWith(`${usingNs}.`)) {
-      for (const p of paths) out.add(p);
+  const candidates = [usingNs];
+  const parts = usingNs.split('.');
+  if (parts.length > 1) candidates.push(parts.slice(0, -1).join('.'));
+  for (const ns of candidates) {
+    for (const [declared, paths] of namespaceToFiles) {
+      if (declared === ns || declared.startsWith(`${ns}.`)) {
+        for (const p of paths) out.add(p);
+      }
     }
   }
   return [...out];
@@ -441,7 +453,7 @@ export function businessFormatPathCandidates(hit: Pick<BusinessFormatHit, 'folde
 
 type BusinessFormatIndex = Map<string, string>;
 
-function bfIndexKey(kind: 'ns' | 'folder' | 'title', a: string, b?: string): string {
+function bfIndexKey(kind: 'ns' | 'folder' | 'title' | 'cfg', a: string, b?: string): string {
   return b ? `${kind}:${norm(a)}|${b}` : `${kind}:${a}`;
 }
 
@@ -461,6 +473,26 @@ export function buildBusinessFormatIndex(files: Array<{ path: string; content: s
   }
   for (const [title, paths] of titleCounts) {
     if (paths.length === 1) index.set(bfIndexKey('title', title), paths[0]);
+  }
+  const cfgShortCounts = new Map<string, string[]>();
+  for (const file of files) {
+    const base = basename(file.path).replace(/\.xml$/i, '');
+    const m = /^(Container|Rule)_(.+)$/i.exec(base);
+    if (!m) continue;
+    const id = extractBusinessFormatIdentity(file.content);
+    const folder = id?.folder
+      ? norm(id.folder)
+      : id?.namespace
+        ? namespaceToFolderPath(id.namespace)
+        : '';
+    const shortName = m[2];
+    if (folder) index.set(bfIndexKey('cfg', folder, shortName), file.path);
+    const list = cfgShortCounts.get(shortName) || [];
+    list.push(file.path);
+    cfgShortCounts.set(shortName, list);
+  }
+  for (const [shortName, paths] of cfgShortCounts) {
+    if (paths.length === 1) index.set(bfIndexKey('cfg', shortName), paths[0]);
   }
   return index;
 }
@@ -490,6 +522,110 @@ function resolveBusinessFormatRef(
     if (p && searchPaths.includes(p)) return p;
   }
   return null;
+}
+
+/** BusinessFormat <Config>: ContainerFolderName + ContainerName -> Container_*.xml */
+type BusinessFormatConfigHit = {
+  folderName: string;
+  containerName: string;
+  index: number;
+  label: string;
+};
+
+function folderFromContainerFolderName(raw: string): string {
+  const v = raw.trim();
+  if (!v) return '';
+  if (v.includes('/') || v.includes('\\')) return norm(v);
+  if (v.includes('.')) return namespaceToFolderPath(v);
+  return norm(v);
+}
+
+function extractXmlTagText(inner: string, tag: string, entities: Record<string, string>): string | undefined {
+  const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'i');
+  const m = re.exec(inner);
+  if (!m) return undefined;
+  const raw = m[1].replace(/<!--[\s\S]*?-->/g, '').trim();
+  return raw ? expandXmlEntities(raw, entities) : undefined;
+}
+
+function collectBusinessFormatConfigRefs(content: string): BusinessFormatConfigHit[] {
+  if (!/<ContainerFolderName\b/i.test(content) && !/<Config\b/i.test(content)) {
+    return [];
+  }
+  const entities = extractXmlEntities(content);
+  const hits: BusinessFormatConfigHit[] = [];
+  const pushHit = (folderRaw: string, nameRaw: string, index: number) => {
+    const folderName = folderFromContainerFolderName(folderRaw);
+    const containerName = nameRaw.trim();
+    if (!folderName || !containerName) return;
+    hits.push({
+      folderName,
+      containerName,
+      index,
+      label: `${folderRaw} -> Container_${containerName}`,
+    });
+  };
+
+  const configRe = /<Config\b[^>]*>([\s\S]*?)<\/Config>/gi;
+  let cm: RegExpExecArray | null;
+  let foundConfigBlock = false;
+  while ((cm = configRe.exec(content)) !== null) {
+    foundConfigBlock = true;
+    const folder = extractXmlTagText(cm[1], 'ContainerFolderName', entities);
+    const name = extractXmlTagText(cm[1], 'ContainerName', entities);
+    if (folder && name) pushHit(folder, name, cm.index);
+  }
+
+  if (!foundConfigBlock) {
+    const folderM = /<ContainerFolderName\b[^>]*>([\s\S]*?)<\/ContainerFolderName>/i.exec(content);
+    const nameM = /<ContainerName\b[^>]*>([\s\S]*?)<\/ContainerName>/i.exec(content);
+    if (folderM && nameM) {
+      const folder = expandXmlEntities(folderM[1].replace(/<!--[\s\S]*?-->/g, '').trim(), entities);
+      const name = expandXmlEntities(nameM[1].replace(/<!--[\s\S]*?-->/g, '').trim(), entities);
+      if (folder && name) pushHit(folder, name, folderM.index);
+    }
+  }
+  return hits;
+}
+
+/** Path guesses for Config: folder + Container_{name}.xml (then Rule_{name}.xml). */
+export function businessFormatConfigPathCandidates(folderName: string, containerName: string): string[] {
+  const folder = folderFromContainerFolderName(folderName);
+  const short = containerName.trim().replace(/^(Container|Rule)_/i, '');
+  if (!short) return [];
+  const bases = [`Container_${short}`, `Rule_${short}`];
+  const out: string[] = [];
+  for (const base of bases) {
+    const full = folder ? `${folder}/${base}` : base;
+    if (!/\.xml$/i.test(full)) out.push(`${full}.xml`);
+    out.push(full);
+  }
+  return out;
+}
+
+function resolveBusinessFormatConfigRef(
+  hit: BusinessFormatConfigHit,
+  fromFile: string,
+  searchPaths: string[],
+  index: BusinessFormatIndex,
+): string | null {
+  for (const candidate of businessFormatConfigPathCandidates(hit.folderName, hit.containerName)) {
+    const resolved = resolvePathReference(candidate, fromFile, searchPaths);
+    if (resolved) return resolved;
+  }
+  const short = hit.containerName.trim().replace(/^(Container|Rule)_/i, '');
+  const p =
+    index.get(bfIndexKey('cfg', hit.folderName, short)) ||
+    index.get(bfIndexKey('cfg', short));
+  if (p && searchPaths.includes(p)) return p;
+  const bfHit: BusinessFormatHit = {
+    folder: hit.folderName,
+    title: `Container_${short}`,
+    namespace: hit.folderName.replace(/\//g, '.'),
+    index: hit.index,
+    label: hit.label,
+  };
+  return resolveBusinessFormatRef(bfHit, fromFile, searchPaths, index);
 }
 
 function extractVbImports(content: string): string[] {
@@ -778,6 +914,39 @@ export function analyzeCrossFileDependencies(
           : 'path_unresolved';
       const refLabel = bfHit.label;
       const key = `${file.path}|${target || refLabel}|bfref|${norm(refLabel)}|${lineNumber}|${missing || 'ok'}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const targetStruct = target ? structures.get(target) || [] : [];
+      const targetRoot = targetStruct.find((b) => b.type === 'file') || targetStruct[0];
+      dependencies.push({
+        from: file.path,
+        to: target || refLabel,
+        functionName: refLabel,
+        fromFunction: caller?.name,
+        fromNodeId: caller?.id,
+        toNodeId: missing ? undefined : targetRoot?.id || fileRoot?.id,
+        lineNumber,
+        definedLine: missing ? undefined : targetRoot?.startLine || 1,
+        type: 'reference',
+        status: missing ? 'missing' : 'resolved',
+        reason: missing,
+      });
+    }
+    for (const cfgHit of collectBusinessFormatConfigRefs(file.content)) {
+      const lineNumber = lineAt(file.content, cfgHit.index);
+      const caller = findInnermostAtLine(structure, lineNumber);
+      const activeTarget = resolveBusinessFormatConfigRef(cfgHit, file.path, loadedPaths, businessFormatIndex);
+      const inactiveTarget = activeTarget
+        ? null
+        : resolveBusinessFormatConfigRef(cfgHit, file.path, inactivePaths, businessFormatIndex);
+      const target = activeTarget || inactiveTarget;
+      const missing: MissingReason | undefined = activeTarget
+        ? undefined
+        : inactiveTarget
+          ? 'inactive_target'
+          : 'path_unresolved';
+      const refLabel = cfgHit.label;
+      const key = `${file.path}|${target || refLabel}|bfconfig|${norm(refLabel)}|${lineNumber}|${missing || 'ok'}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const targetStruct = target ? structures.get(target) || [] : [];
