@@ -1,6 +1,6 @@
 {
   "name": "codemap",
-  "version": "3.2.74",
+  "version": "3.2.75",
   "productName": "CodeMap",
   "description": "Visualize code structure, cross-file links, and multi-format data - 100% offline",
   "main": "dist/electron/main.js",
@@ -15,9 +15,10 @@
     "build": "npm run build:renderer && npm run build:electron",
     "start": "npm run build && electron dist/electron/main.js",
     "pack": "electron-builder --dir",
-    "dist": "npm run build && electron-builder && npm run clean:release",
+    "dist": "node scripts/build-release.cjs",
     "dist:win": "npm run build && electron-builder --win && npm run clean:release",
-    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:mac": "npm run build && electron-builder --mac && npm run clean:release",
+    "dist:all": "node scripts/build-release.cjs",
     "dist:linux": "npm run build && electron-builder --linux",
     "package": "electron-builder",
     "clean:release": "node scripts/clean-release.cjs",
@@ -29,6 +30,7 @@
   "build": {
     "appId": "com.codemap.app",
     "productName": "CodeMap",
+    "copyright": "Copyright (c) 2026 NGUYEN TRAN HOANG",
     "files": [
       "dist/**/*",
       "node_modules/**/*",
@@ -50,7 +52,15 @@
         "dmg",
         "zip"
       ],
-      "icon": "assets/icon.png"
+      "icon": "assets/icon.png",
+      "category": "public.app-category.developer-tools",
+      "identity": null,
+      "gatekeeperAssess": false,
+      "hardenedRuntime": false,
+      "artifactName": "CodeMap.${version}-mac.${ext}",
+      "extendInfo": {
+        "NSHumanReadableCopyright": "Copyright (c) 2026 NGUYEN TRAN HOANG"
+      }
     },
     "linux": {
       "target": [
@@ -63,7 +73,16 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "CodeMap"
+      "shortcutName": "CodeMap",
+      "installerHeaderIcon": "assets/icon.ico",
+      "artifactName": "CodeMap.Setup.${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "CodeMap.${version}.${ext}"
+    },
+    "dmg": {
+      "sign": false,
+      "title": "CodeMap ${version}"
     }
   },
   "keywords": [
@@ -71,7 +90,7 @@
     "electron",
     "react"
   ],
-  "author": "",
+  "author": "NGUYEN TRAN HOANG",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {

@@ -350,12 +350,36 @@ type BusinessFormatHit = {
   label: string;
 };
 
-function parseXmlAttributeString(attrs: string): Record<string, string> {
+/** Parse <!ENTITY name "value"> declarations from XML DOCTYPE blocks. */
+export function extractXmlEntities(content: string): Record<string, string> {
+  const entities: Record<string, string> = {};
+  const re = /<!ENTITY\s+(\w+)\s+"([^"]*)"\s*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    entities[m[1].toLowerCase()] = m[2];
+  }
+  return entities;
+}
+
+/** Expand &entity; references using a DOCTYPE ENTITY map (BusinessFormat XML). */
+export function expandXmlEntities(value: string, entities: Record<string, string>): string {
+  if (!value || !value.includes('&')) return value;
+  return value.replace(/&(\w+);/g, (_, name: string) => {
+    const v = entities[name.toLowerCase()];
+    return v !== undefined ? v : `&${name};`;
+  });
+}
+
+function parseXmlAttributeString(
+  attrs: string,
+  entities?: Record<string, string>,
+): Record<string, string> {
   const out: Record<string, string> = {};
   const re = /([\w:-]+)\s*=\s*["']([^"']*)["']/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(attrs)) !== null) {
-    out[m[1].toLowerCase()] = m[2];
+    const raw = m[2];
+    out[m[1].toLowerCase()] = entities ? expandXmlEntities(raw, entities) : raw;
   }
   return out;
 }
@@ -365,12 +389,7 @@ export function extractBusinessFormatIdentity(
   content: string,
 ): { folder?: string; title?: string; namespace?: string } | null {
   if (!/<!DOCTYPE\s+BusinessFormat\b/i.test(content)) return null;
-  const entities: Record<string, string> = {};
-  const re = /<!ENTITY\s+(\w+)\s+"([^"]*)"\s*>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
-    entities[m[1].toLowerCase()] = m[2];
-  }
+  const entities = extractXmlEntities(content);
   if (!entities.title && !entities.namespace && !entities.folder) return null;
   return {
     folder: entities.folder,
@@ -387,17 +406,18 @@ function collectBusinessFormatRefs(content: string): BusinessFormatHit[] {
   if (!/<!DOCTYPE\s+BusinessFormat\b/i.test(content) && !/<References\b/i.test(content)) {
     return [];
   }
+  const entities = extractXmlEntities(content);
   const hits: BusinessFormatHit[] = [];
   const re = /<Data\b([^>]*)\/?>/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(content)) !== null) {
-    const attrs = parseXmlAttributeString(m[1]);
+    const attrs = parseXmlAttributeString(m[1], entities);
     const title = attrs.title;
     const folder = attrs.folder;
     const namespace = attrs.namespace;
     if (!title && !folder && !namespace) continue;
     const label =
-      namespace && title ? `${namespace} ¨ ${title}` : title || namespace || folder || 'Data';
+      namespace && title ? `${namespace} -> ${title}` : title || namespace || folder || 'Data';
     hits.push({ folder, title, namespace, index: m.index, label });
   }
   return hits;
@@ -489,6 +509,12 @@ function collectPathRefs(
   loadedPaths: string[],
 ): PathHit[] {
   const refs: PathHit[] = [];
+  const xmlEntities =
+    /<!DOCTYPE\s+BusinessFormat\b/i.test(content) || /<!ENTITY\s+\w+\s+"/i.test(content)
+      ? extractXmlEntities(content)
+      : {};
+  const expandRef = (raw: string) =>
+    Object.keys(xmlEntities).length ? expandXmlEntities(raw, xmlEntities) : raw;
   const patterns: Array<{ re: RegExp; kind: PathHit['kind'] }> = [
     { re: /\bimport\s+['"]([^'"]+)['"]/g, kind: 'import' },
     { re: /\bimport\s+(?:type\s+)?(?:[\w*\s{},]+)\s+from\s+['"]([^'"]+)['"]/g, kind: 'import' },
@@ -536,7 +562,7 @@ function collectPathRefs(
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(content)) !== null) {
-      pushHit(refs, m[1], m.index, kind);
+      pushHit(refs, expandRef(m[1]), m.index, kind);
     }
   }
 

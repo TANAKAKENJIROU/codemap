@@ -1619,7 +1619,7 @@ const DiagramViewer: React.FC = () => {
             onClick={handleExport}
             data-action="export"
             className="p-1.5 hover:bg-gray-800 rounded text-gray-300"
-            title="Export diagram (SVG / PNG / HTML) ? Ctrl+E"
+            title="Export diagram (SVG / PNG / HTML) - Ctrl+E"
           >
             <Download size={14} />
           </button>

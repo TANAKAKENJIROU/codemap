@@ -493,7 +493,7 @@ const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({ openSearchSignal = 
           <div className="p-4 text-xs text-gray-300 space-y-2">
             <p className="text-fuchsia-300 font-semibold">Mind map</p>
             <p>Edit the map in the center panel (MindMup-style shortcuts).</p>
-            <p className="text-gray-500">Tab = child ? Enter = sibling ? Space = edit ? Ctrl+Scroll = zoom</p>
+            <p className="text-gray-500">Tab = child | Enter = sibling | Space = edit | Ctrl+Scroll = zoom</p>
           </div>
         )}
 

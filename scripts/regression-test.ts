@@ -14,6 +14,8 @@ import {
   extractBusinessFormatIdentity,
   businessFormatPathCandidates,
   buildBusinessFormatIndex,
+  extractXmlEntities,
+  expandXmlEntities,
 } from '../src/parser/crossFileLinker';
 import { extractCodeStructure, CodeBlock, detectExtractLanguage, resolveNodeFullSource } from '../src/utils/codeExtractor';
 import { prettyPrintContent } from '../src/utils/prettyPrint';
@@ -885,6 +887,83 @@ section('BusinessFormat references');
     inactiveDeps.some((d) => d.to === target && d.reason === 'inactive_target'),
     'inactive BusinessFormat target is linked with inactive_target reason',
   );
+
+  const entitySourceXml = `<!DOCTYPE BusinessFormat[
+<!ENTITY ref_ns "batch.common">
+]>
+<References>
+  <Data folder="batch\\common" namespace="&ref_ns;" title="Rule_GetPayLoadID" />
+</References>
+`;
+  const entityTargetNs = `<!DOCTYPE BusinessFormat[
+<!ENTITY namespace "batch.common">
+]>
+<References>
+  <Data namespace="&namespace;" title="Rule_GetPayLoadID" />
+</References>
+`;
+  const entityDeps = analyzeCrossFileDependencies([
+    { path: source, content: entitySourceXml },
+    { path: target, content: targetXml },
+  ]);
+  assert(
+    entityDeps.some(
+      (d) =>
+        d.to === target &&
+        d.status === 'resolved' &&
+        d.functionName.includes('batch.common') &&
+        d.functionName.includes('Rule_GetPayLoadID') &&
+        !d.functionName.includes('&namespace;') &&
+        !d.functionName.includes('\uFFFD'),
+    ),
+    'BusinessFormat ENTITY refs expand in Data attributes and labels use ASCII arrow',
+  );
+  const nsEntityDeps = analyzeCrossFileDependencies([
+    { path: source, content: entityTargetNs },
+    { path: target, content: targetXml },
+  ]);
+  assert(
+    nsEntityDeps.some((d) => d.to === target && d.status === 'resolved' && !d.functionName.includes('&namespace;')),
+    'namespace=&namespace; expands via DOCTYPE ENTITY map',
+  );
+
+  const container = path.join(dir, 'batch/mro_purchaseone/linkage_shipping/Container_ShippingLinkageForPurchaseOne.xml');
+  const rule = path.join(dir, 'batch/mro_purchaseone/linkage_shipping/Rule_ShippingLinkageForPurchaseOne.xml');
+  const containerXml = `<!DOCTYPE BusinessFormat[
+<!ENTITY title "ShippingLinkageForPurchaseOne">
+<!ENTITY namespace "batch.mro_purchaseone.linkage_shipping">
+<!ENTITY folder "batch\\mro_purchaseone\\linkage_shipping">
+]>
+<Container file="&folder;\\Rule_&title;.xml" />
+`;
+  const ruleXml = `<!DOCTYPE BusinessFormat[
+<!ENTITY title "ShippingLinkageForPurchaseOne">
+<!ENTITY namespace "batch.mro_purchaseone.linkage_shipping">
+<!ENTITY folder "batch\\mro_purchaseone\\linkage_shipping">
+]>
+<Rule name="Rule_ShippingLinkageForPurchaseOne" />
+`;
+  fs.writeFileSync(container, containerXml);
+  fs.writeFileSync(rule, ruleXml);
+  const containerDeps = analyzeCrossFileDependencies([
+    { path: container, content: containerXml },
+    { path: rule, content: ruleXml },
+  ]);
+  assert(
+    containerDeps.some((d) => d.from === container && d.to === rule && d.status === 'resolved'),
+    'Container file= with ENTITY refs resolves to Rule xml',
+  );
+
+  assert(
+    expandXmlEntities('&folder;\\Rule_&title;.xml', extractXmlEntities(containerXml)).includes(
+      'Rule_ShippingLinkageForPurchaseOne.xml',
+    ),
+    'expandXmlEntities composes folder/title',
+  );
+
+  const linkerSrc = fs.readFileSync(path.join(root, 'src/parser/crossFileLinker.ts'), 'utf8');
+  assert(!linkerSrc.includes('\uFFFD'), 'crossFileLinker has no replacement chars');
+  assert(linkerSrc.includes(' -> '), 'crossFileLinker labels use ASCII arrow');
 
   try {
     fs.rmSync(dir, { recursive: true, force: true });

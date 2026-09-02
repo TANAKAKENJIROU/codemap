@@ -1,10 +1,9 @@
 /**
- * Post-build cleanup for Windows release artifacts.
- * Keeps only the two ship EXEs for the current package.json version:
- *   release/CodeMap.<version>.exe
- *   release/CodeMap.Setup.<version>.exe
- * Removes win-unpacked, blockmaps, latest.yml, builder-debug, old versions,
- * and electron-builder spaced-name duplicates.
+ * Post-build cleanup for release artifacts.
+ * Keeps ship files for the current package.json version:
+ *   Windows: CodeMap.<version>.exe, CodeMap.Setup.<version>.exe
+ *   macOS:   CodeMap.<version>-mac.dmg, CodeMap.<version>-mac.zip
+ *   Docs:    HUONG-DAN-CAI-DAT-MAC.md
  */
 const fs = require('fs');
 const path = require('path');
@@ -17,6 +16,9 @@ const version = pkg.version;
 const keepNames = new Set([
   `CodeMap.${version}.exe`,
   `CodeMap.Setup.${version}.exe`,
+  `CodeMap.${version}-mac.dmg`,
+  `CodeMap.${version}-mac.zip`,
+  'HUONG-DAN-CAI-DAT-MAC.md',
 ]);
 
 function rm(target) {
@@ -34,49 +36,67 @@ function rm(target) {
   }
 }
 
-function ensureDottedExe(spacedName, dottedName) {
-  const spaced = path.join(releaseDir, spacedName);
-  const dotted = path.join(releaseDir, dottedName);
-  if (!fs.existsSync(spaced)) return;
-  if (fs.existsSync(dotted)) {
-    // Prefer keeping dotted; drop spaced duplicate
-    rm(spaced);
+function ensureRenamed(fromNames, toName) {
+  const dest = path.join(releaseDir, toName);
+  for (const fromName of fromNames) {
+    const src = path.join(releaseDir, fromName);
+    if (!fs.existsSync(src)) continue;
+    if (fs.existsSync(dest) && path.basename(src) !== toName) {
+      rm(src);
+      continue;
+    }
+    if (path.basename(src) !== toName) {
+      fs.renameSync(src, dest);
+      console.log('  renamed:', fromName, '->', toName);
+    }
     return;
   }
-  fs.renameSync(spaced, dotted);
-  console.log('  renamed:', spacedName, '->', dottedName);
 }
 
 if (!fs.existsSync(releaseDir)) {
-  console.log('clean:release ? no release/ folder');
-  process.exit(0);
+  fs.mkdirSync(releaseDir, { recursive: true });
 }
 
-console.log(`clean:release ? keep CodeMap.${version}.exe + CodeMap.Setup.${version}.exe`);
+console.log(`clean:release - keep CodeMap.${version} win + mac ship files`);
 
-// Normalize electron-builder default names (spaces) to dotted ship names
-ensureDottedExe(`CodeMap ${version}.exe`, `CodeMap.${version}.exe`);
-ensureDottedExe(`CodeMap Setup ${version}.exe`, `CodeMap.Setup.${version}.exe`);
+const macGuideSrc = path.join(root, 'docs', 'HUONG-DAN-CAI-DAT-MAC.md');
+const macGuideDest = path.join(releaseDir, 'HUONG-DAN-CAI-DAT-MAC.md');
+if (fs.existsSync(macGuideSrc)) {
+  fs.copyFileSync(macGuideSrc, macGuideDest);
+  console.log('  copied: docs/HUONG-DAN-CAI-DAT-MAC.md -> release/');
+}
+
+// Windows: normalize spaced names from electron-builder
+ensureRenamed([`CodeMap ${version}.exe`], `CodeMap.${version}.exe`);
+ensureRenamed([`CodeMap Setup ${version}.exe`], `CodeMap.Setup.${version}.exe`);
+
+// macOS: normalize default electron-builder names to dotted ship names
+ensureRenamed(
+  [`CodeMap-${version}.dmg`, `CodeMap ${version}.dmg`, `CodeMap-${version}-mac.dmg`],
+  `CodeMap.${version}-mac.dmg`,
+);
+ensureRenamed(
+  [`CodeMap-${version}-mac.zip`, `CodeMap-${version}.zip`, `CodeMap ${version}-mac.zip`],
+  `CodeMap.${version}-mac.zip`,
+);
 
 for (const name of fs.readdirSync(releaseDir)) {
   if (keepNames.has(name)) continue;
   rm(path.join(releaseDir, name));
 }
 
-// Also drop local unpack / temp deploy dirs at repo root
 rm(path.join(root, 'release-local'));
-
 for (const name of fs.readdirSync(root)) {
   if (/^release-.*\.tmp$/i.test(name)) rm(path.join(root, name));
 }
 
-console.log('clean:release ? done');
+console.log('clean:release - done');
 for (const name of keepNames) {
   const p = path.join(releaseDir, name);
   if (fs.existsSync(p)) {
     const mb = (fs.statSync(p).size / (1024 * 1024)).toFixed(1);
     console.log(`  keep: ${name} (${mb} MB)`);
-  } else {
+  } else if (name.endsWith('.md')) {
     console.warn(`  missing: ${name}`);
   }
 }
