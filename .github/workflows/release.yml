@@ -38,13 +38,14 @@ jobs:
 
       - name: Package Windows
         if: matrix.name == 'win'
-        run: npx electron-builder --win && npm run clean:release
+        run: npx electron-builder --win --publish never && npm run clean:release
 
       - name: Package macOS (universal)
         if: matrix.name == 'mac'
-        run: npx electron-builder --mac --universal && npm run clean:release
+        run: npx electron-builder --mac --universal --publish never && npm run clean:release
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
