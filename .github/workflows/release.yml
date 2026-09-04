@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: win
+          - os: macos-latest
+            name: mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build app
+        run: npm run build
+
+      - name: Package Windows
+        if: matrix.name == 'win'
+        run: npx electron-builder --win && npm run clean:release
+
+      - name: Package macOS (universal)
+        if: matrix.name == 'mac'
+        run: npx electron-builder --mac --universal && npm run clean:release
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodeMap-${{ matrix.name }}
+          path: |
+            release/CodeMap*.exe
+            release/CodeMap*.dmg
+            release/CodeMap*.zip
+            release/HUONG-DAN-CAI-DAT-MAC.md
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        shell: bash
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+
+      - name: Collect release files
+        shell: bash
+        run: |
+          mkdir -p ship
+          find dist-artifacts -type f \( -name 'CodeMap*.exe' -o -name 'CodeMap*.dmg' -o -name 'CodeMap*.zip' -o -name 'HUONG-DAN-CAI-DAT-MAC.md' \) -exec cp -n {} ship/ \;
+          ls -lah ship
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: CodeMap ${{ steps.ver.outputs.version }}
+          draft: false
+          generate_release_notes: true
+          body: |
+            **Publisher:** NGUYEN TRAN HOANG
+
+            ### Download
+            - Windows: `CodeMap.${{ steps.ver.outputs.version }}.exe` (portable) or `CodeMap.Setup.${{ steps.ver.outputs.version }}.exe`
+            - macOS: `CodeMap.${{ steps.ver.outputs.version }}-mac.dmg` (universal)
+
+            ### Mac install
+            See `HUONG-DAN-CAI-DAT-MAC.md` in this release.
+          files: ship/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

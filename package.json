@@ -1,6 +1,6 @@
 {
   "name": "codemap",
-  "version": "3.2.77",
+  "version": "3.2.78",
   "productName": "CodeMap",
   "description": "Visualize code structure, cross-file links, and multi-format data - 100% offline",
   "main": "dist/electron/main.js",
@@ -49,8 +49,18 @@
     },
     "mac": {
       "target": [
-        "dmg",
-        "zip"
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
       ],
       "icon": "assets/icon.png",
       "category": "public.app-category.developer-tools",
