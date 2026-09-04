@@ -563,6 +563,8 @@ const DiagramViewer: React.FC = () => {
   const dragRef = useRef({ active: false, moved: false, sx: 0, sy: 0, ox: 0, oy: 0 });
   const searchJumpKey = useRef('');
   const userPickRef = useRef<string | null>(null);
+  /** When true, skip next auto-center on selectedFile (diagram node/link pick must not yank the camera). */
+  const suppressFileCameraRef = useRef(false);
 
   useEffect(() => {
     setForceLarge(false);
@@ -1010,15 +1012,22 @@ const DiagramViewer: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentMatchIndex, matches, isCodeMode, laidOutCode, allNodeIds]);
 
-  // Quick Open / file selection: center the diagram on that file's region immediately.
+  // Quick Open / file-tree selection: center the diagram on that file's region.
+  // Diagram node/link clicks must NOT yank the camera (suppressFileCameraRef).
   useEffect(() => {
     if (!isCodeMode || !selectedFile?.path || !containerRef.current) return;
+    const focusKey = `file|${selectedFile.path}`;
+    if (suppressFileCameraRef.current) {
+      suppressFileCameraRef.current = false;
+      // Mark this file as "already focused" so region layout refreshes do not re-center later.
+      searchJumpKey.current = focusKey;
+      return;
+    }
     if (matches.length > 0 && matches[currentMatchIndex]?.filePath === selectedFile.path) return;
     const region = regions.find((r) => r.filePath === selectedFile.path);
     if (!region) return;
     // Avoid fighting an in-progress Ctrl+F jump to a node in this file.
     if (typeof searchJumpKey.current === 'string' && searchJumpKey.current.includes(`|${selectedFile.path}|`)) return;
-    const focusKey = `file|${selectedFile.path}`;
     if (searchJumpKey.current === focusKey) return;
     searchJumpKey.current = focusKey;
     const { width, height } = containerRef.current.getBoundingClientRect();
@@ -1142,29 +1151,22 @@ const DiagramViewer: React.FC = () => {
   const selectDiagramNode = useCallback(
     (node: LaidOutBlock | CodeBlock) => {
       userPickRef.current = node.id;
+      // Node pick must keep the current viewport; file-centering effect is suppressed.
+      suppressFileCameraRef.current = true;
       expandNode(node.id);
       setSelectedNode(node);
+      // If selectedFile/regions do not change, the suppress effect never runs ? clear leftover.
+      window.setTimeout(() => {
+        suppressFileCameraRef.current = false;
+      }, 0);
     },
     [expandNode, setSelectedNode],
   );
 
-  const focusCrossLink = useCallback(
-    (dep: FileDependency, caller: LaidOutBlock, callee: LaidOutBlock) => {
-      // Highlight only: do not pan the camera away from the user's current view.
-      setSelectedLinkKey(crossLinkKey(dep));
-      for (const root of prefixedRoots.values()) {
-        const fromWant = dep.fromNodeId ? `${dep.from}::${dep.fromNodeId}` : '';
-        const toWant = dep.toNodeId ? `${dep.to}::${dep.toNodeId}` : '';
-        if (fromWant) findAncestorIds(root, fromWant).forEach(expandNode);
-        if (dep.fromNodeId) findAncestorIds(root, dep.fromNodeId).forEach(expandNode);
-        if (toWant) findAncestorIds(root, toWant).forEach(expandNode);
-        if (dep.toNodeId) findAncestorIds(root, dep.toNodeId).forEach(expandNode);
-      }
-      selectDiagramNode(caller);
-      void callee;
-    },
-    [prefixedRoots, expandNode, selectDiagramNode],
-  );
+  const focusCrossLink = useCallback((dep: FileDependency, _caller: LaidOutBlock, _callee: LaidOutBlock) => {
+    // Highlight the link only: keep camera, do not select/expand endpoints (avoids layout + file-center jumps).
+    setSelectedLinkKey(crossLinkKey(dep));
+  }, []);
 
   const findBlockById = useCallback(
     (id: string): CodeBlock | undefined => {

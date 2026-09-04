@@ -1290,6 +1290,22 @@ section('Quick Open ranking and diagram link selection');
     !diagram.includes('panToLaidOut(caller)'),
     'clicking a cross-file link highlights without panning the camera',
   );
+  assert(
+    diagram.includes('Highlight the link only') || diagram.includes('setSelectedLinkKey(crossLinkKey(dep))'),
+    'cross-file link click sets selectedLinkKey',
+  );
+  assert(
+    diagram.includes('suppressFileCameraRef'),
+    'diagram node picks suppress auto file-centering camera jumps',
+  );
+  assert(
+    !diagram.includes('selectDiagramNode(caller)'),
+    'cross-file link click does not select caller (avoids selectedFile camera yank)',
+  );
+  assert(
+    diagram.includes('Highlight the link only'),
+    'cross-file link click documents highlight-only camera policy',
+  );
   assert(diagram.includes('dragRef.current.active && !dragRef.current.moved'), 'background click clears a link only when not panning');
   assert(diagram.includes('OPEN_HAND_CURSOR') && diagram.includes('GRABBING_HAND_CURSOR'), 'diagram uses crisp open/grabbing hand cursor states');
   assert(diagram.includes('data-link-annotations="1"'), 'link markers are rendered on the diagram canvas');
@@ -1793,6 +1809,14 @@ section('Keep inner content after Ctrl+F then selecting parent');
   assert(diagram.includes('buildFullExportModel') && diagram.includes('buildDiagramExportSvg'), 'export builds a full vector diagram with nodes and links');
   assert(diagram.includes('exportPickerOpen'), 'download asks which checked files to include');
   assert(diagram.includes("focusKey = `file|${selectedFile.path}`"), 'Quick Open / file select centers the diagram on that file region');
+  assert(
+    diagram.includes('suppressFileCameraRef.current = true'),
+    'node/link interaction marks suppress before changing selection',
+  );
+  assert(
+    diagram.includes('skip next auto-center') || diagram.includes('suppressFileCameraRef.current = false'),
+    'suppressed file-center is consumed once so layout refresh does not re-jump',
+  );
   assert(preview.includes('exactNode: true'), 'search auto-scroll only runs for the matched node, not its parent');
   assert(!preview.includes('markKeywordInElement'), 'Details does not mutate Prism DOM for search keywords');
   assert(preview.includes('key={`${block.id}:${sourceStartLine}:${block.endLine}`}'), 'source highlighter remounts when switching parent/child nodes');
